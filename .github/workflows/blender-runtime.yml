@@ -1,0 +1,39 @@
+name: Blender 5.3 runtime
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/blender-runtime.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: blender-runtime-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Standalone regression
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Install Blender 5.3.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --max-time 300 https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz -o "$RUNNER_TEMP/blender.tar.xz"
+          mkdir -p "$RUNNER_TEMP/blender"
+          tar -xJf "$RUNNER_TEMP/blender.tar.xz" -C "$RUNNER_TEMP/blender" --strip-components=1
+          "$RUNNER_TEMP/blender/blender" --version
+      - name: Real Blender smoke test
+        run: |
+          "$RUNNER_TEMP/blender/blender" --background --factory-startup --python-exit-code 1 --python tests/blender_runtime.py
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: blender-runtime-results
+          path: ci-results/
+          retention-days: 7

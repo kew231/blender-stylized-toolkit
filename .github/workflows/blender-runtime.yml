@@ -20,17 +20,43 @@ jobs:
       - uses: actions/checkout@v4
       - name: Standalone regression
         run: python3 -m unittest discover -s tests -p 'test_*.py'
-      - name: Install Blender 5.3.0
+      - name: Install Blender 5.3.1
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --max-time 300 https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz -o "$RUNNER_TEMP/blender.tar.xz"
-          mkdir -p "$RUNNER_TEMP/blender"
-          tar -xJf "$RUNNER_TEMP/blender.tar.xz" -C "$RUNNER_TEMP/blender" --strip-components=1
-          "$RUNNER_TEMP/blender/blender" --version
+          version=5.3.1
+          archive="blender-$version-linux-x64.tar.xz"
+          cd "$RUNNER_TEMP"
+          for base in https://mirror.blender.org/release/Blender5.3 https://download.blender.org/release/Blender5.3; do
+            if curl --fail --location --retry 1 --max-time 180 "$base/blender-$version.sha256" -o checksums.txt && curl --fail --location --retry 1 --max-time 300 "$base/$archive" -o "$archive"; then
+              if grep -F "$archive" checksums.txt | sha256sum --check --strict; then
+                mkdir -p blender
+                tar -xJf "$archive" -C blender --strip-components=1
+                if blender/blender --version; then
+                  echo "BLENDER_BIN=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
+                  exit 0
+                fi
+              fi
+            fi
+          done
+          echo "Official executable download failed; using official bpy module instead."
+          echo "BLENDER_BIN=" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        if: env.BLENDER_BIN == ''
+        with:
+          python-version: '3.13'
+      - name: Install Blender Python runtime fallback
+        if: env.BLENDER_BIN == ''
+        run: python -m pip install --only-binary=:all: bpy==5.3.1
       - name: Real Blender smoke test
+        shell: bash
         run: |
-          "$RUNNER_TEMP/blender/blender" --background --factory-startup --python-exit-code 1 --python tests/blender_runtime.py
+          set -euo pipefail
+          if [[ -n "${BLENDER_BIN:-}" ]]; then
+            "$BLENDER_BIN" --background --factory-startup --python-exit-code 1 --python tests/blender_runtime.py
+          else
+            python -c 'import bpy, runpy; bpy.ops.wm.read_factory_settings(use_empty=False); runpy.run_path("tests/blender_runtime.py", run_name="__main__")'
+          fi
       - uses: actions/upload-artifact@v4
         if: success()
         with:

@@ -2,9 +2,8 @@
 """Reference Boot - custom geometry traced from the supplied turnaround.
 Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
 """
-import math
-from math import sin,cos,pi,sqrt
-bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,0,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
+from math import cos, pi, sin, sqrt
+bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,0,1),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
 def add(a,b): return tuple(x+y for x,y in zip(a,b))
 def sub(a,b): return tuple(x-y for x,y in zip(a,b))
 def mul(a,s): return tuple(x*s for x in a)
@@ -27,11 +26,17 @@ ROWS=[BASE,
 [(0,.025,.163),(.016,.027,.162),(.027,.034,.160),(.033,.045,.158),(.035,.059,.157),(.035,.074,.157),(.034,.088,.156),(.032,.101,.155),(.027,.114,.154),(.016,.125,.154),(0,.131,.154)]
 ]
 PALETTE={'가죽':(.35,.38,.42),'밑창':(.18,.19,.21),'굽':(.18,.19,.21),'안감':(.19,.21,.24),'혀':(.29,.31,.34),'끈 덧댐':(.32,.35,.39),'뒤꿈치 패널':(.20,.22,.25),'끈':(.13,.14,.16),'아일렛':(.58,.59,.60),'절개선':(.23,.25,.28)}
-def ring(row,detail):
-    full=row+ [(-x,y,z) for x,y,z in row[-2:0:-1]]
-    if detail==0: return [full[i] for i in range(0,len(full),2)]
-    if detail==1: return full
-    return [p for i,a in enumerate(full) for p in (a,mix(a,full[(i+1)%len(full)],.5))]
+def ring(row, detail):
+    """Mirror a half-ring and resample at one of three mesh densities."""
+    if detail not in (0, 1, 2):
+        raise ValueError('detail must be 0, 1 or 2')
+    full = row + [(-x, y, z) for x, y, z in row[-2:0:-1]]
+    if detail == 0:
+        return full[::2]
+    if detail == 1:
+        return full
+    return [p for i, a in enumerate(full)
+            for p in (a, mix(a, full[(i + 1) % len(full)], .5))]
 def part(name,mat,v,f): return {'name':name,'mat':mat,'v':v,'f':f}
 def stripfaces(n,rows): return [(j*n+i,j*n+(i+1)%n,(j+1)*n+(i+1)%n,(j+1)*n+i) for j in range(rows-1) for i in range(n)]
 def shellpart(name,mat,rings,capbottom=False,captop=False):
@@ -119,7 +124,14 @@ def ribbon(name,mat,points,normals,width,section=4,thick=.0011):
     else:ff=[tuple(reversed(f)) for f in ff]
     return part(name,mat,vv,ff)
 def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True):
-    rr,upper=make_upper(detail);n=len(rr[0]);s=Surface(rr);parts=[upper]+sole(detail)
+    if detail not in (0, 1, 2):
+        raise ValueError('detail must be 0, 1 or 2')
+    if laces and (not isinstance(lace_rows, int) or not 2 <= lace_rows <= 8):
+        raise ValueError('lace_rows must be an integer between 2 and 8')
+    rr, upper = make_upper(detail)
+    n = len(rr[0])
+    s = Surface(rr)
+    parts = [upper] + sole(detail)
     vstart=3.08;vend=4.83
     def halfwidth(v):return .0165-(v-vstart)/(vend-vstart)*.0015
     if panels:
@@ -179,10 +191,20 @@ if bpy:
         for side in ([1,-1] if pair else [1]):
             vv=[];ff=[];keys=[]
             for p in geometry:
-                offset=len(vv); xx=[(x*factor*width*side+(spacing/2*side if pair else 0),y*factor,z*factor*height) for x,y,z in p['v']];fs=[tuple(reversed(f)) if side<0 else f for f in p['f']]
-                vv.extend(xx);ff.extend([tuple(i+offset for i in f) for f in fs]);keys.extend([p['mat']]*len(fs))
-                if not combine:
-                    ob=mesh_object(coll,p['name']+('.L' if side>0 else '.R'),xx,fs,[p['mat']]*len(fs),cursor);created.append(ob)
+                shift = spacing / 2 * side if pair else 0
+                xx = [(x * factor * width * side + shift, y * factor,
+                       z * factor * height) for x, y, z in p['v']]
+                fs = [tuple(reversed(f)) for f in p['f']] if side < 0 else p['f']
+                part_keys = [p['mat']] * len(fs)
+                if combine:
+                    offset = len(vv)
+                    vv.extend(xx)
+                    ff.extend(tuple(i + offset for i in f) for f in fs)
+                    keys.extend(part_keys)
+                else:
+                    ob = mesh_object(coll, p['name'] + ('.L' if side > 0 else '.R'),
+                                     xx, fs, part_keys, cursor)
+                    created.append(ob)
             if combine:created.append(mesh_object(coll,'부츠'+('.L' if side>0 else '.R'),vv,ff,keys,cursor))
         for ob in list(context.selected_objects):ob.select_set(False)
         for ob in created:ob.select_set(True)
@@ -191,10 +213,14 @@ if bpy:
     def mesh_object(coll,name,verts,faces,keys,cursor):
         mesh=bpy.data.meshes.new(name);mesh.from_pydata(verts,[],faces);mesh.update()
         ob=bpy.data.objects.new(name,mesh);coll.objects.link(ob);ob.location=cursor
-        unique=list(dict.fromkeys(keys))
-        for k in unique:mesh.materials.append(material(k))
-        for poly,k in zip(mesh.polygons,keys):
-            poly.material_index=unique.index(k);poly.use_smooth=(k in {'가죽','혀','끈 덧댐','뒤꿈치 패널','끈'})
+        unique = list(dict.fromkeys(keys))
+        material_indices = {key: index for index, key in enumerate(unique)}
+        smooth_materials = {'가죽', '혀', '끈 덧댐', '뒤꿈치 패널', '끈'}
+        for key in unique:
+            mesh.materials.append(material(key))
+        for poly, key in zip(mesh.polygons, keys):
+            poly.material_index = material_indices[key]
+            poly.use_smooth = key in smooth_materials
         return ob
     class REFBOOT2_OT_build(bpy.types.Operator):
         bl_idname='mesh.reference_boot_v2_build';bl_label='원화 부츠 생성';bl_options={'REGISTER','UNDO'}

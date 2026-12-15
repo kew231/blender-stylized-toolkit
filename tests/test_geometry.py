@@ -26,9 +26,19 @@ class TestScripts(unittest.TestCase):
 
     def test_boot_v2(self):
         m = runpy.run_path(str(SCRIPTS / 'ReferenceBoot_v2_Generate.py'))
-        for detail, laces, eyelets, seams, panels in itertools.product(range(3), *([[False, True]]*4)):
-            with self.subTest(detail=detail, laces=laces, eyelets=eyelets, seams=seams, panels=panels):
-                self.check_parts(m['generate'](detail, 5, laces, eyelets, seams, panels))
+        for detail, lace_rows, laces, eyelets, seams, panels in itertools.product(range(3), (2, 5, 8), *([[False, True]]*4)):
+            with self.subTest(detail=detail, lace_rows=lace_rows, laces=laces, eyelets=eyelets, seams=seams, panels=panels):
+                self.check_parts(m['generate'](detail, lace_rows, laces, eyelets, seams, panels))
+
+    def test_invalid_boot_parameters(self):
+        m = runpy.run_path(str(SCRIPTS / 'ReferenceBoot_v2_Generate.py'))
+        for detail in (-1, 3):
+            with self.assertRaises(ValueError):
+                m['generate'](detail=detail)
+        for rows in (0, 1, 9, 2.5):
+            with self.assertRaises(ValueError):
+                m['generate'](lace_rows=rows)
+        self.check_parts(m['generate'](lace_rows=1, laces=False))
 
     def test_plain_boot(self):
         p = SCRIPTS / 'ReferenceBoot_Plain_Generate.py'

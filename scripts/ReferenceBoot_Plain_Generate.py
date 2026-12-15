@@ -2,16 +2,9 @@
 """Reference Boot - custom geometry traced from the supplied turnaround.
 Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
 """
-import math
-from math import sin,cos,pi,sqrt
 bl_info={'name':'원화 부츠 기본 외형','author':'OpenAI','version':(2,0,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
 def add(a,b): return tuple(x+y for x,y in zip(a,b))
-def sub(a,b): return tuple(x-y for x,y in zip(a,b))
 def mul(a,s): return tuple(x*s for x in a)
-def dot(a,b): return sum(x*y for x,y in zip(a,b))
-def cross(a,b): return (a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])
-def norm(a): return sqrt(dot(a,a))
-def unit(a): return mul(a,1/max(norm(a),1e-12))
 def mix(a,b,t): return add(mul(a,1-t),mul(b,t))
 # Side outline traced against x=684..830, ground y=994 of supplied image.
 # Front outline width / length ~0.46. Heel narrows; cuff hidden by trousers is inferred.
@@ -27,11 +20,17 @@ ROWS=[BASE,
 [(0,.025,.163),(.016,.027,.162),(.027,.034,.160),(.033,.045,.158),(.035,.059,.157),(.035,.074,.157),(.034,.088,.156),(.032,.101,.155),(.027,.114,.154),(.016,.125,.154),(0,.131,.154)]
 ]
 
-def ring(row,detail):
-    full=row+ [(-x,y,z) for x,y,z in row[-2:0:-1]]
-    if detail==0: return [full[i] for i in range(0,len(full),2)]
-    if detail==1: return full
-    return [p for i,a in enumerate(full) for p in (a,mix(a,full[(i+1)%len(full)],.5))]
+def ring(row, detail):
+    """Mirror a half-ring and resample at one of three mesh densities."""
+    if detail not in (0, 1, 2):
+        raise ValueError('detail must be 0, 1 or 2')
+    full = row + [(-x, y, z) for x, y, z in row[-2:0:-1]]
+    if detail == 0:
+        return full[::2]
+    if detail == 1:
+        return full
+    return [p for i, a in enumerate(full)
+            for p in (a, mix(a, full[(i + 1) % len(full)], .5))]
 def part(name,mat,v,f): return {'name':name,'mat':mat,'v':v,'f':f}
 def stripfaces(n,rows): return [(j*n+i,j*n+(i+1)%n,(j+1)*n+(i+1)%n,(j+1)*n+i) for j in range(rows-1) for i in range(n)]
 def shellpart(name,mat,rings,capbottom=False,captop=False):
@@ -89,8 +88,8 @@ def create():
     origin = bpy.context.scene.cursor.location.copy()
     result = []
     factor = LENGTH / .28
-    for side in ([1,-1] if PAIR else [1]):
-        for p, name in zip(parts, ['Upper','Sole']):
+    for side in (1, -1) if PAIR else (1,):
+        for p, name in zip(parts, ('Upper', 'Sole')):
             label = 'Boot_' + name + ('.L' if side==1 else '.R')
             verts = [(x*factor*WIDTH*side,y*factor,z*factor*HEIGHT) for x,y,z in p['v']]
             faces = [f if side==1 else f[::-1] for f in p['f']]

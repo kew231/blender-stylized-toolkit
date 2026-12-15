@@ -51,7 +51,8 @@ def make_material(name, base, shade):
         m = g.extensions.vrmc_materials_mtoon
         g.alpha_mode = 'OPAQUE'
         g.double_sided = DOUBLE_SIDED
-        g.pbr_metallic_roughness.base_color_factor = (*linear_hex(base), 1.0)
+        base_rgba = (*linear_hex(base), 1.0)
+        g.pbr_metallic_roughness.base_color_factor = base_rgba
         g.emissive_factor = (0.0, 0.0, 0.0)
         m.shade_color_factor = linear_hex(shade)
         m.shading_toony_factor = TOONY
@@ -65,7 +66,7 @@ def make_material(name, base, shade):
         m.parametric_rim_fresnel_power_factor = RIM_POWER
         m.parametric_rim_lift_factor = 0.0
         m.rim_lighting_mix_factor = RIM_LIGHTING_MIX
-        mat.diffuse_color = (*linear_hex(base), 1.0)
+        mat.diffuse_color = base_rgba
         mat[TAG] = name
         return mat
     except Exception:
@@ -77,8 +78,9 @@ def get_owned_slots(obj):
     result = {}
     for i, slot in enumerate(obj.material_slots):
         mat = slot.material
-        if mat is not None and mat.get(TAG) in NAMES:
-            result.setdefault(mat.get(TAG), i)
+        tag = mat.get(TAG) if mat is not None else None
+        if tag in NAMES:
+            result.setdefault(tag, i)
     return result
 
 
@@ -123,11 +125,8 @@ def setup():
         if not old:
             for poly in obj.data.polygons:
                 poly.material_index = slots[NAMES[0]]
-        else:
-            valid = set(slots.values())
-            for poly in obj.data.polygons:
-                if poly.material_index not in valid:
-                    poly.material_index = slots[NAMES[0]]
+        # On subsequent runs, keep all face assignments, including unrelated
+        # materials. Only the toolkit's own material slots were replaced.
         obj.active_material_index = slots[NAMES[0]]
         obj.data.update()
         print('[Hair MToon] {}: {} faces, slots {}'.format(obj.name, len(obj.data.polygons), slots))

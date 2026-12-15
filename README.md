@@ -1,0 +1,38 @@
+# Blender Stylized Toolkit
+
+A small collection of Python tools for stylized character production in Blender. The tools originate from an independent game/VTuber development workflow. This is an initial development release, not a production-certified extension.
+
+## Tools
+
+| Script | Purpose | Requirements |
+| --- | --- | --- |
+| `ReferenceBoot_v2_Generate.py` | Generate editable stylized boots with adjustable dimensions, mesh density, laces and panels | Blender 3.6+ target; version compatibility not runtime-tested |
+| `ReferenceBoot_Plain_Generate.py` | Generate simple boot upper and sole meshes without decorative details | Blender with Python scripting |
+| `VTuber_Hair_MToon.py` | Configure base, accent and highlight hair materials, and assign them to selected faces | Blender 5.x target and compatible VRM Add-on for Blender |
+
+## Usage
+
+1. Save a backup of your Blender project, particularly before applying the hair material script.
+2. Download the desired Python script. Open it in Blender's Scripting workspace / Text Editor.
+3. Boot scripts: run in Object Mode; the generated meshes appear at the 3D cursor. For the plain script, change the constants near the end to adjust dimensions and density. For the v2 script, running directly generates a default pair. Alternatively install the v2 Python file as a legacy add-on (where supported) to access its sidebar panel and parameter dialog. The original panel is labeled `원화 부츠`.
+4. Hair materials: install and enable a compatible [VRM Add-on for Blender](https://vrm-addon-for-blender.info/). Select only the intended hair mesh objects in Object Mode, set `MODE = 'SETUP'`, and run. To assign colors, select faces in Edit Mode and run with `MODE = 'RED_SELECTED'`, `'HIGHLIGHT_SELECTED'`, or `'BASE_SELECTED'`. Customize the HEX color constants as desired.
+
+## Limitations
+
+- Original Korean UI labels are retained. These are scripts and a legacy add-on, not a packaged Blender Extensions distribution.
+- The hair setup can replace face material assignments, including previously assigned materials. Use a copy of your mesh or project. Shared/linked meshes are rejected by the script. It does not create hair geometry.
+- Boot meshes may need cleanup, fitting, UV mapping and rigging before use in a game. Open cuff/shell boundaries are expected; the models are not certified for 3D printing.
+- No Blender runtime was available during preparation of this package. The included tests check Python syntax and geometry index validity outside Blender, not visual appearance, topology quality, VRM export, or compatibility with every Blender release.
+- No original character art, game project assets, videos, models or credentials are included. Boot scripts retain their existing geometric template coordinates.
+
+## Local checks
+
+Run `python -m unittest discover -s tests -v` from the repository root. Python 3.10+ recommended; no extra packages are required for these checks.
+
+## Contributions
+
+Bug reports and improvements are welcome. Include your Blender version, steps to reproduce the issue, and a small non-confidential example if possible. Do not submit private assets or third-party content without permission.
+
+## License
+
+GPL-3.0-or-later (see LICENSE). Existing source attribution is retained. External Blender/VRM software is not bundled and remains subject to its own license.

@@ -1,10 +1,24 @@
 # Blender Stylized Toolkit
 
-블렌더 캐릭터 제작을 위한 소규모 파이썬 도구 모음입니다. 초기 개발 공개판입니다.
+블렌더 캐릭터 제작 과정의 반복 작업을 줄이기 위한 소규모 파이썬 편의 도구 모음입니다.
 
-- `scripts/ReferenceBoot_v2_Generate.py`: 신발 크기·밀도·끈·패널을 조절하는 부츠 생성기. 텍스트 편집기에서 실행하면 기본 한 켤레가 생성됩니다. 지원되는 블렌더 환경에서는 레거시 애드온 설치도 가능합니다.
-- `scripts/ReferenceBoot_Plain_Generate.py`: 장식 없는 부츠 외피·밑창 생성 스크립트. 파일 하단의 상수로 설정을 변경합니다.
-- `scripts/VTuber_Hair_MToon.py`: VRM 애드온을 활성화한 뒤 머리카락 메시의 MToon 재질을 설정하고 선택 면에 색을 할당합니다. 머리카락 메시를 생성하는 도구는 아닙니다.
+> **개발 상태: 실험적 개발판 / 테스트 진행 중.** 완성된 상용 프로그램이나 전문 모델링 작업을 대체하는 시스템이 아닙니다. 기능이 미완성일 수 있고 오류가 발생할 수 있습니다. 생성된 메시와 재질은 수동 보정이 필요할 수 있으니 실제 작업에 적용하기 전 복사본에서 확인해 주세요.
+
+[English README](README.md)
+
+## 폴더별 구성
+
+- [scripts/footwear/](scripts/footwear/): 신발·부츠 메시 생성 도구
+- [scripts/hair_materials/](scripts/hair_materials/): 머리카락 VRM MToon 재질 보조 도구
+- [tests/](tests/): 독립 파이썬 자동 테스트
+
+현재 구현된 기능만 포함합니다. AI 모델이나 머리카락 형상 생성 기능은 포함하지 않습니다.
+
+## 구현된 도구
+
+- `scripts/footwear/ReferenceBoot_v2_Generate.py`: 신발 크기·밀도·끈·패널을 조절하는 부츠 생성기. 텍스트 편집기에서 실행하면 기본 한 켤레가 생성됩니다. 지원되는 블렌더 환경에서는 레거시 애드온 설치도 가능합니다.
+- `scripts/footwear/ReferenceBoot_Plain_Generate.py`: 장식 없는 부츠 외피·밑창 생성 스크립트. 파일 하단의 상수로 설정을 변경합니다.
+- `scripts/hair_materials/VTuber_Hair_MToon.py`: VRM 애드온을 활성화한 뒤 머리카락 메시의 MToon 재질을 설정하고 선택 면에 색을 할당합니다. 머리카락 메시를 생성하는 도구는 아닙니다.
 
 **실행 전 작업 파일을 백업하세요.** 특히 MToon 초기 설정은 기존 면의 재질을 기본 머리카락 재질로 변경합니다. 도구의 재질 슬롯이 이미 있다면 재실행 시 다른 재질을 포함한 면 배정을 유지합니다. 블렌더 실기동 및 VRM 내보내기는 검증하지 않았습니다. 부츠 형상은 UV·리깅·후처리가 필요할 수 있습니다.
 

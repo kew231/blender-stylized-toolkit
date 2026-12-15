@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Organize existing scripts into footwear and hair-material folders; preserve the original tool filenames and implementation.
+- Add per-folder usage notes and clarify experimental status in both root READMEs.
+- Update test paths and recursive syntax checking to match the new layout.
+
 - Validate boot mesh density and lace-row count before generating geometry.
 - Remove unused geometry helpers from the plain boot script.
 - Avoid building unused combined mesh buffers when generating separate objects; use a material-index lookup table.

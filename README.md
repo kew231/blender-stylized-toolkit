@@ -1,14 +1,29 @@
 # Blender Stylized Toolkit
 
-A small collection of Python tools for stylized character production in Blender. The tools originate from an independent game/VTuber development workflow. This is an initial development release, not a production-certified extension.
+A small collection of experimental Python convenience tools for stylized character production in Blender, developed during an independent game/VTuber workflow.
+
+> **Development status: experimental / ongoing testing.** These are lightweight workflow helpers intended to reduce repetitive manual work, not a complete character creation system or a polished commercial product. Features may be incomplete or contain bugs. Generated meshes and materials may require manual correction. Test on a copy of your project before relying on them in production.
+
+[한국어 안내](README.ko.md)
+
+## Repository layout
+
+```text
+scripts/
+  footwear/        # Procedural boot mesh tools
+  hair_materials/  # VRM MToon hair material helpers
+tests/            # Standalone Python checks
+```
+
+Each tool folder contains a short usage guide. Only implemented tools are listed; no AI model or hair geometry generator is included.
 
 ## Tools
 
 | Script | Purpose | Requirements |
 | --- | --- | --- |
-| `ReferenceBoot_v2_Generate.py` | Generate editable stylized boots with adjustable dimensions, mesh density, laces and panels | Blender 3.6+ target; version compatibility not runtime-tested |
-| `ReferenceBoot_Plain_Generate.py` | Generate simple boot upper and sole meshes without decorative details | Blender with Python scripting |
-| `VTuber_Hair_MToon.py` | Configure base, accent and highlight hair materials, and assign them to selected faces | Blender 5.x target and compatible VRM Add-on for Blender |
+| [ReferenceBoot_v2_Generate.py](scripts/footwear/ReferenceBoot_v2_Generate.py) | Generate editable stylized boots with adjustable dimensions, mesh density, laces and panels | Blender 3.6+ target; version compatibility not runtime-tested |
+| [ReferenceBoot_Plain_Generate.py](scripts/footwear/ReferenceBoot_Plain_Generate.py) | Generate simple boot upper and sole meshes without decorative details | Blender with Python scripting |
+| [VTuber_Hair_MToon.py](scripts/hair_materials/VTuber_Hair_MToon.py) | Configure base, accent and highlight hair materials, and assign them to selected faces | Blender 5.x target and compatible VRM Add-on for Blender |
 
 ## Usage
 

@@ -9,7 +9,7 @@ SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / 'scripts'
 
 class TestScripts(unittest.TestCase):
     def test_syntax(self):
-        for p in SCRIPTS.glob('*.py'):
+        for p in SCRIPTS.rglob('*.py'):
             with self.subTest(script=p.name):
                 compile(p.read_text(encoding='utf-8'), str(p), 'exec')
 
@@ -25,13 +25,13 @@ class TestScripts(unittest.TestCase):
                 self.assertTrue(all(0 <= i < len(vertices) for i in face))
 
     def test_boot_v2(self):
-        m = runpy.run_path(str(SCRIPTS / 'ReferenceBoot_v2_Generate.py'))
+        m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
         for detail, lace_rows, laces, eyelets, seams, panels in itertools.product(range(3), (2, 5, 8), *([[False, True]]*4)):
             with self.subTest(detail=detail, lace_rows=lace_rows, laces=laces, eyelets=eyelets, seams=seams, panels=panels):
                 self.check_parts(m['generate'](detail, lace_rows, laces, eyelets, seams, panels))
 
     def test_invalid_boot_parameters(self):
-        m = runpy.run_path(str(SCRIPTS / 'ReferenceBoot_v2_Generate.py'))
+        m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
         for detail in (-1, 3):
             with self.assertRaises(ValueError):
                 m['generate'](detail=detail)
@@ -41,7 +41,7 @@ class TestScripts(unittest.TestCase):
         self.check_parts(m['generate'](lace_rows=1, laces=False))
 
     def test_plain_boot(self):
-        p = SCRIPTS / 'ReferenceBoot_Plain_Generate.py'
+        p = SCRIPTS / 'footwear' / 'ReferenceBoot_Plain_Generate.py'
         tree = ast.parse(p.read_text(encoding='utf-8'))
         body=[]
         for node in tree.body:

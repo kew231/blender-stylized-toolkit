@@ -1,0 +1,14 @@
+# Footwear tools / 신발 모델링 도구
+
+Experimental workflow helpers for generating editable stylized boot meshes. These are not finished footwear assets; check fit, topology and UVs manually.
+
+| Script | Use |
+| --- | --- |
+| [ReferenceBoot_v2_Generate.py](ReferenceBoot_v2_Generate.py) | Adjustable boot mesh with optional laces, eyelets, seams and panels. Run directly or install as a legacy add-on where supported. |
+| [ReferenceBoot_Plain_Generate.py](ReferenceBoot_Plain_Generate.py) | Basic boot upper and sole without decorative details. Edit the settings near the end of the script. |
+
+Open the desired script in Blender's Text Editor, save a backup of your project, enter Object Mode, position the 3D cursor and run the script. Blender runtime compatibility and final mesh appearance have not been verified for this package.
+
+반복 모델링 작업을 줄이기 위한 테스트 단계의 편의 도구입니다. 블렌더 텍스트 편집기에서 실행하며 결과물의 형태, UV, 토폴로지는 직접 확인하고 보정해야 합니다.
+
+[Back to toolkit](../../README.md)

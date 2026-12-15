@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/VTuber_Hair_MToon.py'
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/hair_materials/VTuber_Hair_MToon.py'
 
 
 class TestHairMaterials(unittest.TestCase):

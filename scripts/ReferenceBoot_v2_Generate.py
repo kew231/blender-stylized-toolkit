@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Reference Boot - custom geometry traced from the supplied turnaround.
+Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
+"""
+import math
+from math import sin,cos,pi,sqrt
+bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,0,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
+def add(a,b): return tuple(x+y for x,y in zip(a,b))
+def sub(a,b): return tuple(x-y for x,y in zip(a,b))
+def mul(a,s): return tuple(x*s for x in a)
+def dot(a,b): return sum(x*y for x,y in zip(a,b))
+def cross(a,b): return (a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])
+def norm(a): return sqrt(dot(a,a))
+def unit(a): return mul(a,1/max(norm(a),1e-12))
+def mix(a,b,t): return add(mul(a,1-t),mul(b,t))
+# Side outline traced against x=684..830, ground y=994 of supplied image.
+# Front outline width / length ~0.46. Heel narrows; cuff hidden by trousers is inferred.
+# Every row runs toe centre -> outside -> heel centre, then mirrored.
+# Slim adult lace-up work boot, measured in metres. Toe = -Y.
+# Half-rings are ordered from toe centre to heel centre.
+BASE=[(0,-.139,.024),(.026,-.136,.024),(.045,-.124,.022),(.053,-.102,.021),(.053,-.066,.021),(.045,-.025,.023),(.039,.025,.028),(.040,.058,.031),(.040,.100,.031),(.027,.130,.030),(0,.139,.030)]
+ROWS=[BASE,
+[(0,-.137,.040),(.025,-.134,.040),(.043,-.123,.039),(.052,-.101,.038),(.052,-.065,.039),(.045,-.025,.041),(.040,.025,.047),(.041,.058,.049),(.041,.100,.049),(.027,.130,.047),(0,.137,.046)],
+[(0,-.118,.057),(.024,-.116,.057),(.041,-.107,.055),(.048,-.089,.055),(.048,-.057,.055),(.042,-.018,.060),(.037,.027,.067),(.040,.061,.073),(.039,.101,.073),(.025,.128,.071),(0,.135,.070)],
+[(0,-.057,.074),(.023,-.057,.074),(.037,-.047,.073),(.041,-.030,.072),(.040,-.007,.073),(.037,.016,.078),(.035,.042,.088),(.037,.071,.098),(.036,.100,.099),(.023,.125,.097),(0,.132,.096)],
+[(0,-.009,.109),(.019,-.006,.108),(.029,.001,.105),(.034,.013,.103),(.035,.029,.103),(.035,.045,.108),(.035,.063,.114),(.036,.080,.120),(.034,.100,.124),(.022,.119,.125),(0,.129,.124)],
+[(0,.025,.163),(.016,.027,.162),(.027,.034,.160),(.033,.045,.158),(.035,.059,.157),(.035,.074,.157),(.034,.088,.156),(.032,.101,.155),(.027,.114,.154),(.016,.125,.154),(0,.131,.154)]
+]
+PALETTE={'가죽':(.35,.38,.42),'밑창':(.18,.19,.21),'굽':(.18,.19,.21),'안감':(.19,.21,.24),'혀':(.29,.31,.34),'끈 덧댐':(.32,.35,.39),'뒤꿈치 패널':(.20,.22,.25),'끈':(.13,.14,.16),'아일렛':(.58,.59,.60),'절개선':(.23,.25,.28)}
+def ring(row,detail):
+    full=row+ [(-x,y,z) for x,y,z in row[-2:0:-1]]
+    if detail==0: return [full[i] for i in range(0,len(full),2)]
+    if detail==1: return full
+    return [p for i,a in enumerate(full) for p in (a,mix(a,full[(i+1)%len(full)],.5))]
+def part(name,mat,v,f): return {'name':name,'mat':mat,'v':v,'f':f}
+def stripfaces(n,rows): return [(j*n+i,j*n+(i+1)%n,(j+1)*n+(i+1)%n,(j+1)*n+i) for j in range(rows-1) for i in range(n)]
+def shellpart(name,mat,rings,capbottom=False,captop=False):
+    n=len(rings[0]); v=[p for r in rings for p in r]; f=stripfaces(n,len(rings))
+    if capbottom:f.append(tuple(reversed(range(n))))
+    if captop:f.append(tuple(range((len(rings)-1)*n,len(rings)*n)))
+    return part(name,mat,v,f)
+def make_upper(detail):
+    rr=[ring(r,detail) for r in ROWS]; n=len(rr[0]); cuff=rr[-1]; cy=sum(p[1] for p in cuff)/n
+    inner=[(x*.88,cy+(y-cy)*.89,z-.0015) for x,y,z in cuff]
+    low=[(x*.99,y,z-.024) for x,y,z in inner]
+    p=shellpart('외피 및 입구 안감','가죽',rr+[inner,low])
+    return rr,p
+def sole(detail):
+    # Single connected outsole. Insert transverse stations around the arch
+    # so the cut-out is not a stack of overlapping sole blocks.
+    r=ring(BASE,detail)
+    def interp(a,b,y):return mix(a,b,(y-a[1])/(b[1]-a[1]))
+    cuts=(.029,.044,.065,.073)
+    out=[]
+    for i,a in enumerate(r):
+        b=r[(i+1)%len(r)];out.append(a)
+        for y in sorted((y for y in cuts if min(a[1],b[1])+1e-8<y<max(a[1],b[1])-1e-8),reverse=b[1]<a[1]):out.append(interp(a,b,y))
+    r=out;n=len(r)
+    def arch(y):
+        if y<=.029 or y>=.073:return 0.
+        if y<.044:return .012*(y-.029)/.015
+        if y<=.065:return .012
+        return .012*(.073-y)/.008
+    top=[(x*1.045,y*1.012,z+.0005) for x,y,z in r]
+    lower=[(x*1.052,y*1.014,arch(y)+.003) for x,y,z in r]
+    bottom=[(x*1.028,y*1.008,arch(y)) for x,y,z in r]
+    p=shellpart('일체형 고무창 · 아치 홈','밑창',[bottom,lower,top])
+    # Pair the two sides longitudinally for quad caps. Only toe/heel tips
+    # need triangles. Symmetry ensures the bottom cap follows the arch.
+    h=n//2
+    cap=[(0,n-1,1)]+[(i,n-i,n-i-1,i+1) for i in range(1,h-1)]+[(h-1,h+1,h)]
+    p['f']+=cap+[tuple(2*n+i for i in reversed(f)) for f in cap]
+    return [p]
+# Surface sampler: use exact triangle interpolation of the loft grid.
+class Surface:
+    def __init__(self,rr): self.rr=rr;self.n=len(rr[0])
+    def p(self,u,v):
+        n=self.n; u=u%n; i=int(u); a=u-i; v=max(0,min(len(self.rr)-1-1e-8,v)); j=int(v); b=v-j
+        A=self.rr[j][i]; B=self.rr[j][(i+1)%n]; C=self.rr[j+1][(i+1)%n]; D=self.rr[j+1][i]
+        if b<=a:return add(A,add(mul(sub(B,A),a-b),mul(sub(C,A),b)))
+        return add(A,add(mul(sub(C,A),a),mul(sub(D,A),b-a)))
+    def normal(self,u,v):return unit(cross(sub(self.p(u+.08,v),self.p(u-.08,v)),sub(self.p(u,v+.04),self.p(u,v-.04))))
+    def at(self,u,v,offset=0): return add(self.p(u,v),mul(self.normal(u,v),offset))
+    def front_u(self,x,v):
+        # monotonic front quarter: find surface coordinate for physical lateral distance
+        lo=0;hi=self.n/4
+        for _ in range(25):
+            m=(lo+hi)/2
+            if self.p(m,v)[0]<abs(x):lo=m
+            else:hi=m
+        return (lo+hi)/2*(1 if x>=0 else -1)
+    def front(self,x,v,off=0):return self.at(self.front_u(x,v),v,off)
+def panel_strip(name,mat,s,sections,offset,across=2):
+    # Ordered (u0,v0,u1,v1) cross-sections; continuous editable quad ribbon.
+    verts=[]
+    for u0,v0,u1,v1 in sections:
+        for k in range(across+1):
+            t=k/across;verts.append(s.at(u0+(u1-u0)*t,v0+(v1-v0)*t,offset))
+    w=across+1
+    faces=[(j*w+k,j*w+k+1,(j+1)*w+k+1,(j+1)*w+k) for j in range(len(sections)-1) for k in range(across)]
+    # Normal points outward for increasing u then v; heel band reverses.
+    if sections[0][0]==sections[0][2]:faces=[tuple(reversed(f)) for f in faces]
+    return part(name,mat,verts,faces)
+def ribbon(name,mat,points,normals,width,section=4,thick=.0011):
+    vv=[]; ff=[]
+    for i,p in enumerate(points):
+        t=unit(sub(points[min(i+1,len(points)-1)],points[max(0,i-1)])); n=normals[i]; w=unit(cross(n,t))
+        if norm(w)<.1:w=unit(cross((0,0,1),t))
+        n=unit(cross(t,w));
+        if section==2: vv.extend([add(p,mul(w,-width/2)),add(p,mul(w,width/2))])
+        else:
+            for j in range(section):
+                a=2*pi*j/section+pi/4 if section==4 else 2*pi*j/section
+                scale=sqrt(2) if section==4 else 1
+                vv.append(add(p,add(mul(w,cos(a)*width/2*scale),mul(n,sin(a)*thick/2*scale))))
+    for i in range(len(points)-1):
+        for j in range(1 if section==2 else section):ff.append((i*section+j,i*section+(j+1)%section,(i+1)*section+(j+1)%section,(i+1)*section+j))
+    if section>2:ff.extend([tuple(reversed(range(section))),tuple(range((len(points)-1)*section,len(points)*section))])
+    else:ff=[tuple(reversed(f)) for f in ff]
+    return part(name,mat,vv,ff)
+def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True):
+    rr,upper=make_upper(detail);n=len(rr[0]);s=Surface(rr);parts=[upper]+sole(detail)
+    vstart=3.08;vend=4.83
+    def halfwidth(v):return .0165-(v-vstart)/(vend-vstart)*.0015
+    if panels:
+        vs=[2.85,3.,3.25,3.5,3.75,4.,4.25,4.5,4.75,4.98]
+        def front_panel(name,mat,lo,hi,offset):
+            secs=[(s.front_u(lo*halfwidth(v),v),v,s.front_u(hi*halfwidth(v),v),v) for v in vs]
+            return panel_strip(name,mat,s,secs,offset,2 if lo<0<hi else 1)
+        parts.append(front_panel('혀','혀',-1,1,.0019))
+        parts.append(front_panel('끈 덧댐.L','끈 덧댐',.88,1.52,.0026))
+        parts.append(front_panel('끈 덧댐.R','끈 덧댐',-1.52,-.88,.0026))
+        # A fine U-shaped heel seam instead of a raised, bulky heel overlay.
+        steps=n if detail>0 else 12
+        us=[n*(.26+.48*i/steps) for i in range(steps+1)]
+        vs=[.13+3.05*sin(pi*i/steps)**.67 for i in range(steps+1)]
+        parts.append(ribbon('뒤꿈치 U자 절개','뒤꿈치 패널',[s.at(u,v,.0017) for u,v in zip(us,vs)],[s.normal(u,v) for u,v in zip(us,vs)],.0015,2))
+    if laces:
+        vs=[vstart+(vend-vstart)*i/(lace_rows-1) for i in range(lace_rows)]
+        def lace(x0,v0,x1,v1,raised,label):
+            steps=[4,8,12][detail];ps=[];ns=[]
+            for i in range(steps+1):
+                t=i/steps;v=v0+(v1-v0)*t;x=x0+(x1-x0)*t;u=s.front_u(x,v)
+                ps.append(s.at(u,v,.0048+raised*sin(pi*t)**2));ns.append(s.normal(u,v))
+            parts.append(ribbon(label,'끈',ps,ns,.0032,2 if detail<2 else 4,.0011))
+        lace(-halfwidth(vs[0]),vs[0],halfwidth(vs[0]),vs[0],0,'하단 가로끈')
+        for i in range(lace_rows-1):
+            a,b=vs[i:i+2];lace(-halfwidth(a),a,halfwidth(b),b,.0002,'교차끈 A%d'%i);lace(halfwidth(a),a,-halfwidth(b),b,.0015,'교차끈 B%d'%i)
+        if eyelets:
+            for v in vs:
+                for sign in [-1,1]:
+                    u=s.front_u(sign*halfwidth(v)*1.10,v);p=s.at(u,v,.0031);no=s.normal(u,v);a=unit(cross(no,(0,0,1)));b=unit(cross(no,a));vv=[];count=6 if detail<2 else 8
+                    for rad in [.0022,.00135]:vv.extend([add(p,add(mul(a,rad*cos(2*pi*i/count)),mul(b,rad*sin(2*pi*i/count)))) for i in range(count)])
+                    parts.append(part('작은 아일렛','아일렛',vv,[(i,(i+1)%count,count+(i+1)%count,count+i) for i in range(count)]))
+    if seams:
+        us=[-n*.17+n*.34*i/8 for i in range(9)];v=2.12
+        parts.append(ribbon('앞코 절개선','절개선',[s.at(u,v+.12*abs(u)/(n*.17),.0018) for u in us],[s.normal(u,v) for u in us],.0008,2))
+    return parts
+
+def triangles(parts):return sum(len(f)-2 for p in parts for f in p['f'])
+
+try:
+    import bpy
+    from bpy.props import BoolProperty,EnumProperty,FloatProperty,IntProperty
+except ImportError:
+    bpy=None
+
+if bpy:
+    def material(key):
+        name='원화부츠 · '+key; m=bpy.data.materials.get(name)
+        if m is None:
+            m=bpy.data.materials.new(name);m.diffuse_color=(*PALETTE[key],1);m.use_nodes=True
+            bs=m.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=(*PALETTE[key],1);bs.inputs['Roughness'].default_value=.75 if key!='아일렛' else .38;bs.inputs['Metallic'].default_value=.65 if key=='아일렛' else 0
+        return m
+    def build(context,detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True,length=.28,width=1.,height=1.,spacing=.205,pair=True,combine=False):
+        geometry=generate(detail,lace_rows,laces,eyelets,seams,panels);factor=length/.28
+        coll=bpy.data.collections.new('원화 맞춤 부츠');context.scene.collection.children.link(coll)
+        cursor=context.scene.cursor.location.copy();created=[]
+        for side in ([1,-1] if pair else [1]):
+            vv=[];ff=[];keys=[]
+            for p in geometry:
+                offset=len(vv); xx=[(x*factor*width*side+(spacing/2*side if pair else 0),y*factor,z*factor*height) for x,y,z in p['v']];fs=[tuple(reversed(f)) if side<0 else f for f in p['f']]
+                vv.extend(xx);ff.extend([tuple(i+offset for i in f) for f in fs]);keys.extend([p['mat']]*len(fs))
+                if not combine:
+                    ob=mesh_object(coll,p['name']+('.L' if side>0 else '.R'),xx,fs,[p['mat']]*len(fs),cursor);created.append(ob)
+            if combine:created.append(mesh_object(coll,'부츠'+('.L' if side>0 else '.R'),vv,ff,keys,cursor))
+        for ob in list(context.selected_objects):ob.select_set(False)
+        for ob in created:ob.select_set(True)
+        if created:context.view_layer.objects.active=created[0]
+        return created
+    def mesh_object(coll,name,verts,faces,keys,cursor):
+        mesh=bpy.data.meshes.new(name);mesh.from_pydata(verts,[],faces);mesh.update()
+        ob=bpy.data.objects.new(name,mesh);coll.objects.link(ob);ob.location=cursor
+        unique=list(dict.fromkeys(keys))
+        for k in unique:mesh.materials.append(material(k))
+        for poly,k in zip(mesh.polygons,keys):
+            poly.material_index=unique.index(k);poly.use_smooth=(k in {'가죽','혀','끈 덧댐','뒤꿈치 패널','끈'})
+        return ob
+    class REFBOOT2_OT_build(bpy.types.Operator):
+        bl_idname='mesh.reference_boot_v2_build';bl_label='원화 부츠 생성';bl_options={'REGISTER','UNDO'}
+        quality:EnumProperty(name='폴리곤 밀도',items=[('0','저폴리','둘레 10점 / 쿼드 외피'),('1','성인 워커 기본','둘레 20점 / 쿼드 외피 / 평면 끈'),('2','정밀','둘레 40점 / 입체 끈')],default='1')
+        length:FloatProperty(name='신발 길이 (m)',default=.28,min=.03,max=10,unit='NONE')
+        width:FloatProperty(name='너비 배율',default=1,min=.4,max=2.5)
+        height:FloatProperty(name='높이 배율',default=1,min=.4,max=2.5)
+        spacing:FloatProperty(name='좌우 중심 간격 (m)',default=.205,min=0,max=10)
+        pair:BoolProperty(name='좌우 한 켤레',default=True)
+        combine:BoolProperty(name='신발당 메시 1개',default=True)
+        laces:BoolProperty(name='신발 끈',default=True)
+        eyelets:BoolProperty(name='작은 아일렛',default=False)
+        seams:BoolProperty(name='앞코 절개선',default=False)
+        panels:BoolProperty(name='혀 및 가죽 패널',default=True)
+        rows:IntProperty(name='끈 줄 수',default=5,min=2,max=8)
+        def invoke(self,context,event):return context.window_manager.invoke_props_dialog(self,width=340)
+        def draw(self,context):
+            l=self.layout
+            for prop in ['quality','length','width','height','pair','spacing','combine','laces','rows','eyelets','panels','seams']:l.prop(self,prop)
+            l.label(text='발끝 -Y / 바닥 Z=0 / 커서 기준 생성')
+        def execute(self,context):
+            if context.mode!='OBJECT':self.report({'ERROR'},'오브젝트 모드에서 실행하세요.');return {'CANCELLED'}
+            if self.pair and self.spacing<self.length/.28*.113*self.width:self.report({'WARNING'},'좌우 신발이 겹칠 수 있습니다.')
+            obs=build(context,int(self.quality),self.rows,self.laces,self.eyelets,self.seams,self.panels,self.length,self.width,self.height,self.spacing,self.pair,self.combine)
+            self.report({'INFO'},f'생성 완료: {len(obs)}개 오브젝트');return {'FINISHED'}
+    class REFBOOT2_PT_panel(bpy.types.Panel):
+        bl_label='원화 맞춤 부츠 2.0';bl_idname='REFBOOT2_PT_panel';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='원화 부츠'
+        def draw(self,context):
+            self.layout.label(text='삼면도 맞춤 전용 모델')
+            self.layout.operator('mesh.reference_boot_v2_build',icon='MESH_CUBE')
+            self.layout.label(text='생성 뒤 S/G/R로 발에 맞추세요.')
+    classes=(REFBOOT2_OT_build,REFBOOT2_PT_panel)
+    def register():
+        for cls in classes:bpy.utils.register_class(cls)
+    def unregister():
+        for cls in reversed(classes):bpy.utils.unregister_class(cls)
+    if __name__=='__main__':
+        # Running as a script creates the default model without installing the add-on.
+        if bpy.context.mode!='OBJECT':bpy.ops.object.mode_set(mode='OBJECT')
+        build(bpy.context,detail=1,lace_rows=5,length=.28,width=1.,height=1.,spacing=.205,pair=True,combine=True)

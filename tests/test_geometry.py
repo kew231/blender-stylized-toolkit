@@ -1,0 +1,48 @@
+import ast
+import itertools
+import math
+import pathlib
+import runpy
+import unittest
+
+SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / 'scripts'
+
+class TestScripts(unittest.TestCase):
+    def test_syntax(self):
+        for p in SCRIPTS.glob('*.py'):
+            with self.subTest(script=p.name):
+                compile(p.read_text(encoding='utf-8'), str(p), 'exec')
+
+    def check_parts(self, parts):
+        self.assertTrue(parts)
+        for part in parts:
+            vertices, faces = part['v'], part['f']
+            self.assertTrue(vertices and faces)
+            self.assertTrue(all(len(v)==3 and all(math.isfinite(x) for x in v) for v in vertices))
+            for face in faces:
+                self.assertGreaterEqual(len(face), 3)
+                self.assertEqual(len(face),len(set(face)))
+                self.assertTrue(all(0 <= i < len(vertices) for i in face))
+
+    def test_boot_v2(self):
+        m = runpy.run_path(str(SCRIPTS / 'ReferenceBoot_v2_Generate.py'))
+        for detail, laces, eyelets, seams, panels in itertools.product(range(3), *([[False, True]]*4)):
+            with self.subTest(detail=detail, laces=laces, eyelets=eyelets, seams=seams, panels=panels):
+                self.check_parts(m['generate'](detail, 5, laces, eyelets, seams, panels))
+
+    def test_plain_boot(self):
+        p = SCRIPTS / 'ReferenceBoot_Plain_Generate.py'
+        tree = ast.parse(p.read_text(encoding='utf-8'))
+        body=[]
+        for node in tree.body:
+            if isinstance(node, ast.Import) and any(a.name=='bpy' for a in node.names):
+                break
+            body.append(node)
+        env={}
+        exec(compile(ast.Module(body=body,type_ignores=[]), str(p), 'exec'), env)
+        for detail in range(3):
+            with self.subTest(detail=detail):
+                self.check_parts([env['make_upper'](detail)[1]] + env['sole'](detail))
+
+if __name__ == '__main__':
+    unittest.main()

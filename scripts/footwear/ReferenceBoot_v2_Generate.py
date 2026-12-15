@@ -3,7 +3,7 @@
 Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
 """
 from math import cos, pi, sin, sqrt
-bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,0,1),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
+bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,0,2),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
 def add(a,b): return tuple(x+y for x,y in zip(a,b))
 def sub(a,b): return tuple(x-y for x,y in zip(a,b))
 def mul(a,s): return tuple(x*s for x in a)
@@ -85,7 +85,15 @@ class Surface:
         if b<=a:return add(A,add(mul(sub(B,A),a-b),mul(sub(C,A),b)))
         return add(A,add(mul(sub(C,A),a),mul(sub(D,A),b-a)))
     def normal(self,u,v):return unit(cross(sub(self.p(u+.08,v),self.p(u-.08,v)),sub(self.p(u,v+.04),self.p(u,v-.04))))
-    def at(self,u,v,offset=0): return add(self.p(u,v),mul(self.normal(u,v),offset))
+    def at(self, u, v, offset=0):
+        point = self.p(u, v)
+        return add(point, mul(self.normal(u, v), offset)) if offset else point
+
+    def sample(self, u, v, offset):
+        """Return an offset point and its normal without recomputing the normal."""
+        point = self.p(u, v)
+        normal = self.normal(u, v)
+        return add(point, mul(normal, offset)), normal
     def front_u(self,x,v):
         # monotonic front quarter: find surface coordinate for physical lateral distance
         lo=0;hi=self.n/4
@@ -146,14 +154,18 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
         steps=n if detail>0 else 12
         us=[n*(.26+.48*i/steps) for i in range(steps+1)]
         vs=[.13+3.05*sin(pi*i/steps)**.67 for i in range(steps+1)]
-        parts.append(ribbon('뒤꿈치 U자 절개','뒤꿈치 패널',[s.at(u,v,.0017) for u,v in zip(us,vs)],[s.normal(u,v) for u,v in zip(us,vs)],.0015,2))
+        samples = [s.sample(u, v, .0017) for u, v in zip(us, vs)]
+        points, normals = zip(*samples)
+        parts.append(ribbon('뒤꿈치 U자 절개', '뒤꿈치 패널', points, normals, .0015, 2))
     if laces:
         vs=[vstart+(vend-vstart)*i/(lace_rows-1) for i in range(lace_rows)]
         def lace(x0,v0,x1,v1,raised,label):
             steps=[4,8,12][detail];ps=[];ns=[]
             for i in range(steps+1):
                 t=i/steps;v=v0+(v1-v0)*t;x=x0+(x1-x0)*t;u=s.front_u(x,v)
-                ps.append(s.at(u,v,.0048+raised*sin(pi*t)**2));ns.append(s.normal(u,v))
+                point, normal = s.sample(u, v, .0048 + raised * sin(pi*t)**2)
+                ps.append(point)
+                ns.append(normal)
             parts.append(ribbon(label,'끈',ps,ns,.0032,2 if detail<2 else 4,.0011))
         lace(-halfwidth(vs[0]),vs[0],halfwidth(vs[0]),vs[0],0,'하단 가로끈')
         for i in range(lace_rows-1):
@@ -161,7 +173,12 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
         if eyelets:
             for v in vs:
                 for sign in [-1,1]:
-                    u=s.front_u(sign*halfwidth(v)*1.10,v);p=s.at(u,v,.0031);no=s.normal(u,v);a=unit(cross(no,(0,0,1)));b=unit(cross(no,a));vv=[];count=6 if detail<2 else 8
+                    u = s.front_u(sign*halfwidth(v)*1.10, v)
+                    p, no = s.sample(u, v, .0031)
+                    a = unit(cross(no, (0, 0, 1)))
+                    b = unit(cross(no, a))
+                    vv = []
+                    count = 6 if detail < 2 else 8
                     for rad in [.0022,.00135]:vv.extend([add(p,add(mul(a,rad*cos(2*pi*i/count)),mul(b,rad*sin(2*pi*i/count)))) for i in range(count)])
                     parts.append(part('작은 아일렛','아일렛',vv,[(i,(i+1)%count,count+(i+1)%count,count+i) for i in range(count)]))
     if seams:
@@ -188,10 +205,10 @@ if bpy:
         geometry=generate(detail,lace_rows,laces,eyelets,seams,panels);factor=length/.28
         coll=bpy.data.collections.new('원화 맞춤 부츠');context.scene.collection.children.link(coll)
         cursor=context.scene.cursor.location.copy();created=[]
-        for side in ([1,-1] if pair else [1]):
-            vv=[];ff=[];keys=[]
+        for side in (1, -1) if pair else (1,):
+            vv, ff, keys = [], [], []
+            shift = spacing / 2 * side if pair else 0
             for p in geometry:
-                shift = spacing / 2 * side if pair else 0
                 xx = [(x * factor * width * side + shift, y * factor,
                        z * factor * height) for x, y, z in p['v']]
                 fs = [tuple(reversed(f)) for f in p['f']] if side < 0 else p['f']

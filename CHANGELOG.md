@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Boot generator 2.0.2 reuses sampled surface normals for laces, heel trim and eyelets, and avoids computing normals for zero-offset points. All 144 tested geometry configurations match the previous version exactly.
+- Hair setup preserves existing materials on first run by default, with an explicit opt-in for replacing them; reject malformed hexadecimal colors.
+- Add regression checks for surface sampling, first-run material policy and malformed colors. Eight standalone Python tests pass; Blender runtime is not tested.
+
 - Organize existing scripts into footwear and hair-material folders; preserve the original tool filenames and implementation.
 - Add per-folder usage notes and clarify experimental status in both root READMEs.
 - Update test paths and recursive syntax checking to match the new layout.

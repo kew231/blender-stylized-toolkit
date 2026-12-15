@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Blender 5.x + VRM Add-on: selected hair only. Run in Object Mode.
-SETUP: first run assigns black hair and adds optional red/highlight slots.
+SETUP: adds base/accent/highlight slots; existing face assignments are protected by default.
 RED_SELECTED / HIGHLIGHT_SELECTED / BASE_SELECTED: in Edit Mode select faces,
 then run to assign the corresponding material without changing geometry.
 """
@@ -10,6 +10,7 @@ import bmesh
 
 # -------------------- 사용자 설정 --------------------
 MODE = 'SETUP'  # SETUP / RED_SELECTED / HIGHLIGHT_SELECTED / BASE_SELECTED
+REPLACE_EXISTING_ON_FIRST_SETUP = False  # Opt in to replacing existing face assignments.
 BASE_HEX = '#33343C'
 SHADE_HEX = '#191A22'
 RED_HEX = '#A32935'
@@ -33,8 +34,8 @@ TAG = 'vtuber_hair_mtoon_v1'
 
 
 def linear_hex(value):
-    value = value.lstrip('#')
-    if len(value) != 6:
+    value = value[1:] if value.startswith('#') else value
+    if len(value) != 6 or any(c not in '0123456789abcdefABCDEF' for c in value):
         raise ValueError('HEX 색상은 6자리여야 합니다.')
     def linear(x):
         return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
@@ -84,6 +85,14 @@ def get_owned_slots(obj):
     return result
 
 
+def should_assign_base(obj, owned_slots):
+    """Auto-assign only on new, unassigned meshes or explicit first-run opt-in."""
+    return not owned_slots and (
+        REPLACE_EXISTING_ON_FIRST_SETUP or
+        not any(slot.material is not None for slot in obj.material_slots)
+    )
+
+
 def setup():
     if bpy.context.mode != 'OBJECT':
         raise RuntimeError('SETUP은 오브젝트 모드에서 실행하세요.')
@@ -112,6 +121,7 @@ def setup():
         raise
     for obj in objs:
         old = get_owned_slots(obj)
+        assign_base = should_assign_base(obj, old)
         slots = {}
         for name, mat in zip(NAMES, mats):
             if name in old:
@@ -122,7 +132,7 @@ def setup():
                 obj.data.materials.append(mat)
                 i = len(obj.material_slots) - 1
             slots[name] = i
-        if not old:
+        if assign_base:
             for poly in obj.data.polygons:
                 poly.material_index = slots[NAMES[0]]
         # On subsequent runs, keep all face assignments, including unrelated

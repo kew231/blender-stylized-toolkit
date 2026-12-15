@@ -4,7 +4,7 @@
 
 Requirements: Blender 5.x target and a compatible [VRM Add-on for Blender](https://vrm-addon-for-blender.info/). Back up the project before running.
 
-- In Object Mode, select the intended hair meshes and run with `MODE = 'SETUP'`. The initial setup assigns the base material to faces.
+- In Object Mode, select the intended hair meshes and run with `MODE = 'SETUP'`. Existing face assignments are preserved by default. Unassigned meshes receive the base material; set `REPLACE_EXISTING_ON_FIRST_SETUP = True` only to deliberately replace assignments on first setup.
 - In Edit Mode, select faces and run with `RED_SELECTED`, `HIGHLIGHT_SELECTED` or `BASE_SELECTED` to assign the corresponding material.
 - Adjust HEX color constants to customize the look. Subsequent setup runs preserve face assignments when toolkit slots already exist.
 

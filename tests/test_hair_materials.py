@@ -20,8 +20,20 @@ class TestHairMaterials(unittest.TestCase):
         self.assertEqual(convert('#000000'), (0.0, 0.0, 0.0))
         self.assertEqual(convert('#FFFFFF'), (1.0, 1.0, 1.0))
         self.assertAlmostEqual(convert('#808080')[0], 0.2158605, places=6)
-        with self.assertRaises(ValueError):
-            convert('#FFF')
+        for invalid in ('#FFF', '##123456', '-12345', 'GG1234', '12 456'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                convert(invalid)
+
+    def test_first_setup_policy(self):
+        env = self.load_script()
+        decide = env['should_assign_base']
+        blank = SimpleNamespace(material_slots=[])
+        existing = SimpleNamespace(material_slots=[SimpleNamespace(material={})])
+        self.assertTrue(decide(blank, {}))
+        self.assertFalse(decide(existing, {}))
+        env['REPLACE_EXISTING_ON_FIRST_SETUP'] = True
+        self.assertTrue(decide(existing, {}))
+        self.assertFalse(decide(existing, {env['NAMES'][0]: 0}))
 
     def test_rerun_preserves_face_assignments(self):
         env = self.load_script()

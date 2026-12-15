@@ -30,6 +30,17 @@ class TestScripts(unittest.TestCase):
             with self.subTest(detail=detail, lace_rows=lace_rows, laces=laces, eyelets=eyelets, seams=seams, panels=panels):
                 self.check_parts(m['generate'](detail, lace_rows, laces, eyelets, seams, panels))
 
+    def test_surface_sample(self):
+        m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
+        for detail in range(3):
+            rings, _ = m['make_upper'](detail)
+            surface = m['Surface'](rings)
+            for u, v in ((0, 0), (2.5, 2), (-1.2, 4.8)):
+                point, normal = surface.sample(u, v, .0031)
+                self.assertEqual(point, surface.at(u, v, .0031))
+                self.assertEqual(normal, surface.normal(u, v))
+                self.assertEqual(surface.at(u, v), surface.p(u, v))
+
     def test_invalid_boot_parameters(self):
         m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
         for detail in (-1, 3):

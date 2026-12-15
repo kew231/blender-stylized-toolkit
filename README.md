@@ -35,7 +35,7 @@ Each tool folder contains a short usage guide. Only implemented tools are listed
 ## Limitations
 
 - Original Korean UI labels are retained. These are scripts and a legacy add-on, not a packaged Blender Extensions distribution.
-- The initial hair setup replaces face material assignments with the base hair material. On subsequent runs with existing toolkit slots, face assignments (including unrelated materials) are preserved. Use a copy of your mesh or project. Shared/linked meshes are rejected by the script. It does not create hair geometry.
+- Hair setup preserves existing face material assignments by default, including on the first run. On an unassigned mesh, it automatically assigns the base material. Set `REPLACE_EXISTING_ON_FIRST_SETUP = True` only if you intentionally want to replace existing assignments on first setup; subsequent runs preserve assignments. Use a copy of your mesh or project. Shared/linked meshes are rejected by the script. It does not create hair geometry.
 - Boot meshes may need cleanup, fitting, UV mapping and rigging before use in a game. Open cuff/shell boundaries are expected; the models are not certified for 3D printing.
 - No Blender runtime was available during preparation of this package. The included tests check Python syntax, geometry index validity, input validation and hair material logic with mocked objects outside Blender, not visual appearance, topology quality, VRM export, or compatibility with every Blender release.
 - No original character art, game project assets, videos, models or credentials are included. Boot scripts retain their existing geometric template coordinates.

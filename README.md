@@ -8,7 +8,7 @@ Experimental, local-first Blender tools for stylized character production. No AI
 
 | Tool | Purpose | Guide |
 | --- | --- | --- |
-| Character Kit 0.2.9 | Reusable character masters, guided landmarks, adaptive face/body and arm-chain weights, local mesh editing, shape keys and optimized live morph evaluation | [Character Kit](character-kit/README.md) |
+| Character Kit 0.5.1 RC | Guided landmarks, continuous limb/neck weights, automatic detail pivots, adaptive morphs, local strain repair, optional surface-frame, volume and collision constraints | [Character Kit](character-kit/README.md) |
 | Footwear 2.5 | Adjustable stylized boot geometry and starter UVs | [Footwear](scripts/footwear/README.md) |
 | Hair Strip 1.4 | Editable hair geometry from guide edges | [Hair geometry](scripts/hair_geometry/README.md) |
 | Hair MToon | Assign and configure VRM hair materials | [Hair materials](scripts/hair_materials/README.md) |
@@ -36,7 +36,7 @@ tools/              Source privacy checks
 
 [Tests](tests/README.md) · [Offline viewer](viewer/README.md) · [Privacy tools](tools/README.md)
 
-Run `python -m unittest discover -s tests -v` for the original tools. Character Kit requires NumPy for standalone tests; see [its testing guide](character-kit/TESTING.md) and [local v0.2.8 verification report](character-kit/TEST_REPORT.txt).
+Run `python -m unittest discover -s tests -v` for the original tools. Character Kit requires NumPy for standalone tests; see [its testing guide](character-kit/TESTING.md) and [local v0.5.1 RC verification report](character-kit/TEST_REPORT.txt).
 
 [Character Kit CI](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/character-kit.yml) · [Geometry CI and sample viewer](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)
 

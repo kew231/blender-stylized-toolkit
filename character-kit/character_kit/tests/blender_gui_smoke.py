@@ -29,7 +29,7 @@ for ob in ctx.scene.objects:
         try:ob.hide_set(True)
         except Exception:pass
 b.hide_set(False)
-steps=['wizard','wizard_jaw','wizard_manage','maintenance','edit','morph','pivot','performance','surface','shape','advanced','parts','parts_advanced','library','library_advanced']
+steps=['wizard','wizard_jaw','wizard_manage','maintenance','edit','morph','auto_detail','jaw_detail','cheek_detail','detail_link','detail_display','adaptive_engine','pivot','performance','surface','shape','advanced','parts','parts_advanced','library','library_advanced']
 index=-1;attempt=0
 def change(p):
     global phase
@@ -52,7 +52,35 @@ def change(p):
         s.section='MORPH';s.control_filter='FACE';cid=next(iter(ck.meta(b)['controls']))
         ck.select_control(bpy.context,b,cid)
         h=ck.objects_for(b,ck.CID)[cid];h.location.z-=ck.get_cache(b)['diag']*.004;ck.evaluate(b,bpy.context,True,False)
-    elif p=='pivot':s.ui_pivot=True
+    elif p=='auto_detail':
+        assert bpy.ops.ck.reset('EXEC_DEFAULT',all=True)=={'FINISHED'}
+        s.ui_auto_detail=True
+        assert bpy.ops.ck.analyze_detail('EXEC_DEFAULT')=={'FINISHED'}
+    elif p=='jaw_detail':
+        s.detail_scope='JAW_DETAIL';assert bpy.ops.ck.analyze_detail('EXEC_DEFAULT')=={'FINISHED'}
+    elif p=='cheek_detail':
+        s.detail_scope='CHEEK_DETAIL';assert bpy.ops.ck.analyze_detail('EXEC_DEFAULT')=={'FINISHED'}
+    elif p=='detail_link':
+        s.wizard_profile='FACE'
+        assert bpy.ops.ck.wizard_start()=={'FINISHED'}
+        while s.wizard_index>=0:
+            try:r=bpy.ops.ck.wizard_next()
+            except RuntimeError as exc:
+                if not s.make_pair or not any(k in str(exc) for k in ('반대쪽','대칭','중앙선')):raise
+                s.make_pair=False;r=bpy.ops.ck.wizard_next()
+            assert r=={'FINISHED'}
+        s.section='MORPH';s.detail_scope='CONTOUR';s.detail_density='HIGH'
+        assert bpy.ops.ck.generate_detail('EXEC_DEFAULT')=={'FINISHED'}
+        assert any(v.get('detail_key') for v in ck.meta(b)['controls'].values())
+        assert bpy.ops.ck.detail_link(mode='SUPPORT')=={'FINISHED'}
+    elif p=='detail_display':
+        s.detail_display='PRIMARY';assert bpy.ops.ck.detail_link(mode='CLEAR')=={'FINISHED'}
+        assert bpy.ops.ck.prune_detail()=={'FINISHED'}
+        s.detail_display='LINKED'
+    elif p=='adaptive_engine':
+        assert bpy.ops.ck.detail_link(mode='ADAPTIVE')=={'FINISHED'}
+        s.detail_display='ALL'
+    elif p=='pivot':s.detail_display='ALL';s.ui_auto_detail=False;s.ui_pivot=True
     elif p=='performance':s.ui_performance=True;s.ui_pivot=False
     elif p=='surface':s.ui_performance=False;s.ui_surface=True;s.ui_pivot=False
     elif p=='shape':s.ui_surface=False;s.ui_shape=True

@@ -12,10 +12,12 @@ from mathutils.kdtree import KDTree
 import json, os, uuid, time, traceback
 from pathlib import Path
 import numpy as np
-from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support
+from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.2.9'; GUIDE='ck_socket_guide'
+FOLLOW='ck_detail_follow_offset'
+FOLLOW_ROT='ck_detail_follow_rotation'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.5.1'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -156,20 +158,52 @@ def select_control(context,b,cid):
     if 'weight_hardness' in d['controls'][cid]:context.scene.ck.hardness=d['controls'][cid]['weight_hardness']
     if h: activate(context,h)
 
+def control_basis(o):
+    if o.get(FOLLOW_ROT):
+        # Reconstruct the user's channels, excluding the display-only frame.
+        if o.rotation_mode=='QUATERNION':q=o.rotation_quaternion
+        elif o.rotation_mode=='AXIS_ANGLE':
+            from mathutils import Quaternion
+            aa=o.rotation_axis_angle;q=Quaternion(Vector(aa[1:]),aa[0])
+        else:q=o.rotation_euler.to_quaternion()
+        return Matrix.LocRotScale(o.location,q,o.scale)
+    m=o.matrix_basis
+    if o.get(FOLLOW):
+        m=m.copy();m.translation=o.location
+    return m
+
+def clear_detail_rotation(o):
+    if o.get(FOLLOW_ROT):
+        o.delta_rotation_euler=(0.,0.,0.);o.delta_rotation_quaternion=(1.,0.,0.,0.);del o[FOLLOW_ROT]
+
+def clear_detail_offset(o):
+    clear_detail_rotation(o)
+    if o.get(FOLLOW):
+        o.delta_location=(0.,0.,0.);del o[FOLLOW]
+
 def local_matrix(o,b):
-    if o.parent==b: return o.matrix_parent_inverse @ o.matrix_basis
+    if o.parent==b: return o.matrix_parent_inverse @ control_basis(o)
     if o.parent and o.parent.get(CID) and o.parent.get(OWNER)==b.get(OWNER):
-        return local_matrix(o.parent,b) @ o.matrix_parent_inverse @ o.matrix_basis
+        return local_matrix(o.parent,b) @ o.matrix_parent_inverse @ control_basis(o)
     return b.matrix_world.inverted_safe() @ o.matrix_world
 
 def set_local(o,b,m):
     m=Matrix(m)
-    if o.parent==b: o.matrix_basis=o.matrix_parent_inverse.inverted_safe() @ m
-    elif o.parent and o.parent.get(CID) and o.parent.get(OWNER)==b.get(OWNER):
-        o.matrix_basis=o.matrix_parent_inverse.inverted_safe() @ local_matrix(o.parent,b).inverted_safe() @ m
-    else: o.matrix_world=b.matrix_world @ m
+    offset=o.delta_location.copy() if o.get(FOLLOW) else None
+    rotation=(o.delta_rotation_euler.copy(),o.delta_rotation_quaternion.copy()) if o.get(FOLLOW_ROT) else None
+    if offset is not None:o.delta_location=(0.,0.,0.)
+    if rotation is not None:o.delta_rotation_euler=(0.,0.,0.);o.delta_rotation_quaternion=(1.,0.,0.,0.)
+    try:
+        if o.parent==b: o.matrix_basis=o.matrix_parent_inverse.inverted_safe() @ m
+        elif o.parent and o.parent.get(CID) and o.parent.get(OWNER)==b.get(OWNER):
+            o.matrix_basis=o.matrix_parent_inverse.inverted_safe() @ local_matrix(o.parent,b).inverted_safe() @ m
+        else: o.matrix_world=b.matrix_world @ m
+    finally:
+        if offset is not None:o.delta_location=offset
+        if rotation is not None:o.delta_rotation_euler=rotation[0];o.delta_rotation_quaternion=rotation[1]
 
 def parent_local(o,parent,b,m):
+    clear_detail_offset(o)
     o.parent=parent; o.matrix_parent_inverse=Matrix.Identity(4); set_local(o,b,m)
 
 def mirror_mapping(b,c,d):
@@ -236,11 +270,12 @@ def build_cache(b):
     for cid,info in d['controls'].items():
         side=int(info.get('volume_side',0))
         if side: w[cid]=volume.restrict_weights(a,w[cid],d['plane'],side,float(info.get('volume_feather',0)))
+    detail_link.augment(d['controls'],w,a,d['plane'],d.get('detail_support',0.))
     influence=np.zeros(len(a))
     for value in w.values():np.maximum(influence,value,out=influence)
     c={**ref,'geometry_ref':ref,'d':d,'handles':handles,'parts':parts,'weights':w,'protect':protect,'influence':influence,
        'prepared':core.prepare_deform(a,d['controls'],w,protect),
-       'last':None,'locals':{cid:arr(o.matrix_basis) for cid,o in handles.items()},'result':a.copy(),'smooth':False}
+       'last':None,'locals':{cid:arr(control_basis(o)) for cid,o in handles.items()},'result':a.copy(),'smooth':False}
     return keep_recent(CACHE,b.as_pointer(),c,limit=1 if len(a)>=50000 else 2)
 
 def get_cache(b):
@@ -248,7 +283,7 @@ def get_cache(b):
     return keep_recent(CACHE,b.as_pointer(),c,limit=1 if len(c['base'])>=50000 else 2) if c is not None else build_cache(b)
 
 def sync_mirror_controls(b,c,context):
-    d=c['d']; h=c['handles']; now={cid:arr(o.matrix_basis) for cid,o in h.items()}
+    d=c['d']; h=c['handles']; now={cid:arr(control_basis(o)) for cid,o in h.items()}
     before=c.get('locals'); c['locals']=now
     if before is None or not context.scene.ck.mirror_move: return
     active=context.object; active_cid=active.get(CID) if active else None
@@ -265,7 +300,7 @@ def sync_mirror_controls(b,c,context):
         t=arr(local_matrix(h[source],b)) @ np.linalg.inv(np.array(d['controls'][source]['rest']))
         m=core.mirror_delta(t,d.get('plane',0.)) @ np.array(d['controls'][dest]['rest'])
         set_local(h[dest],b,m)
-    c['locals']={cid:arr(o.matrix_basis) for cid,o in h.items()}
+    c['locals']={cid:arr(control_basis(o)) for cid,o in h.items()}
 
 def active_shapes(b):
     sk=b.data.shape_keys
@@ -311,6 +346,199 @@ def part_transforms(c,result):
         plans.append((c['parts'][pid],frame @ np.array(p['offset'])))
     return plans
 
+def legacy_deform_geometry(c,currents):
+    d=c['d']
+    result=core.deform_prepared(c['base'],currents,c['prepared'],d.get('blend_mode','BALANCED'))
+    raw=result
+    if d.get('smooth',0)>0 and not np.array_equal(result,c['base']):
+        # Only changed controls contribute to the regularizer. Keep anchors exact.
+        inf=precision.active_influence(c['base'],d['controls'],currents,c['weights'])
+        if d.get('smooth_mode','LEGACY')=='LOCAL':
+            result=surface_smooth.smooth_local(c['base'],result,inf,c['smooth_graph'],d.get('iterations',6),d['smooth'],c['protect'])
+        else:
+            result=precision.refine(c['base'],result,c['edges'],inf,d.get('iterations',4),d['smooth'],c['protect'])
+    if d.get('smooth',0)>0 and not np.array_equal(raw,c['base']):
+        # Do not let unequal mesh connectivity split coherent UV seams.
+        weight_seams(c)
+        result=landmark_weights.synchronize_displacement_batched(c['base'],raw,result,c['seam_batches'],c['protect'],c['diag']*1e-6)
+    if d.get('quality_guard',True) and d.get('smooth',0)>0 and not np.array_equal(raw,c['base']):
+        result=face.select_regularized_cached(c['base'],raw,result,inf,c['quality_reference'])
+    return result
+
+def guard_distortion(c,result):
+    ref=c['geometry_ref']
+    if 'distortion_reference' not in ref:
+        ref['distortion_reference']=adaptive_engine.distortion_reference(c['base'],c['edges'],c['triangles'])
+    weight_seams(c)
+    reference=ref['distortion_reference']
+    old=adaptive_engine.repair_distortion(c['base'],result,reference,c['smooth_graph'],c['protect'],c['seam_batches'],c['diag']*1e-6)
+    if old[1]==1. and not old[2]:return old
+    active=np.any(result!=c['base'],axis=1)
+    return final_solver.constrained_strain(c['base'],result,adaptive_engine.active_reference(reference,active),c['smooth_graph'],c['protect'],c['seam_batches'],adaptive_engine.distortion_counts,old)
+
+
+def deform_geometry(c,currents):
+    d=c['d']
+    if d.get('morph_engine','LEGACY')!='ADAPTIVE':
+        return legacy_deform_geometry(c,currents)
+    if 'adaptive' not in c:
+        c['adaptive']=adaptive_engine.prepare(c['base'],c['triangles'],d['controls'],c['weights'],c['protect'],d['plane'])
+    p=c['adaptive']
+    if p is None:return legacy_deform_geometry(c,currents)
+    key=tuple((k,tuple(currents[k].ravel())) for k in p['primary'])
+    cached=c.get('adaptive_field')
+    if cached is None or cached[0]!=key:
+        main=dict(c, d=dict(d,controls=p['primary']), prepared=p['main'],
+                  weights={k:c['weights'][k] for k in p['primary']})
+        primary=legacy_deform_geometry(main,{k:currents[k] for k in p['primary']})
+        factor=1.;local=False
+        if d.get('strain_guard',False) and not np.array_equal(primary,c['base']):
+            primary,factor,local=guard_distortion(c,primary)
+        offsets={k:adaptive_engine.follow(c['base'],primary,b) for k,b in p['bindings'].items()}
+        frames={k:final_solver.surface_rotation(c['base'],primary,b) for k,b in p['bindings'].items()} if d.get('surface_frame',False) else {}
+        cached=(key,primary,offsets,factor,local,frames)
+        c['adaptive_field']=cached
+    primary=cached[1]
+    c['primary_strain']=cached[3:5]
+    if all(np.array_equal(currents[k],np.asarray(v['rest'])) for k,v in p['secondary'].items()):
+        return primary.copy()
+    residual_currents={}
+    for k,v in p['secondary'].items():
+        offset=cached[2].get(k,np.zeros(3)) if d.get('detail_follow',True) else np.zeros(3)
+        if d.get('detail_follow',True) and k in cached[5]:
+            residual_currents[k]=final_solver.transport_frame(v['rest'],currents[k],offset,cached[5][k])
+        else:residual_currents[k]=adaptive_engine.transport_current(v['rest'],currents[k],offset)
+    raw=core.deform_prepared(primary,residual_currents,p['residual'],'DIRECT')
+    if np.array_equal(raw,primary):return raw
+    # Regularize only the residual displacement, not the already deformed face.
+    inf=precision.active_influence(c['base'],p['secondary'],residual_currents,p['weights'])
+    refined=raw
+    if d.get('smooth',0)>0:
+        refined=surface_smooth.smooth_local(primary,raw,inf,c['smooth_graph'],d.get('iterations',6),d['smooth'],c['protect'])
+        weight_seams(c)
+        refined=landmark_weights.synchronize_displacement_batched(primary,raw,refined,c['seam_batches'],c['protect'],c['diag']*1e-6)
+        if d.get('quality_guard',True):
+            refined=face.select_regularized_cached(c['base'],raw,refined,inf,c['quality_reference'])
+            refined=adaptive_engine.area_guard(primary,raw,refined,c['triangles'],inf)
+    return refined
+
+def detail_follow_positions(b,c,currents,result):
+    """Use main-only surface displacement, not a second mesh transform.
+    Cache the field when only secondary points change. No double deformation."""
+    d=c['d'];h=c['handles'];controls=d['controls']
+    if not d.get('detail_follow',True):
+        return {}
+    if d.get('morph_engine','LEGACY')=='ADAPTIVE' and c.get('adaptive_field') is not None:
+        return c['adaptive_field'][2]
+    samples=c.get('detail_samples')
+    if samples is None:
+        samples={}
+        child_parents={v.get('parent') for v in controls.values()}
+        for cid,info in controls.items():
+            if not detail_link.eligible(info) or cid in child_parents or h[cid].parent!=b:continue
+            if not any(k in controls and not controls[k].get('detail_key') for k in info['detail_anchors']):continue
+            ix=detail_link.sample_index(c['base'],np.asarray(info['rest'])[:3,3],c['weights'][cid])
+            if ix is not None:samples[cid]=ix
+        c['detail_samples']=samples
+    if not samples:return {}
+    secondary={i for i,v in controls.items() if v.get('detail_key')}
+    rest={i:np.asarray(controls[i]['rest'],float) for i in secondary}
+    # If an advanced user has made a hierarchy under a secondary control,
+    # don't isolate that hierarchy; this feature supports free surface details.
+    if any(v.get('parent') in secondary for v in controls.values()):return {}
+    key=tuple((i,tuple(m.ravel())) for i,m in currents.items() if i not in secondary)
+    cached=c.get('detail_follow_field')
+    if cached is not None and cached[0]==key:field=cached[1]
+    else:
+        if all(np.allclose(currents[i],rest[i],rtol=0,atol=1e-7) for i in secondary):
+            primary=result
+        else:
+            primary=deform_geometry(c,{**currents,**rest})
+        # Store only sampled offsets, not another full-size vertex array.
+        field={cid:np.asarray(primary[ix]-c['base'][ix],float) for cid,ix in samples.items()}
+        c['detail_follow_field']=(key,field)
+    return field
+
+def apply_detail_follow(b,c,offsets):
+    field=c.get('adaptive_field');frames=field[5] if field is not None and len(field)>5 and c['d'].get('detail_follow',True) else {}
+    for cid,o in c['handles'].items():
+        if cid not in offsets:
+            clear_detail_offset(o);continue
+        v=offsets[cid]
+        frame=frames.get(cid)
+        if frame is None or np.allclose(frame,np.eye(3),atol=1e-8) or o.rotation_mode=='AXIS_ANGLE':clear_detail_rotation(o)
+        else:
+            # Generated residual handles are directly parented to the master.
+            parent_rotation=o.matrix_parent_inverse.to_3x3().normalized()
+            q=(parent_rotation.inverted_safe() @ Matrix(frame.tolist()) @ parent_rotation).to_quaternion()
+            if not o.get(FOLLOW_ROT):o[FOLLOW_ROT]=True
+            if o.rotation_mode=='QUATERNION':
+                if o.delta_rotation_quaternion.rotation_difference(q).angle>1e-7:o.delta_rotation_quaternion=q
+            else:
+                e=q.to_euler('XYZ',o.delta_rotation_euler)
+                if (Vector(e)-Vector(o.delta_rotation_euler)).length>1e-7:o.delta_rotation_euler=e
+        if np.max(np.abs(v))<=1e-12:
+            if o.get(FOLLOW):o.delta_location=(0.,0.,0.);del o[FOLLOW]
+            continue
+        # delta_location is reserved for generated surface controls only.
+        # It changes the displayed location, not the stored morph transform.
+        delta=o.matrix_parent_inverse.to_3x3().inverted_safe() @ Vector(v)
+        if not o.get(FOLLOW):o[FOLLOW]=True
+        if (o.delta_location-delta).length>1e-9:o.delta_location=delta
+
+def overlap_query(c):
+    ref=c['geometry_ref'];tri=np.asarray(c['triangles'],dtype=np.intp).reshape(-1,3)
+    if len(tri)>mesh_audit.MAX_TRIANGLES:raise ValueError(f'교차 검사는 삼각형 {mesh_audit.MAX_TRIANGLES:,}개 이하에서 지원합니다.')
+    groups=weight_seams(c);rep=mesh_audit.representatives(len(c['base']),groups)
+    indices=tri.tolist()
+    def overlaps(a):
+        tree=BVHTree.FromPolygons([Vector(v) for v in a],indices,all_triangles=True,epsilon=0.)
+        return mesh_audit.nonadjacent_pairs(tree.overlap(tree),tri,rep)
+    if 'baseline_overlap_pairs' not in ref:ref['baseline_overlap_pairs']=overlaps(c['base'])
+    return lambda a:overlaps(a)-ref['baseline_overlap_pairs']
+
+def final_constraints(c,currents,result):
+    d=c['d'];ref=c['geometry_ref'];a=c['base'];c['final_status']=''
+    if not (d.get('physical_volume',False) or d.get('collision_repair',False)):return result
+    if np.array_equal(a,result):return result
+    weight_seams(c);tri=np.asarray(c['triangles'],dtype=np.intp).reshape(-1,3)
+    if 'distortion_reference' not in ref:ref['distortion_reference']=adaptive_engine.distortion_reference(a,c['edges'],tri)
+    reference=ref['distortion_reference']
+    def valid(x):return np.isfinite(x).all() and (not d.get('strain_guard',False) or not any(adaptive_engine.distortion_counts(x,reference)))
+    notes=[];components=[]
+    if d.get('physical_volume',False):
+        intentional=False
+        for k,v in d['controls'].items():
+            if not v.get('enabled',True) or v.get('strength',1.)==0:continue
+            r=np.asarray(v['rest']);m=currents[k]
+            if np.allclose(r,m,rtol=0,atol=1e-8):continue
+            dr=float(np.linalg.det(r[:3,:3]));dm=float(np.linalg.det(m[:3,:3]))
+            if v['kind'] in {'VOLUME','SCALE'} or not np.isfinite([dr,dm]).all() or abs(dr)<1e-12 or abs(dm/dr-1.)>1e-5:intentional=True;break
+        if intentional:notes.append('의도적 볼륨·크기 변형: 체적 보정 생략')
+        else:
+            if 'closed_shells' not in ref:
+                reps=mesh_audit.representatives(len(a),c['seam_groups'])
+                ref['closed_shells']=final_solver.closed_components(a,tri,reps)
+            components=ref['closed_shells']
+            if not components:notes.append('닫힌 방향 일관 메시 없음: 체적 보정 생략')
+            else:result,_=final_solver.preserve_volume(a,result,components,c['protect'],c['seam_batches'],valid)
+    if d.get('collision_repair',False):
+        try:
+            query=overlap_query(c);pairs=query(result)
+            if pairs:
+                result,left,factor=final_solver.resolve_collisions(a,result,tri,pairs,query,c['smooth_graph'],c['protect'],c['seam_batches'],valid)
+                notes.append(f'신규 겹침 {len(pairs)}→{left} / 전체 배율 {factor:.0%}')
+                if left:notes.append('미해결: 변형량을 줄이세요')
+            else:notes.append('신규 비인접 겹침 없음')
+        except ValueError as exc:
+            # A topology change or pair cap must not freeze the live preview.
+            notes.append('교차 복구 생략 (검사 실패): '+str(exc))
+    if components:
+        error=max(abs(final_solver.volume_value(result,t,o)-v)/abs(v) for t,_,o,v in components)
+        notes.append(f'닫힌 셸 {len(components)}개 / 최대 체적 오차 {error:.2%}'+(' (미해결)' if error>.002 else ''))
+    c['final_status']=' | '.join(notes)
+    return result
+
 def evaluate(b,context,force=False,mirror=True):
     global BUSY
     if BUSY: return None
@@ -322,34 +550,35 @@ def evaluate(b,context,force=False,mirror=True):
         currents={cid:arr(local_matrix(o,b)) for cid,o in h.items()}
         signature=(tuple((cid,tuple(np.round(m.ravel(),8))) for cid,m in sorted(currents.items())),shape_signature(b) if d.get('follow_shape_keys',True) else ())
         if not force and c['last']==signature: return c['result']
-        result=core.deform_prepared(c['base'],currents,c['prepared'],d.get('blend_mode','BALANCED'))
-        raw=result
-        if d.get('smooth',0)>0 and not np.array_equal(result,c['base']):
-            # Only changed controls contribute to the regularizer. Keep anchors exact.
-            inf=precision.active_influence(c['base'],d['controls'],currents,c['weights'])
-            if d.get('smooth_mode','LEGACY')=='LOCAL':
-                result=surface_smooth.smooth_local(c['base'],result,inf,c['smooth_graph'],d.get('iterations',6),d['smooth'],c['protect'])
-            else:
-                result=precision.refine(c['base'],result,c['edges'],inf,d.get('iterations',4),d['smooth'],c['protect'])
-        if d.get('smooth',0)>0 and not np.array_equal(raw,c['base']):
-            # Do not let unequal mesh connectivity split coherent UV seams.
-            weight_seams(c)
-            result=landmark_weights.synchronize_displacement_batched(c['base'],raw,result,c['seam_batches'],c['protect'],c['diag']*1e-6)
-        if d.get('quality_guard',True) and d.get('smooth',0)>0 and not np.array_equal(raw,c['base']):
-            result=face.select_regularized_cached(c['base'],raw,result,inf,c['quality_reference'])
+        c.pop('primary_strain',None)
+        result=deform_geometry(c,currents)
+        raw_result=result
+        main_factor,main_local=c.get('primary_strain',(1.,False))
+        c['strain_factor']=main_factor;c['strain_local']=main_local;c['residual_strain_factor']=1.
+        if d.get('morph_engine')=='ADAPTIVE' and d.get('strain_guard',False) and not np.array_equal(result,c['base']):
+            field=c.get('adaptive_field')
+            if field is None or not np.array_equal(result,field[1]):
+                result,factor,local=guard_distortion(c,result)
+                c['strain_factor']=min(main_factor,factor)
+                c['residual_strain_factor']=factor;c['strain_local']=main_local or local
+        result=final_constraints(c,currents,result)
         if d.get('reject_extreme',True) and not np.array_equal(result,c['base']):
             q=face.severe_quality_cached(c['base'],result,c['quality_reference'])
             if sum(q.values()): raise ValueError(f"극단적 변형 차단: 단축 {q['short']} / 신장 {q['long']} / 붕괴 {q['collapsed']}. 조작량을 줄이거나 정밀 설정에서 제한을 해제하세요.")
         visible=visible_shapes(b,result) if d.get('follow_shape_keys',True) else result
         plans=part_transforms(c,visible)
         curve_plans=curve_transforms(b,c,visible)
+        offsets=detail_follow_positions(b,c,currents,raw_result)
+        if c.get('residual_strain_factor',1.)<1.:
+            offsets={i:v*c['residual_strain_factor'] for i,v in offsets.items()}
         k=setup_key(b); k.data.foreach_set('co',np.asarray(result,dtype=np.float32).ravel()); b.data.update()
         for obj,matrix in plans: set_local(obj,b,matrix)
         for obj,coords in curve_plans: write_curve_key(obj,coords)
+        apply_detail_follow(b,c,offsets)
         c['result']=result; c['visible']=visible; c['last']=signature
         try: update_socket_guide(b,c,visible,context.scene.ck.socket_id)
         except Exception as exc: print('[Character Kit] Socket guide update:',exc)
-        c['locals']={cid:arr(o.matrix_basis) for cid,o in h.items()}
+        c['locals']={cid:arr(control_basis(o)) for cid,o in h.items()}
         return result
     finally: BUSY=False
 
@@ -415,6 +644,14 @@ def timer():
             if old is not None and old!=b.mode: invalidate(b)
             c=CACHE.get(key)
             if c and (len(b.data.vertices)!=len(c['base']) or len(coll_for(b).objects)<1+len(c['handles'])+len(c['parts'])): invalidate(b)
+        # Linked display follows viewport selection even when live morphing
+        # is paused. Avoid scanning controls on every unchanged timer tick.
+        st=ctx.scene.ck
+        if b and getattr(st,'detail_display','ALL')=='LINKED' and b.mode=='OBJECT' and not PAINT and st.wizard_index<0 and not st.edit_owner:
+            ob=getattr(ctx,'object',None)
+            token=str(ob.get(CID,'')) if ob and ob.get(OWNER)==b.get(OWNER) else ''
+            if st.detail_active_seen!=token:
+                st.detail_active_seen=token;apply_visibility(ctx,b)
         if not b or getattr(ctx.scene.ck,'edit_owner',None) or not ctx.scene.ck.live or b.mode!='OBJECT' or PAINT or ctx.scene.ck.wizard_index>=0 or b.data.is_editmode:return .2
         c=CACHE.get(key); snap=poll_signature(b,c,ctx)
         if FAILED_POLLS.get(key)==snap:return .25
@@ -497,8 +734,15 @@ class CK_Settings(PropertyGroup):
     edit_owner:PointerProperty(type=bpy.types.Object)
     edit_saved_live:BoolProperty(default=True)
     arm_support_enabled:BoolProperty(name='팔 전체 연결 웨이트',default=True)
+    body_chain_enabled:BoolProperty(name='목·하체 연결 웨이트',default=True)
     adaptive_weights:BoolProperty(name='자동 국소 웨이트',default=True)
     ui_maintenance:BoolProperty(name='마스터 편집·복구',default=False)
+    ui_auto_detail:BoolProperty(name='자동 세밀 피벗 생성',default=False)
+    detail_density:EnumProperty(name='세밀화 수준',items=[('LIGHT','가볍게 (최대 24개)',''),('NORMAL','균형 (최대 48개)',''),('HIGH','상세 (최대 80개)','')],default='NORMAL')
+    detail_scope:EnumProperty(name='생성 범위',items=[('ALL','전체',''),('FACE','얼굴',''),('CONTOUR','얼굴 윤곽·볼·턱선',''),('JAW_DETAIL','턱선·하악부 집중',''),('CHEEK_DETAIL','볼살·광대·관자놀이 집중',''),('BODY','몸체','')],default='ALL')
+    detail_support:FloatProperty(name='중심 연동 보강',min=0,max=.65,default=.45,subtype='FACTOR')
+    detail_report:StringProperty(default='')
+    detail_report_owner:StringProperty(default='')
     ui_pivot:BoolProperty(name='추가 피벗·웨이트',default=False)
     weights_include_legacy:BoolProperty(name='이전 버전의 미분류 웨이트 포함',default=False)
     weights_use_direct:BoolProperty(name='활성 조작점 정밀 혼합 적용',default=True)
@@ -511,6 +755,8 @@ class CK_Settings(PropertyGroup):
     ui_library:BoolProperty(name='라이브러리 경로·프리셋',default=False)
     control_filter:EnumProperty(name='표시 부위',items=[('ALL','전체',''),('FACE','얼굴 윤곽',''),('EYES','눈/눈썹',''),('NOSE','코',''),('MOUTH','입',''),('TORSO','몸통',''),('LIMBS','팔/다리',''),('OTHER','기타','')],default='ALL',update=filter_update)
     control_search:StringProperty(name='조작점 검색',update=filter_update)
+    detail_display:EnumProperty(name='세밀점 표시',items=[('ALL','전체 표시',''),('PRIMARY','기본점만',''),('LINKED','관련 세밀점','')],default='ALL',update=filter_update)
+    detail_active_seen:StringProperty(default='')
     control_page:IntProperty(name='페이지',min=1,default=1)
     show_labels:BoolProperty(name='조작점 이름 표시',default=False,update=visibility_update)
     show_only_selected:BoolProperty(name='선택 조작점만 표시',default=False,update=visibility_update)
@@ -676,7 +922,33 @@ def arm_profile(c,plane,side):
                 if side*(point[0]-plane)>0:anchors[region]=point
             profile=arm_support.from_landmarks(c['base'],plane,side,anchors)
         cache[key]=profile
+    elif cache[key] is None:
+        anchors={region_of(info):np.asarray(info['rest'],float)[:3,3] for info in c.get('d',{}).get('controls',{}).values() if region_of(info) in arm_support.REGIONS and side*(float(info['rest'][0][3])-plane)>0}
+        if len(anchors)==4:cache[key]=arm_support.from_landmarks(c['base'],plane,side,anchors)
     return cache[key]
+
+def body_chain_mask(c,region,point,plane):
+    if region not in body_chain.REGIONS:return None
+    profiles=c.setdefault('body_chain_profiles',{})
+    if plane not in profiles:profiles[plane]=body_chain.detect(c['base'],plane)
+    profile=profiles[plane]
+    w=body_chain.weights(c['base'],profile,region,point)
+    if w is not None and region!='NECK':
+        side=int(np.sign(point[0]-plane))
+        components=c.setdefault('body_chain_components',{})
+        key=(float(plane),side)
+        if key not in components:components[key]=body_chain.leg_component(c['base'],weight_graph(c,True),profile,side)
+        allowed=components[key]
+        if allowed is None:return None
+        w*=allowed
+        if np.count_nonzero(w>.95)<4:return None
+    if w is not None:
+        w=landmark_weights.synchronize_weights(w,weight_seams(c))
+        if region!='NECK':
+            side=np.sign(point[0]-plane)
+            w[side*(c['base'][:,0]-plane)<=0]=0.
+    return w
+
 
 def arm_mask(c,region,point,radius_pct,plane):
     if region not in arm_support.REGIONS:return None
@@ -692,7 +964,7 @@ def arm_mask(c,region,point,radius_pct,plane):
         w[profile['side']*(c['base'][:,0]-plane)<=0]=0
     return w
 
-def local_weights(c,seeds,radius_pct,hardness,adaptive=True,side=0,plane=0.,feather=0.):
+def local_weights(c,seeds,radius_pct,hardness,adaptive=True,side=0,plane=0.,feather=0.,face_scale=None):
     graph=weight_graph(c,adaptive)
     radius=c['diag']*radius_pct/100
     if adaptive:
@@ -702,7 +974,7 @@ def local_weights(c,seeds,radius_pct,hardness,adaptive=True,side=0,plane=0.,feat
     w=core.geodesic_weights(graph,seeds,radius,hardness,allowed)
     if adaptive:w=landmark_weights.synchronize_weights(w,groups)
     if side:
-        if adaptive:feather=max(feather,c['diag']*.004,radius*.40)
+        if adaptive:feather=max(feather,(face_scale or c['diag'])*.004,radius*.40)
         w=landmark_weights.side_cap(c['base'],w,plane,side,feather)
     if not np.any(w>1/4096):raise ValueError('유효한 영향 정점이 없습니다. 점 위치 또는 반경을 조정하세요.')
     return w,radius
@@ -738,6 +1010,8 @@ def register_point(ctx,b,point,seeds,explicit=False,geometry=None,defer=False):
         w,actual_radius=local_weights(c,seeds,s.radius,s.hardness,adaptive,local_side,d['plane'],local_feather)
     arm_w=arm_mask(c,s.region,point,s.radius,d['plane']) if adaptive and s.arm_support_enabled else None
     if arm_w is not None:w=arm_w
+    chain_w=body_chain_mask(c,s.region,point,d['plane']) if adaptive and not s.wizard_head_only and getattr(s,'body_chain_enabled',True) else None
+    if chain_w is not None:w=chain_w
     if adaptive and local_side:local_feather=max(local_feather,actual_radius*.40)
     if spec:
         if spec[1]:
@@ -752,7 +1026,10 @@ def register_point(ctx,b,point,seeds,explicit=False,geometry=None,defer=False):
         other=np.asarray(point,float).copy();other[0]=2*d['plane']-other[0]
         coverage=float(w[mapping>=0].sum()/max(w.sum(),1e-30))
         opposite_arm=arm_mask(c,s.region,other,s.radius,d['plane']) if arm_w is not None else None
-        if opposite_arm is not None:
+        opposite_chain=body_chain_mask(c,s.region,other,d['plane']) if chain_w is not None else None
+        if opposite_chain is not None:
+            other_w=opposite_chain
+        elif opposite_arm is not None:
             other_w=opposite_arm
         elif coverage>=.98:
             other_w=core.mirrored_weights(w,mapping)
@@ -768,7 +1045,7 @@ def register_point(ctx,b,point,seeds,explicit=False,geometry=None,defer=False):
             other_w=core.mirrored_weights(w,mapping)
         if adaptive:other_w=landmark_weights.synchronize_weights(other_w,weight_seams(c))
         if side:other_w=volume.restrict_weights(a,other_w,d['plane'],-side,feather)
-        if local_side:other_w=landmark_weights.side_cap(a,other_w,d['plane'],-local_side,local_feather)
+        if local_side and opposite_chain is None:other_w=landmark_weights.side_cap(a,other_w,d['plane'],-local_side,local_feather)
         if not np.any(other_w>1/4096):raise ValueError('반대쪽 영향 영역이 비어 있습니다.')
     token=uid() if mirrored else None
     prior_meta=b[META];prior_groups={g.name for g in b.vertex_groups};prior_objects=set(coll_for(b).objects)
@@ -777,11 +1054,13 @@ def register_point(ctx,b,point,seeds,explicit=False,geometry=None,defer=False):
         record=dict(region=s.region,weight_radius_pct=float(s.radius),weight_hardness=float(s.hardness),weight_source='PATCH' if explicit else 'AUTO',weight_side=local_side,weight_feather=local_feather)
         d['controls'][cid].update(record)
         if s.region in arm_support.REGIONS:d['controls'][cid]['weight_method']='ARM_CHAIN' if arm_w is not None else 'LOCAL'
+        if s.region in body_chain.REGIONS:d['controls'][cid]['weight_method']='BODY_CHAIN' if chain_w is not None else 'LOCAL'
         if spec:d['controls'][cid].update(volume_side=side,volume_feather=feather,volume_region=s.region)
         if mirrored:
             pair=new_control(b,d,label,other,other_w,'.R' if dx>0 else '.L',s.kind,token,c['diag'])
             d['controls'][pair].update(record,weight_side=-local_side)
             if s.region in arm_support.REGIONS:d['controls'][pair]['weight_method']='ARM_CHAIN' if opposite_arm is not None else 'LOCAL'
+            if s.region in body_chain.REGIONS:d['controls'][pair]['weight_method']='BODY_CHAIN' if opposite_chain is not None else 'LOCAL'
             d['controls'][cid]['pair']=pair;d['controls'][pair]['pair']=cid
             if spec:d['controls'][pair].update(volume_side=-side,volume_feather=feather,volume_region=s.region)
         put(b,d)
@@ -851,7 +1130,7 @@ class CK_OT_select_control(SafeOp,Operator):
     control:StringProperty()
     def run(self,ctx):
         b=require_body(ctx); cid=self.control or require_control(ctx,b); select_control(ctx,b,cid)
-        if ctx.scene.ck.show_only_selected:apply_visibility(ctx,b,cid)
+        if ctx.scene.ck.show_only_selected or ctx.scene.ck.detail_display=='LINKED':apply_visibility(ctx,b,cid)
 
 class CK_OT_settings(SafeOp,Operator):
     bl_idname='ck.settings'; bl_label='변형·대칭 설정 적용'; bl_options={'REGISTER','UNDO'}
@@ -923,12 +1202,14 @@ class CK_OT_auto_weights(SafeOp,Operator):
         b=require_body(ctx);c=get_cache(b);d=c['d'];s=ctx.scene.ck;cid=require_control(ctx,b,d)
         ids=[cid];pair=d['controls'][cid].get('pair')
         if pair and s.mirror_paint:ids.append(pair)
-        plans={i:regenerate_control_weights(b,c,i,np.array(d['controls'][i]['rest'])[:3,3],s.radius,s.hardness,s.adaptive_weights,s.arm_support_enabled) for i in ids}
+        methods={}
+        plans={i:regenerate_control_weights(b,c,i,np.array(d['controls'][i]['rest'])[:3,3],s.radius,s.hardness,s.adaptive_weights,s.arm_support_enabled,s.body_chain_enabled,methods) for i in ids}
         old={i:weight_array(b,d['controls'][i]['group']) for i in ids};before=b[META]
         try:
             for i,w in plans.items():
                 write_weights(b,d['controls'][i]['group'],w)
                 d['controls'][i].update(weight_radius_pct=float(s.radius),weight_hardness=float(s.hardness),weight_source='AUTO')
+                if i in methods:d['controls'][i]['weight_method']=methods[i]
             put(b,d);evaluate(b,ctx,True,False)
         except Exception:
             for i,w in old.items():write_weights(b,d['controls'][i]['group'],w)
@@ -1305,6 +1586,7 @@ class CK_OT_save_preset(SafeOp,Operator):
         c=get_cache(b); d=c['d']
         p=version_folder(ctx,'Presets',ctx.scene.ck.kit_name)
         data={'schema':core.SCHEMA,'template':d['template'],'topology':d['topology'],
+              'morph_engine':d.get('morph_engine','LEGACY'),
               'controls':{cid:matlist(local_matrix(o,b)) for cid,o in c['handles'].items()},
               'parts':{pid:p['offset'] for pid,p in d['parts'].items() if p['mode'] not in {'SURFACE','CURVE_FIT'}}}
         core.atomic_json(p/'preset.json',data); self.report({'INFO'},str(p))
@@ -1320,7 +1602,8 @@ class CK_OT_load_preset(SafeOp,Operator,ImportHelper):
         get_cache(b)
         with open(self.filepath,encoding='utf-8') as f: p=json.load(f)
         core.validate_preset(p,d['template'],d['topology'],d['controls'],d['parts'])
-        if set(p['controls'])!=set(d['controls']): raise ValueError('프리셋과 조작점 구성이 다릅니다.')
+        if p.get('morph_engine','LEGACY')!=d.get('morph_engine','LEGACY'):raise ValueError('프리셋의 변형 엔진 모드가 다릅니다.')
+        if set(p['controls'])!=set(d['controls']):p['controls']=adaptive_engine.preset_controls(p['controls'],d['controls'])
         levels=core.depths(d['controls']); order=sorted(h,key=lambda i:levels[i])
         previous=meta(b); matrices={cid:matlist(local_matrix(h[cid],b)) for cid in order}
         try:
@@ -1867,16 +2150,31 @@ def remove_controls(b,ids):
         g=b.vertex_groups.get(d['controls'][i]['group'])
         if g:b.vertex_groups.remove(g)
         bpy.data.objects.remove(h[i],do_unlink=True);del d['controls'][i]
+    for v in d['controls'].values():
+        if 'detail_anchors' in v:v['detail_anchors']=[k for k in v['detail_anchors'] if k in d['controls']]
     put(b,d)
 
 def point_from_cursor(ctx,b):
     return np.array(b.matrix_world.inverted_safe() @ ctx.scene.cursor.location,dtype=float)
 
-def regenerate_control_weights(b,c,cid,point,radius,hardness,adaptive,arm_enabled=True):
+def regenerate_control_weights(b,c,cid,point,radius,hardness,adaptive,arm_enabled=True,body_enabled=True,methods=None):
     d=c['d'];info=d['controls'][cid];base=c['base']
-    if adaptive and arm_enabled:
-        w=arm_mask(c,region_of(info),point,radius,d['plane'])
-        if w is not None:return w
+    region=region_of(info)
+    if methods is not None and region in arm_support.REGIONS|body_chain.REGIONS:methods[cid]='LOCAL'
+    if adaptive and arm_enabled and region in arm_support.REGIONS:
+        w=arm_mask(c,region,point,radius,d['plane'])
+        if w is not None:
+            if methods is not None:methods[cid]='ARM_CHAIN'
+            return w
+        if info.get('weight_method')=='ARM_CHAIN':
+            raise ValueError('기존 팔 체인 범위를 찾지 못했습니다. 피벗 위치를 확인하세요.')
+    if adaptive and body_enabled and region in body_chain.REGIONS:
+        w=body_chain_mask(c,region,point,d['plane'])
+        if w is not None:
+            if methods is not None:methods[cid]='BODY_CHAIN'
+            return w
+        if info.get('weight_method')=='BODY_CHAIN':
+            raise ValueError('기존 목·하체 체인 범위를 찾지 못했습니다. 피벗 위치를 확인하세요.')
     side=info.get('volume_side') or info.get('weight_side',0)
     if adaptive and not side and info.get('pair') and not wizard.centered(region_of(info)):
         dx=point[0]-d['plane']
@@ -1885,10 +2183,12 @@ def regenerate_control_weights(b,c,cid,point,radius,hardness,adaptive,arm_enable
     ids=np.flatnonzero(side*(base[:,0]-d['plane'])>0) if side else np.arange(len(base))
     if not len(ids):raise ValueError('해당 영역에 정점이 없습니다.')
     seed=int(ids[np.argmin(np.linalg.norm(base[ids]-point,axis=1))]);seeds=[seed]
-    if wizard.centered(region_of(info)):
+    if wizard.centered(region_of(info)) or (info.get('detail_key') and not side):
         opposite=mirror_mapping(b,c,d)[seed]
         if opposite>=0 and opposite!=seed:seeds.append(int(opposite))
-    w,_=local_weights(c,seeds,radius,hardness,adaptive,side,d['plane'],feather)
+    scale=info.get('detail_face_scale')
+    if scale:feather=max(scale*.004,c['diag']*radius/100*.4)
+    w,_=local_weights(c,seeds,radius,hardness,adaptive,side,d['plane'],feather,scale)
     return w
 
 class CK_OT_repair_arm_weights(SafeOp,Operator):
@@ -1938,7 +2238,7 @@ class CK_OT_rebuild_weights(SafeOp,Operator):
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];s=ctx.scene.ck
         neutral_controls(b,d,c['handles'])
-        plans={};settings={}
+        plans={};settings={};methods={}
         for cid,info in d['controls'].items():
             provenance=info.get('weight_source')
             if provenance!='AUTO' and not (provenance is None and s.weights_include_legacy):continue
@@ -1949,7 +2249,7 @@ class CK_OT_rebuild_weights(SafeOp,Operator):
                 radius=landmark_weights.wizard_radius(c['base'],c['diag'],region,radius,s.wizard_head_only,s.wizard_head_fraction)
             hardness=float(info.get('weight_hardness',.15))
             point=np.asarray(info['rest'],float)[:3,3]
-            plans[cid]=regenerate_control_weights(b,c,cid,point,radius,hardness,s.adaptive_weights,s.arm_support_enabled)
+            plans[cid]=regenerate_control_weights(b,c,cid,point,radius,hardness,s.adaptive_weights,s.arm_support_enabled,s.body_chain_enabled,methods)
             settings[cid]=(radius,hardness)
         if not plans:raise ValueError('자동 웨이트가 없습니다. 이전 버전은 미분류 포함 옵션을 켜거나 선택 재생성을 사용하세요.')
         before=b[META];snapshot=weight_arrays(b,[d['controls'][i]['group'] for i in plans]);previous={i:snapshot[d['controls'][i]['group']] for i in plans}
@@ -1958,6 +2258,7 @@ class CK_OT_rebuild_weights(SafeOp,Operator):
                 write_weights(b,d['controls'][cid]['group'],w)
                 radius,hardness=settings[cid]
                 d['controls'][cid].update(weight_radius_pct=radius,weight_hardness=hardness,weight_source='AUTO')
+                if cid in methods:d['controls'][cid]['weight_method']=methods[cid]
             if s.weights_use_direct:d['blend_mode']='DIRECT'
             put(b,d)
             if evaluate(b,ctx,True,False) is None:raise ValueError('보정 결과 갱신 실패')
@@ -1966,6 +2267,34 @@ class CK_OT_rebuild_weights(SafeOp,Operator):
             b[META]=before;invalidate(b);raise
         s.blend_mode=d.get('blend_mode','BALANCED')
         self.report({'INFO'},f'{len(plans)}개 자동 웨이트 보정 / {len(d["controls"])-len(plans)}개 보존')
+
+class CK_OT_repair_body_chains(SafeOp,Operator):
+    bl_idname='ck.repair_body_chains';bl_label='목·하체 연속 웨이트 보정';bl_options={'REGISTER','UNDO'}
+    def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
+    def run(self,ctx):
+        b=require_body(ctx);c=get_cache(b);d=meta(b)
+        neutral_controls(b,d,c['handles'])
+        plans={};skipped=0
+        for cid,info in d['controls'].items():
+            region=region_of(info)
+            if region not in body_chain.REGIONS or info.get('weight_source')!='AUTO':continue
+            point=np.asarray(info['rest'],float)[:3,3]
+            w=body_chain_mask(c,region,point,d['plane'])
+            if w is None:skipped+=1;continue
+            plans[cid]=w
+        if not plans:raise ValueError('목·하체 구조를 안전하게 인식하지 못했습니다. 기존 웨이트를 유지합니다.')
+        before=b[META];old=weight_arrays(b,[d['controls'][i]['group'] for i in plans])
+        try:
+            for cid,w in plans.items():
+                write_weights(b,d['controls'][cid]['group'],w)
+                d['controls'][cid]['weight_method']='BODY_CHAIN'
+            put(b,d)
+            if evaluate(b,ctx,True,False) is None:raise ValueError('보정 결과 갱신 실패')
+        except Exception:
+            for group,w in old.items():write_weights(b,group,w)
+            b[META]=before;invalidate(b);raise
+        self.report({'WARNING'} if skipped else {'INFO'},f'{len(plans)}개 목·하체 연속 보정 / {skipped}개 유지. 피벗 위치·수동 웨이트 보존.')
+
 
 class CK_OT_refine_pivot(SafeOp,Operator):
     bl_idname='ck.refine_pivot';bl_label='두 기준점 사이 추가 피벗';bl_options={'REGISTER','UNDO'}
@@ -2038,6 +2367,244 @@ class CK_OT_adjust_pivot(SafeOp,Operator):
             invalidate(b);raise
         self.report({'INFO'},'피벗만 이동했습니다. 필요하면 선택 웨이트 재생성을 실행하세요.')
 
+# ---- Automatic topology-aware secondary pivots ----------------------------
+def detail_response_records(b,c):
+    d=c['d'];records=[]
+    # Use raw group weights, not expanded evaluation weights.
+    raw=weight_arrays(b,[v['group'] for v in d['controls'].values()])
+    child_parents={v.get('parent') for v in d['controls'].values()}
+    for cid,info in d['controls'].items():
+        if not info.get('enabled',True) or info.get('parent') or cid in child_parents:continue
+        point=np.asarray(info['rest'],float)[:3,3]
+        side=int(info.get('weight_side',0))
+        if not side and info.get('pair'):side=int(np.sign(point[0]-d['plane']))
+        group=info.get('detail_group') or wizard.group(region_of(info))
+        # Derive spatial resolution from the nearest local surface.
+        ix=detail_link.sample_index(c['base'],point,raw[info['group']])
+        if ix is None:continue
+        graph=weight_graph(c,True)
+        lengths=[v for _,v in graph[ix] if v>c['diag']*1e-8]
+        spacing=max(c['diag']*.001,float(np.median(lengths))*1.25 if lengths else 0.,float(info.get('detail_spacing',0.)))
+        records.append(dict(id=cid,group=group,side=side,point=point,spacing=spacing,
+            w=raw[info['group']]*float(info.get('strength',1.)),info=info))
+    return records
+
+def detail_plans(ctx,b):
+    s=ctx.scene.ck;d=meta(b)
+    if b.mode!='OBJECT':raise ValueError('Object Mode에서 실행하세요.')
+    if topo(b)!=d['topology'] or base_hash(basis(b))!=d['basis_hash']:
+        raise ValueError('마스터 Basis/토폴로지를 먼저 복구하세요.')
+    c=get_cache(b);d=c['d']
+    neutral_controls(b,d,c['handles'])
+    if len(d['controls'])<2:raise ValueError('기존 기준점을 먼저 등록하세요.')
+    records={i:dict(v,region=region_of(v)) for i,v in d['controls'].items()}
+    graph=weight_graph(c,True)
+    curvature=None
+    if d.get('morph_engine')=='ADAPTIVE':
+        ref=c['geometry_ref']
+        if 'detail_curvature' not in ref:ref['detail_curvature']=adaptive_engine.curvature_scores(c['base'],graph)
+        curvature=ref['detail_curvature']
+    facial=np.zeros(len(c['base']),float)
+    for i,v in records.items():
+        if (v.get('detail_group') or wizard.group(v['region'])) in auto_detail.FACE_GROUPS:
+            np.maximum(facial,c['weights'][i],out=facial)
+    candidates,stats=auto_detail.plan(c['base'],graph,records,d['plane'],c['diag'],
+        s.detail_density,s.detail_scope,c['protect'],c['influence'],curvature=curvature,face_coverage=facial)
+    plans=[]
+    for item in candidates:
+        side=item['side'];seeds=[item['seed']]
+        if not side:
+            opposite=mirror_mapping(b,c,d)[seeds[0]]
+            if opposite>=0 and opposite!=seeds[0]:seeds.append(int(opposite))
+        scale=item.get('face_scale')
+        feather=max((scale or c['diag'])*.004,c['diag']*item['radius_pct']/100*.4)
+        try:w,radius=local_weights(c,seeds,item['radius_pct'],.12,True,side,d['plane'],feather,scale)
+        except ValueError:stats['protected']+=1;continue
+        if np.count_nonzero(w*(1-c['protect'])>1/4096)<3:
+            stats['protected']+=1;continue
+        # Store the requested radius, as the automatic radius floor is
+        # reapplied by the normal weight regeneration path.
+        plans.append(dict(item,w=w,feather=max(feather,radius*.4)))
+    plans,rejected=detail_link.prune_candidates(plans,detail_response_records(b,c),c['protect'])
+    stats['redundant']=len(rejected)
+    return c,plans,stats
+
+def detail_summary(s,b,plans,stats,verb):
+    groups={}
+    for item in plans:groups[item['group']]=groups.get(item['group'],0)+1
+    labels={'FACE':'윤곽','EYES':'눈','NOSE':'코','MOUTH':'입','TORSO':'몸통','LIMBS':'팔다리'}
+    breakdown=' · '.join(labels.get(k,k)+' '+str(v) for k,v in groups.items())
+    s.detail_report_owner=str(b.get(OWNER,''))
+    s.detail_report=f'{verb} {len(plans)}개'+(' / '+breakdown if breakdown else '')+f' | 연결/간격 제외 {stats["disconnected"]+stats["spacing"]}, 기준점 부족 {stats["missing"]} · 중복 반응 제외 {stats.get("redundant",0)}'
+    return s.detail_report
+
+class CK_OT_analyze_detail(SafeOp,Operator):
+    bl_idname='ck.analyze_detail';bl_label='자동 세밀화 분석'
+    def run(self,ctx):
+        b=require_body(ctx);c,plans,stats=detail_plans(ctx,b)
+        self.report({'INFO'},detail_summary(ctx.scene.ck,b,plans,stats,'생성 가능'))
+
+class CK_OT_generate_detail(SafeOp,Operator):
+    bl_idname='ck.generate_detail';bl_label='자동 세밀 피벗 생성';bl_options={'REGISTER','UNDO'}
+    def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
+    def run(self,ctx):
+        b=require_body(ctx);s=ctx.scene.ck;c,plans,stats=detail_plans(ctx,b);d=meta(b)
+        if not plans:
+            self.report({'INFO'},detail_summary(s,b,plans,stats,'추가 가능'));return
+        if d.get('blend_mode','BALANCED')!='DIRECT':
+            raise ValueError('기존 변형 보존을 위해 고급 변형 설정의 겹침 방식을 정밀(DIRECT)로 변경·적용하세요.')
+        before=b[META];prior_groups={g.name for g in b.vertex_groups};prior_objects=set(coll_for(b).objects)
+        new={};batch=uid()
+        try:
+            for item in plans:
+                side=item['side'];suffix='.L' if side>0 else '.R' if side<0 else ''
+                cid=new_control(b,d,'세밀 · '+item['label'],item['point'],item['w'],suffix,'SURFACE',diag=c['diag'])
+                info=d['controls'][cid]
+                info.update(region='CUSTOM',detail_key=item['key'],detail_recipe=item['recipe'],
+                    detail_group=item['group'],detail_batch=batch,detail_anchors=list(item['anchors']),
+                    weight_source='AUTO',weight_radius_pct=float(item['radius_pct']),weight_hardness=.12,
+                    weight_side=side,weight_feather=float(item['feather']))
+                info['detail_spacing']=float(item['spacing'])
+                if item.get('face_scale'):info['detail_face_scale']=float(item['face_scale'])
+                new[(item['recipe'],item['fraction'],side)]=cid
+            for (recipe,fraction,side),cid in new.items():
+                other=new.get((recipe,fraction,-side)) if side else None
+                if other:d['controls'][cid]['pair']=other
+            put(b,d)
+            if evaluate(b,ctx,True,False) is None:raise ValueError('세밀 피벗 평가 실패')
+        except Exception:
+            for obj in list(coll_for(b).objects):
+                if obj not in prior_objects and obj.get(OWNER)==b.get(OWNER) and CID in obj:
+                    bpy.data.objects.remove(obj,do_unlink=True)
+            for vg in list(b.vertex_groups):
+                if vg.name not in prior_groups:b.vertex_groups.remove(vg)
+            b[META]=before;invalidate(b)
+            raise
+        s.section='MORPH';s.control_filter='ALL';s.control_search='';s.show_only_selected=False;s.detail_display='ALL'
+        select_control(ctx,b,next(iter(new.values())));apply_visibility(ctx,b)
+        self.report({'INFO'},detail_summary(s,b,plans,stats,'생성 완료'))
+
+class CK_OT_remove_detail(SafeOp,Operator):
+    bl_idname='ck.remove_detail';bl_label='자동 생성 세밀점 일괄 제거';bl_options={'REGISTER','UNDO'}
+    def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
+    def run(self,ctx):
+        b=require_body(ctx);c=get_cache(b);d=c['d'];s=ctx.scene.ck
+        neutral_controls(b,d,c['handles'])
+        ids=[i for i,v in d['controls'].items() if v.get('detail_batch') and v.get('detail_key')]
+        if not ids:raise ValueError('자동 생성한 세밀점이 없습니다.')
+        remove_controls(b,ids);activate(ctx,b);evaluate(b,ctx,True,False)
+        s.detail_report_owner=str(b.get(OWNER,''));s.detail_report=f'자동 세밀점 {len(ids)}개 제거 · 기존 기준점 유지'
+        self.report({'INFO'},s.detail_report)
+
+class CK_OT_detail_link(SafeOp,Operator):
+    bl_idname='ck.detail_link';bl_label='중심점 연동 설정 적용';bl_options={'REGISTER','UNDO'}
+    mode:EnumProperty(items=[('ON','표면 추종 켜기',''),('OFF','표면 추종 끄기',''),('SUPPORT','중심 웨이트 보강 적용',''),('CLEAR','중심 웨이트 보강 해제',''),('ADAPTIVE','2단계 정밀 엔진',''),('LEGACY','기존 변형 엔진',''),('STRAIN_ON','왜곡 안전 제한 켜기',''),('STRAIN_OFF','왜곡 안전 제한 끄기','')],default='ON')
+    def run(self,ctx):
+        b=require_body(ctx);c=get_cache(b);d=meta(b)
+        neutral_controls(b,d,c['handles'])
+        if self.mode in {'ON','OFF'}:d['detail_follow']=self.mode=='ON'
+        elif self.mode in {'STRAIN_ON','STRAIN_OFF'}:d['strain_guard']=self.mode=='STRAIN_ON'
+        elif self.mode in {'ADAPTIVE','LEGACY'}:
+            d['morph_engine']=self.mode
+            if self.mode=='ADAPTIVE':d.setdefault('strain_guard',True)
+        else:d['detail_support']=float(ctx.scene.ck.detail_support) if self.mode=='SUPPORT' else 0.
+        put(b,d);evaluate(b,ctx,True,False)
+
+class CK_OT_prune_detail(SafeOp,Operator):
+    bl_idname='ck.prune_detail';bl_label='중복 세밀점 검사·정리';bl_options={'REGISTER','UNDO'}
+    apply:BoolProperty(default=False)
+    def invoke(self,ctx,event):
+        return ctx.window_manager.invoke_confirm(self,event) if self.apply else self.execute(ctx)
+    def run(self,ctx):
+        b=require_body(ctx);c=get_cache(b);d=c['d'];s=ctx.scene.ck
+        neutral_controls(b,d,c['handles'])
+        if d.get('detail_support',0.)>0:raise ValueError('중심 연동 보강을 잠시 해제한 후 중복점을 검사하세요.')
+        used_groups={k.vertex_group for k in b.data.shape_keys.key_blocks} if b.data.shape_keys else set()
+        child_parents={v.get('parent') for v in d['controls'].values()}
+        records=detail_response_records(b,c)
+        safe=lambda r: bool(r['info'].get('detail_key') and r['info'].get('weight_source')=='AUTO' and
+              r['info'].get('kind')=='SURFACE' and r['id'] not in child_parents and
+              r['info']['group'] not in used_groups and r['info'].get('enabled',True))
+        pool=[r for r in records if not safe(r)];candidates={r['id']:r for r in records if safe(r)}
+        visited=set();remove=[];validated=0
+        # Confirm each proposed deletion using the real deformation/smoothing
+        # engine on three directions. The initial inexpensive mask check is
+        # only a prefilter; do not delete based on overlap alone.
+        rest={i:np.asarray(v['rest'],float) for i,v in d['controls'].items()}
+        responses={}
+        def response(cid,step,axis,anchor=None):
+            key=(cid,step,axis,anchor)
+            if key not in responses:
+                if len(responses)>=12:responses.pop(next(iter(responses)))
+                m=rest[cid].copy();m[axis,3]+=step
+                currents={**rest,cid:m}
+                if anchor is not None:
+                    anchor_m=rest[anchor].copy();anchor_m[(axis+1)%3,3]+=step*1.5
+                    currents[anchor]=anchor_m
+                result=deform_geometry(c,currents)
+                if sum(face.severe_quality_cached(c['base'],result,c['quality_reference']).values()):
+                    responses[key]=None
+                else:
+                    baseline=c['base'] if anchor is None else deform_geometry(c,{**rest,anchor:currents[anchor]})
+                    responses[key]=result-baseline
+            return responses[key]
+        def verified(item,other):
+            nonlocal validated
+            step=max(c['diag']*.00025,min(c['diag']*.008,float(item['spacing'])*.25))
+            anchors=[k for k in item['info'].get('detail_anchors',[]) if k in rest and k not in {item['id'],other} and not d['controls'][k].get('detail_key')]
+            cases=[(step,axis,None) for axis in range(3)]
+            cases.extend((-.5*step,axis,anchors[0] if anchors else None) for axis in range(3))
+            for amount,axis,anchor in cases:
+                a=response(item['id'],amount,axis,anchor);v=response(other,amount,axis,anchor)
+                if a is None or v is None:return False
+                na=float(np.linalg.norm(a));nv=float(np.linalg.norm(v))
+                if min(na,nv)<=1e-10 or not .85<=na/nv<=1.18:return False
+                if np.linalg.norm(a-v)/max(na,nv)>.20:return False
+                peak=max(float(np.max(np.linalg.norm(a,axis=1))),float(np.max(np.linalg.norm(v,axis=1))),1e-12)
+                if float(np.max(np.linalg.norm(a-v,axis=1)))/peak>.25:return False
+            validated+=1;return True
+        for cid,r in candidates.items():
+            if cid in visited:continue
+            pair=r['info'].get('pair');bundle=[r]
+            if pair in candidates:bundle.append(candidates[pair])
+            elif pair:pool.append(r);visited.add(cid);continue
+            visited.update(v['id'] for v in bundle)
+            hits=[detail_link.duplicate_of(v,pool,c['protect']) for v in bundle]
+            if all(hit is not None for hit in hits) and all(verified(v,hit) for v,hit in zip(bundle,hits)):
+                remove.extend(v['id'] for v in bundle)
+            else:pool.extend(bundle)
+        if self.apply and remove:
+            remove_controls(b,remove);activate(ctx,b);evaluate(b,ctx,True,False)
+        s.detail_report_owner=str(b.get(OWNER,''))
+        s.detail_report=f'중복 반응 세밀점 {len(remove)}개 '+('제거' if self.apply else '정리 가능')+f' · 3축/복합 확인 {validated}개 · 기본점/수동점 보존'
+        self.report({'INFO'},s.detail_report)
+
+def draw_auto_detail(l,s,b,d):
+    sub=fold(l,s,'ui_auto_detail','자동 세밀 피벗 생성')
+    if not sub:return
+    count=sum(bool(v.get('detail_key')) for v in d['controls'].values())
+    sub.label(text=f'자동 세밀점 {count}개 / 전체 {len(d["controls"])}개')
+    sub.prop(s,'detail_scope');sub.prop(s,'detail_density')
+    sub.label(text='중립 상태 · 기존 점과 웨이트 유지')
+    row=sub.row(align=True);row.operator('ck.analyze_detail',text='후보 분석',icon='VIEWZOOM')
+    row.operator('ck.generate_detail',text='자동 생성',icon='ADD')
+    if getattr(s,'detail_report_owner','')==b.get(OWNER) and s.detail_report:
+        for part in s.detail_report.split(' | '):sub.label(text=part[:120],icon='INFO')
+    if count:
+        sub.label(text='변형 엔진: '+('2단계 정밀' if d.get('morph_engine')=='ADAPTIVE' else '기존'))
+        row=sub.row(align=True);row.operator('ck.detail_link',text='2단계 정밀 적용').mode='ADAPTIVE';row.operator('ck.detail_link',text='기존 방식').mode='LEGACY'
+        sub.label(text='왜곡 안전 제한: '+('켜짐' if d.get('strain_guard',False) else '꺼짐'))
+        row=sub.row(align=True);row.operator('ck.detail_link',text='제한 켜기').mode='STRAIN_ON';row.operator('ck.detail_link',text='제한 끄기').mode='STRAIN_OFF'
+        sub.label(text='과도한 신장·압축 시 이동량 감소')
+        sub.label(text='표면 추종: '+('켜짐' if d.get('detail_follow',True) else '꺼짐'))
+        row=sub.row(align=True);row.operator('ck.detail_link',text='추종 켜기').mode='ON';row.operator('ck.detail_link',text='끄기').mode='OFF'
+        sub.prop(s,'detail_support');sub.label(text=f'적용된 중심 보강 {d.get("detail_support",0.):.0%}')
+        row=sub.row(align=True);row.operator('ck.detail_link',text='중심 연동 보강 적용').mode='SUPPORT';row.operator('ck.detail_link',text='해제').mode='CLEAR'
+        row=sub.row(align=True);row.operator('ck.prune_detail',text='중복 검사');row.operator('ck.prune_detail',text='중복점 정리',icon='TRASH').apply=True
+        sub.operator('ck.remove_detail',icon='TRASH')
+    sub.label(text='턱선 또는 볼살만 선택 생성 가능')
+    sub.label(text='연결·간격 불확실한 부위는 건너뜁니다.')
+
 # ---- User interface ----------------------------------------------------------
 # ---- Guided registration and clean viewport ----------------------------------
 REGION_LABELS={v[1]:v[0] for v in REGIONS}
@@ -2057,11 +2624,13 @@ def wizard_geometry(b):
     if g is not None:
         if topo(b)!=d['topology'] or base_hash(basis(b))!=d['basis_hash']:
             WIZ_GEOM.pop(key,None); raise ValueError('등록 중 Basis/토폴로지를 변경할 수 없습니다.')
+        g['d']=d
         return g
     c=get_cache(b)
     g={k:c[k] for k in ('base','edges','faces','diag','geometry_ref')}
     for k in ('graph','mirror','seam_pairs','seam_groups','seam_graph'):
         if k in c:g[k]=c[k]
+    g['d']=d
     WIZ_GEOM[key]=g
     return g
 
@@ -2096,7 +2665,7 @@ def restore_wizard_selection(scene):
 def apply_visibility(ctx,b,select=None):
     s=ctx.scene.ck; d=meta(b); h=objects_for(b,CID)
     cid=select or active_id(ctx,b,d)
-    ids=set(wizard.filter_ids(d['controls'],REGION_LABELS,s.control_filter,s.control_search))
+    ids=set(wizard.display_ids(d['controls'],wizard.filter_ids(d['controls'],REGION_LABELS,s.control_filter,s.control_search),getattr(s,'detail_display','ALL'),cid))
     if s.show_only_selected:ids={cid} if cid in ids else set()
     in_wizard=s.wizard_index>=0 and s.wizard_owner==b
     if in_wizard:ids=set(h) if s.wizard_show_confirmed else set()
@@ -2113,8 +2682,10 @@ def apply_visibility(ctx,b,select=None):
             o.hide_select=bool(o[WIZ_SELECT]);del o[WIZ_SELECT]
         if o.hide_get()==show:o.hide_set(not show)
         o.show_name=bool(s.show_labels and show and not in_wizard)
-        region=region_of(d['controls'][key]); group=wizard.group(region)
+        region=region_of(d['controls'][key]); group=d['controls'][key].get('detail_group') or wizard.group(region)
         size=(.0045 if group in {'FACE','EYES','NOSE','MOUTH'} else .006) if in_wizard else (.0035 if group in {'FACE','EYES','NOSE','MOUTH'} else .006)
+        if d['controls'][key].get('detail_key'):
+            size*=.74;o.color=(1.,.70,.20,1.)
         scaled=size*s.handle_size
         if in_wizard:scaled=min(scaled,.0055)
         o.empty_display_size=max(diag*scaled,.0001)
@@ -2381,6 +2952,40 @@ def status_box(l,s):
             l.operator('ck.rebase_master',text='수정된 Basis 적용');l.operator('ck.clean_copy',text='일반 메시로 복제')
         l.operator('ck.refresh',text='오류 해결 후 다시 계산',icon='FILE_REFRESH')
 
+class CK_OT_final_solver(SafeOp,Operator):
+    bl_idname='ck.final_solver';bl_label='정밀 솔버 설정';bl_options={'REGISTER','UNDO'}
+    feature:EnumProperty(items=[('FRAME','표면 국소 축',''),('VOLUME','닫힌 셸 체적 보존',''),('COLLISION','신규 겹침 자동 복구','')],default='FRAME')
+    def run(self,ctx):
+        b=require_body(ctx);c=get_cache(b);d=meta(b);neutral_controls(b,d,c['handles'])
+        key={'FRAME':'surface_frame','VOLUME':'physical_volume','COLLISION':'collision_repair'}[self.feature]
+        enable=not d.get(key,False)
+        if self.feature=='FRAME' and enable and d.get('morph_engine')!='ADAPTIVE':raise ValueError('먼저 2단계 정밀 엔진을 적용하세요.')
+        if self.feature=='COLLISION' and enable:overlap_query(c)
+        previous=meta(b);d[key]=enable;put(b,d)
+        try:evaluate(b,ctx,True,False)
+        except Exception:
+            put(b,previous)
+            raise
+        self.report({'INFO'},'정밀 솔버 기능 '+('켜짐' if enable else '꺼짐'))
+
+class CK_OT_inspect_intersections(SafeOp,Operator):
+    bl_idname='ck.inspect_intersections';bl_label='메시 겹침 후보 검사';bl_options={'REGISTER'}
+    def run(self,ctx):
+        b=require_body(ctx);result=evaluate(b,ctx,True,False)
+        if result is None:raise ValueError('Object Mode에서 검사하세요.')
+        c=get_cache(b);ref=c['geometry_ref'];tri=np.asarray(c['triangles'],dtype=np.intp).reshape(-1,3)
+        if len(tri)>mesh_audit.MAX_TRIANGLES:raise ValueError(f'겹침 검사는 삼각형 {mesh_audit.MAX_TRIANGLES:,}개 이하에서 실행하세요. 고밀도 모델은 검사 전용 복제본을 사용하세요.')
+        groups=weight_seams(c);rep=mesh_audit.representatives(len(c['base']),groups)
+        def overlaps(a):
+            tree=BVHTree.FromPolygons([Vector(v) for v in a],tri.tolist(),all_triangles=True,epsilon=0.)
+            return mesh_audit.nonadjacent_pairs(tree.overlap(tree),tri,rep)
+        if 'baseline_overlap_pairs' not in ref:ref['baseline_overlap_pairs']=overlaps(c['base'])
+        before=ref['baseline_overlap_pairs'];after=overlaps(result)
+        added=after-before
+        s=ctx.scene.ck;s.status=f'비인접 겹침 후보 신규 {len(added)} / 기존 {len(before)} / 현재 {len(after)}'
+        self.report({'WARNING'} if added else {'INFO'},s.status+' (관통 가능성 진단, 완전한 충돌 판정 아님)')
+
+
 def draw_advanced_morph(l,s,b):
     box=l.box();box.label(text='수동 등록 / 정밀 설정');box.prop(s,'region')
     if s.region in {'CUSTOM','CUSTOM_VOLUME'}:box.prop(s,'custom_name')
@@ -2391,6 +2996,11 @@ def draw_advanced_morph(l,s,b):
     box=l.box();box.label(text='독립 볼륨 / 선택 영역');box.prop(s,'volume_region');box.prop(s,'volume_side');box.prop(s,'volume_pair');box.prop(s,'volume_independent');box.prop(s,'volume_feather');box.prop(s,'volume_midline');box.prop(s,'volume_pivot_x');box.prop(s,'volume_pivot_y');box.prop(s,'volume_pivot_z');box.operator('ck.volume_patch',icon='VERTEXSEL')
     box=l.box();box.label(text='웨이트 및 계층');box.prop(s,'mirror_paint');box.operator('ck.paint',text='보호 마스크 칠하기',icon='MOD_MASK').protect=True;box.operator('ck.auto_weights');box.operator('ck.mirror_weights');box.prop(s,'patch_feather');box.operator('ck.clip_region');box.operator('ck.parent_control');box.operator('ck.parent_control',text='부모 해제').clear=True;box.operator('ck.remove_control',icon='TRASH')
     box=l.box();box.label(text='변형 설정');box.prop(s,'plane');box.prop(s,'mirror_tol');box.prop(s,'strength');box.prop(s,'enabled');box.prop(s,'smooth');box.prop(s,'iterations');box.prop(s,'blend_mode');box.prop(s,'quality_guard');box.prop(s,'reject_extreme');box.prop(s,'follow_shape_keys');box.operator('ck.read_settings');box.operator('ck.settings')
+    box.operator('ck.validate',icon='CHECKMARK');box.operator('ck.inspect_intersections',icon='VIEWZOOM')
+    d=meta(b);box=l.box();box.label(text='정밀 솔버 / 중립 상태에서 전환')
+    for feature,key,label in [('FRAME','surface_frame','표면 회전축 추종'),('VOLUME','physical_volume','닫힌 셸 체적 보존'),('COLLISION','collision_repair','신규 겹침 자동 복구')]:
+        box.operator('ck.final_solver',text=label+(' 끄기' if d.get(key,False) else ' 켜기')).feature=feature
+    box.label(text='체적·겹침 복구는 계산량 증가 가능')
 
 def draw_advanced_parts(l,s,b,d,pid):
     sockets=l.box();sockets.label(text='중심 / 하위 다점 소켓');sockets.prop(s,'socket_name');sockets.prop(s,'socket_mode');sockets.prop(s,'socket_child');sockets.operator('ck.add_socket',icon='ADD')
@@ -2431,7 +3041,7 @@ def draw_wizard(l,s):
             guide.label(text='예시는 모델에 맞게 조정하세요.')
         if step[0]=='ORBIT':box.label(text='눈 중심: 지정한 위치 그대로 확정',icon='INFO')
         box.prop(s,'radius',text='영향 반경 (%)')
-        box.prop(s,'adaptive_weights');box.prop(s,'arm_support_enabled')
+        box.prop(s,'adaptive_weights');box.prop(s,'arm_support_enabled');box.prop(s,'body_chain_enabled')
         if step[3]:box.prop(s,'make_pair',text='좌우 함께 등록')
         sub=fold(box,s,'ui_registration','추천 상세')
         if sub:
@@ -2453,12 +3063,14 @@ def draw_wizard(l,s):
 
 def draw_setup(l,s,b,d):
     box=l.box();box.label(text='기준점 등록',icon='EMPTY_AXIS');box.prop(s,'wizard_profile');box.prop(s,'wizard_head_only')
-    box.prop(s,'wizard_centerline');box.prop(s,'adaptive_weights');box.prop(s,'arm_support_enabled')
+    box.prop(s,'wizard_centerline');box.prop(s,'adaptive_weights');box.prop(s,'arm_support_enabled');box.prop(s,'body_chain_enabled')
     if not d['controls']:
         box.prop(s,'plane',text='중심선 X')
         row=box.row(align=True);row.operator('ck.center_plane',text='적용');row.operator('ck.center_plane',text='폭 중앙 추천').automatic=True
     row=box.row();row.scale_y=1.6;row.operator('ck.wizard_start',text='등록 마법사 시작',icon='PLAY')
-    if d['controls']:box.label(text=f"확정한 조작점 {len(d['controls'])}개 · 이어서 등록 가능")
+    if d['controls']:
+        box.label(text=f"확정한 조작점 {len(d['controls'])}개 · 이어서 등록 가능")
+        draw_auto_detail(l,s,b,d)
     box.label(text='메시 수정은 마스터 편집·복구에서 시작')
     sub=fold(box,s,'ui_registration','추천 상세')
     if sub:
@@ -2470,12 +3082,14 @@ def draw_setup(l,s,b,d):
 def draw_morph(l,s,b,d,ctx):
     if not d['controls']:
         l.label(text='먼저 등록 탭에서 기준점을 만드세요.',icon='INFO');return
+    draw_auto_detail(l,s,b,d)
     l.prop(s,'control_filter',text='작업 부위')
+    if any(v.get('detail_key') for v in d['controls'].values()):l.prop(s,'detail_display',text='세밀점 표시')
     sub=fold(l,s,'ui_display','표시·검색')
     if sub:
         sub.prop(s,'control_search',text='검색');sub.prop(s,'show_labels');sub.prop(s,'show_only_selected');sub.prop(s,'handle_size');sub.operator('ck.filter_controls',text='표시 새로고침')
-    ids=wizard.filter_ids(d['controls'],REGION_LABELS,s.control_filter,s.control_search)
     cid=active_id(ctx,b,d)
+    ids=wizard.display_ids(d['controls'],wizard.filter_ids(d['controls'],REGION_LABELS,s.control_filter,s.control_search),getattr(s,'detail_display','ALL'),cid)
     if ids:
         page=max(1,min(s.control_page,(len(ids)+5)//6));box=l.box();box.label(text=f'조작점 {len(ids)}개 · {page}/{(len(ids)+5)//6}')
         if len(ids)>6:box.prop(s,'control_page',text='페이지')
@@ -2489,10 +3103,15 @@ def draw_morph(l,s,b,d,ctx):
         if extra:
             extra.prop(s,'radius');extra.prop(s,'hardness');extra.prop(s,'adaptive_weights');extra.operator('ck.auto_weights');extra.operator('ck.adjust_pivot');extra.operator('ck.refine_pivot');extra.operator('ck.remove_control',icon='TRASH')
             extra.prop(s,'weights_include_legacy');extra.prop(s,'weights_use_direct');extra.operator('ck.rebuild_weights',icon='FILE_REFRESH')
-            extra.prop(s,'arm_support_enabled')
+            extra.prop(s,'arm_support_enabled');extra.prop(s,'body_chain_enabled')
             extra.operator('ck.repair_arm_weights',text='팔 기준점·웨이트 자동 보정',icon='ARMATURE_DATA')
             extra.operator('ck.repair_arm_weights',text='팔 웨이트만 보정 (피벗 유지)',icon='GROUP_VERTEX').keep_pivots=True
+            extra.operator('ck.repair_body_chains',icon='GROUP_VERTEX')
             extra.label(text='A자·T자 자세 / 팔꿈치 연속 변형 지원')
+            fallback=sum(region_of(v) in arm_support.REGIONS and v.get('weight_source')=='AUTO' and v.get('weight_method')!='ARM_CHAIN' for v in d['controls'].values())
+            if fallback:extra.label(text=f'팔 체인 미적용 {fallback}개 · 자동 보정 또는 수동 확인',icon='ERROR')
+            body_fallback=sum(region_of(v) in body_chain.REGIONS and v.get('weight_source')=='AUTO' and v.get('weight_method')!='BODY_CHAIN' for v in d['controls'].values())
+            if body_fallback:extra.label(text=f'목·하체 체인 미적용 {body_fallback}개',icon='INFO')
             extra.label(text='피벗 2개 Shift 선택 → 중간점 추가')
             extra.prop(s,'custom_name',text='추가 점 이름');extra.prop(s,'kind');extra.prop(s,'patch_feather');extra.operator('ck.add_patch_pivot')
             extra.label(text='마스터 Edit Mode에서 영역 선택 후 실행')
@@ -2508,6 +3127,10 @@ def draw_morph(l,s,b,d,ctx):
         sub.prop(s,'live_rate');sub.operator('ck.release_cache',icon='TRASH')
         cache=CACHE.get(b.as_pointer());ms=cache.get('last_eval_ms') if cache else None
         if ms is not None:sub.label(text=f'최근 계산 {ms:.1f} ms')
+        if cache and cache.get('final_status'):
+            for note in cache['final_status'].split(' | '):sub.label(text=note[:110],icon='INFO')
+        if cache and cache.get('strain_local'):sub.label(text='국소 왜곡 보정 적용',icon='INFO')
+        if cache and cache.get('strain_factor',1.)<1.:sub.label(text=f'전역 제한 배율 {cache["strain_factor"]:.0%}',icon='INFO')
         sub.label(text='캐시 비우기 시 실시간 일시 중지')
     sub=fold(l,s,'ui_surface','표면 스무딩')
     if sub:
@@ -2544,7 +3167,7 @@ def draw_library(l,s):
     if sub:sub.prop(s,'library');sub.operator('ck.open_library');sub.operator('ck.save_preset');sub.operator('ck.load_preset')
 
 class CK_PT_main(Panel):
-    bl_label='Character Kit 0.2.9'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
+    bl_label='Character Kit 0.3.2'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
     def draw(self,ctx):
         l=self.layout;s=ctx.scene.ck
         if s.edit_owner:
@@ -2575,7 +3198,7 @@ class CK_PT_main(Panel):
         else:draw_library(l,s)
         status_box(l,s)
 
-CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
 
 def draw_centerline():
     global CENTER_DRAW_COUNT,CENTER_DRAW_ERROR,CENTER_SHADER,CENTER_BATCH,CENTER_BATCH_KEY
@@ -2626,6 +3249,7 @@ def unregister():
     if CENTER_DRAW is not None:
         bpy.types.SpaceView3D.draw_handler_remove(CENTER_DRAW,'WINDOW');CENTER_DRAW=None
     CENTER_SHADER=None;CENTER_BATCH=None;CENTER_BATCH_KEY=None
+    for o in bpy.data.objects:clear_detail_offset(o)
     for scene in bpy.data.scenes:
         restore_wizard_selection(scene)
         if hasattr(scene,'ck') and scene.ck.wizard_index>=0:

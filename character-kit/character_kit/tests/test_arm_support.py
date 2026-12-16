@@ -28,6 +28,30 @@ class ArmTests(unittest.TestCase):
     def test_a_pose(self):
         a,e=fixture(.36);p=arm.detect(a,0,1);self.assertIsNotNone(p)
         self.assertGreater(arm.pivot(p,'SHOULDER')[2],arm.pivot(p,'HAND')[2])
+    def test_oblique_backup(self):
+        a=[];e=[]
+        for side in (-1,1):
+            start=np.array([side*.13,0.,1.35]);end=np.array([side*.32,0.,.85])
+            axis=(end-start)/np.linalg.norm(end-start);u=np.array([0.,1.,0.]);v=np.cross(axis,u);off=len(a)
+            for i,t in enumerate(np.linspace(0,1,65)):
+                center=start+(end-start)*t
+                for j,th in enumerate(np.linspace(0,2*np.pi,16,endpoint=False)):
+                    a.append(center+.023*(np.cos(th)*u+np.sin(th)*v))
+                    e.append((off+i*16+j,off+i*16+(j+1)%16))
+                    if i:e.append((off+(i-1)*16+j,off+i*16+j))
+        a.extend([(0.,0.,0.),(0.,0.,1.75)]);a=np.asarray(a)
+        self.assertIsNone(arm._detect_slices(a,0,1))
+        p=arm.detect(a,0,1);self.assertTrue(p['oblique'])
+        w=arm.weights(a,core.adjacency(a,e),p,'ELBOW',arm.pivot(p,'ELBOW'),.06)
+        self.assertIsNotNone(w);self.assertTrue(np.all(w[a[:,0]>.31]>.99))
+        self.assertFalse(np.any(w[a[:,0]<0]))
+    def test_distal_two_hop_islands(self):
+        a,e=fixture();n=len(a)
+        a=np.vstack([a,[[.69,.051,1.4],[.695,.051,1.4],[.70,.051,1.4]],
+                       [[.69,.069,1.4],[.695,.069,1.4],[.70,.069,1.4]]])
+        e += [(n,n+1),(n+1,n+2),(n+3,n+4),(n+4,n+5)]
+        p=arm.detect(a,0,1);w=arm.weights(a,core.adjacency(a,e),p,'ELBOW',arm.pivot(p,'ELBOW'),.06)
+        np.testing.assert_allclose(w[n:],1.)
     def test_invalid_pose(self):
         a,e=fixture();a[:,0]*=.22
         self.assertIsNone(arm.detect(a,0,1))

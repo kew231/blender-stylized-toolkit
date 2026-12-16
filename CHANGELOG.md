@@ -2,6 +2,12 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## Character Kit 0.5.1 RC
+
+- Add automatic detail landmarks, two-stage adaptive deformation, arm/neck/lower-body continuity and local strain correction.
+- Add optional surface-frame rotation, closed-component volume preservation and new-intersection recovery; preserve successful partial repairs when a protected intersection cannot be corrected.
+- Source-only release candidate: 294 standalone checks and native solver tests in Blender 4.5.0 and 5.3.1 were previously reported; full package integration and GUI results must be verified on the current CI commit. User-model and Windows validation remain outstanding.
+
 ## Character Kit 0.2.9
 
 - Preserve manually placed eye-center pivots during confirmation; retain surface snapping for other landmarks.

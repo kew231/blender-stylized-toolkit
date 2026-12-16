@@ -47,17 +47,29 @@ c=ck.get_cache(b);before={k:np.array(v['rest']) for k,v in c['d']['controls'].it
 assert bpy.ops.ck.repair_arm_weights('EXEC_DEFAULT',keep_pivots=True)=={'FINISHED'}
 for k,v in ck.meta(b)['controls'].items():np.testing.assert_array_equal(v['rest'],before[k])
 check(b)
-# 70 degrees is below the automatic lateral silhouette threshold.
-# Register four user-placed joints per side and regenerate via those anchors.
+# The oblique detector introduced in 0.4.1 may recognize this steeper
+# synthetic pose. Verify automatic response if recognized; independently
+# force the detection-failure path to exercise user-landmark recovery.
+b,ang=fixture(70);s.arm_support_enabled=True;s.wizard_profile='BODY';s.wizard_head_only=False
+if ck.arm_support.detect(ck.basis(b),0,1) is not None:
+    assert bpy.ops.ck.wizard_start()=={'FINISHED'}
+    while s.wizard_index>=0:
+        step=ck.wizard_step(s)
+        assert bpy.ops.ck.wizard_next(skip=step[0] not in ck.arm_support.REGIONS)=={'FINISHED'}
+    check(b)
 b,ang=fixture(70);s.arm_support_enabled=False;s.make_pair=True;s.guided=False
-assert ck.arm_support.detect(ck.basis(b),0,1) is None
-for region,t in zip(('SHOULDER','ELBOW','WRIST','HAND'),(0.,.25,.44,.55)):
-    s.region=region;s.kind=ck.wizard.SPECS[region][7];s.radius=6.;s.hardness=.15
-    c=ck.get_cache(b);point=np.array([.145+t*np.cos(ang),0.,1.4-t*np.sin(ang)])
-    ck.register_point(ctx,b,point,[int(np.argmin(np.linalg.norm(c['base']-point,axis=1)))],geometry=c,defer=True)
-s.arm_support_enabled=True
-assert ck.arm_profile(ck.get_cache(b),0,1).get('anchors')
-assert bpy.ops.ck.repair_arm_weights('EXEC_DEFAULT',keep_pivots=True)=={'FINISHED'}
-check(b)
+original_detect=ck.arm_support.detect
+ck.arm_support.detect=lambda *args:None
+try:
+    for region,t in zip(('SHOULDER','ELBOW','WRIST','HAND'),(0.,.25,.44,.55)):
+        s.region=region;s.kind=ck.wizard.SPECS[region][7];s.radius=6.;s.hardness=.15
+        c=ck.get_cache(b);point=np.array([.145+t*np.cos(ang),0.,1.4-t*np.sin(ang)])
+        ck.register_point(ctx,b,point,[int(np.argmin(np.linalg.norm(c['base']-point,axis=1)))],geometry=c,defer=True)
+    s.arm_support_enabled=True
+    assert ck.arm_profile(ck.get_cache(b),0,1).get('anchors')
+    assert bpy.ops.ck.repair_arm_weights('EXEC_DEFAULT',keep_pivots=True)=={'FINISHED'}
+    check(b)
+finally:
+    ck.arm_support.detect=original_detect
 character_kit.unregister()
 print('A_POSE_WIZARD_AND_LANDMARK_REPAIR_PASS')

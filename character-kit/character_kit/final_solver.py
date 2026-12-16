@@ -1,0 +1,239 @@
+"""Bounded, topology-preserving morph constraints. NumPy only; no persistent edits."""
+import numpy as np
+
+
+def share_correction(raw, candidate, freedom, seams):
+    correction = candidate - raw
+    correction[~freedom] = 0.
+    for ids in seams:
+        permitted = np.all(freedom[ids], axis=1)
+        correction[ids[~permitted]] = 0.
+        good = ids[permitted]
+        if len(good):
+            correction[good] = correction[good].mean(axis=1)[:, None, :]
+    return raw + correction
+
+
+def grow(zone, graph, rings=2):
+    src, dst = graph[:2]
+    zone = zone.copy()
+    for _ in range(rings):
+        zone[src[zone[dst]]] = True
+    return zone
+
+
+def constrained_strain(base, raw, ref, graph, protect, seams, counts, fallback):
+    """Try local edge/area projections and local displacement backtracking.
+    Accept only globally verified strain-safe candidates closer to the request.
+    The original guard remains the fallback; stationary/protected points stay fixed
+    in the new local candidates. No topology or weight mutation.
+    """
+    base = np.asarray(base, float); raw = np.asarray(raw, float)
+    if not any(counts(raw, ref)):
+        return fallback
+    best, factor, used = fallback
+    best_error = np.sum((best - raw)**2)
+    e, length, t, area = ref
+    movable = np.any(raw != base, axis=1) & (np.asarray(protect) <= 1e-8)
+    def bad(x):
+        ratio = np.linalg.norm(x[e[:,1]]-x[e[:,0]],axis=1)/length
+        p = x[t]; ar = np.linalg.norm(np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0]),axis=1)/area
+        return (ratio < .35)|(ratio > 2.), (ar < .25)|(ar > 4.)
+    def accept(x):
+        nonlocal best,factor,used,best_error
+        x = share_correction(raw,x,movable,seams)
+        error = np.sum((x-raw)**2)
+        if error < best_error-1e-20 and np.isfinite(x).all() and not any(counts(x,ref)):
+            best, factor, used, best_error = x,1.,True,error
+    # Jacobi constraint projections on edges and triangle areas. Relative
+    # area gradient resolves thin-triangle strain without scaling the body.
+    x = raw.copy()
+    for iteration in range(24):
+        be,bt=bad(x)
+        if not (be.any() or bt.any()):
+            accept(x);break
+        ix=e[be]; tri=t[bt]; sums=np.zeros_like(x); n=np.zeros(len(x))
+        if len(ix):
+            u=x[ix[:,1]]-x[ix[:,0]]; l=np.linalg.norm(u,axis=1)
+            target=np.clip(l,.40*length[be],1.85*length[be]); m=movable[ix].astype(float)
+            direction=np.divide(u,l[:,None],out=np.zeros_like(u),where=l[:,None]>1e-15)
+            zero=l<=1e-15
+            if zero.any():direction[zero]=(base[ix[zero,1]]-base[ix[zero,0]])/length[be][zero,None]
+            corr=(l-target)[:,None]*direction/np.maximum(m.sum(axis=1),1)[:,None]
+            for j,sign in [(0,1),(1,-1)]:
+                np.add.at(sums,ix[:,j],sign*corr*m[:,j,None]);np.add.at(n,ix[:,j],m[:,j])
+        if len(tri):
+            p=x[tri];normal=np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0]); ar=np.linalg.norm(normal,axis=1)
+            direction=np.divide(normal,ar[:,None],out=np.zeros_like(normal),where=ar[:,None]>1e-20)
+            zero=ar<=1e-20
+            if zero.any():
+                q=base[tri[zero]];direction[zero]=np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0])/area[bt][zero,None]
+            grad=np.stack([np.cross(p[:,1]-p[:,2],direction),np.cross(p[:,2]-p[:,0],direction),np.cross(p[:,0]-p[:,1],direction)],axis=1)
+            m=movable[tri].astype(float); denom=np.sum(grad**2*m[:,:,None],axis=(1,2))
+            target=np.clip(ar,.32*area[bt],3.6*area[bt]);lam=np.divide(target-ar,denom,out=np.zeros_like(ar),where=denom>1e-30)
+            for j in range(3):
+                np.add.at(sums,tri[:,j],grad[:,j]*lam[:,None]*m[:,j,None]);np.add.at(n,tri[:,j],m[:,j])
+        x += .85*sums/np.maximum(n,1)[:,None]
+        x=share_correction(raw,x,movable,seams)
+        if iteration%4==3:accept(x)
+    # Local backtracking: repeatedly reduce only the offending neighborhood.
+    # A distant rigidly translated limb never has to be scaled with a thin ear.
+    x=raw.copy();delta=raw-base;alpha=np.ones(len(x))
+    for i in range(20):
+        be,bt=bad(x)
+        if not (be.any() or bt.any()):accept(x);break
+        zone=np.zeros(len(x),bool);zone[e[be].ravel()]=True;zone[t[bt].ravel()]=True
+        outer=grow(zone,graph,2+min(i//5,3))
+        alpha[outer&movable]*=.78;alpha[zone&movable]*=.65
+        x=share_correction(raw,base+alpha[:,None]*delta,movable,seams)
+        if i%3==2:accept(x)
+    return best,factor,used
+
+
+def surface_rotation(base, deformed, binding):
+    """Closest proper rotation from rest/current tangent frames. Degenerate
+    or ill-conditioned triangles fall back to identity, not a random axis."""
+    if binding is None:return np.eye(3)
+    _,ix,_,_=binding
+    if ix is None:return np.eye(3)
+    frames=[]
+    for a in (base,deformed):
+        q=np.asarray(a,float)[ix];u=q[1]-q[0];v=q[2]-q[0];n=np.cross(u,v)
+        s=max(np.linalg.norm(u),np.linalg.norm(v),1e-30);area=np.linalg.norm(n)
+        if not np.isfinite(q).all() or not np.isfinite(area) or area<s*s*1e-5 or s<1e-14:return np.eye(3)
+        frames.append(np.column_stack((u,v,n/area*s)))
+    try:
+        f=frames[1]@np.linalg.inv(frames[0]);u,s,v=np.linalg.svd(f)
+        if s[-1]<1e-6 or s[0]/s[-1]>1e4:return np.eye(3)
+        fix=np.eye(3);fix[-1,-1]=np.linalg.det(u@v)
+        return u@fix@v
+    except np.linalg.LinAlgError:return np.eye(3)
+
+
+def transport_frame(rest,current,offset,rotation):
+    """Rotate residual R/S axes with the surface, retaining body-space G input."""
+    r=np.asarray(rest,float);m=np.asarray(current,float);q=np.asarray(rotation,float)
+    if np.array_equal(r[:3,:3],m[:3,:3]):return m.copy()
+    if not all(np.isfinite(a).all() for a in (r,m,q,offset)):return m.copy()
+    try:linear=m[:3,:3]@np.linalg.inv(r[:3,:3])
+    except np.linalg.LinAlgError:return m.copy()
+    out=m.copy();linear=q@linear@q.T
+    out[:3,:3]=linear@r[:3,:3]
+    out[:3,3]=m[:3,3]+(np.eye(3)-linear)@offset
+    return out if np.isfinite(out).all() else m.copy()
+
+
+def closed_components(base, triangles, reps):
+    """Only closed, consistently oriented edge-manifold connected shells.
+    Seam representatives establish connectivity, original coordinates measure volume.
+    Reject shells sharing a vertex between otherwise disconnected face groups.
+    """
+    t=np.asarray(triangles,np.intp).reshape(-1,3);r=np.asarray(reps,np.intp)[t]
+    if not len(t):return []
+    edges=np.concatenate([r[:,[0,1]],r[:,[1,2]],r[:,[2,0]]]);fids=np.tile(np.arange(len(t)),3)
+    keys=np.sort(edges,axis=1);order=np.lexsort((keys[:,1],keys[:,0]));keys=keys[order];edges=edges[order];fids=fids[order]
+    starts=np.r_[0,np.flatnonzero(np.any(keys[1:]!=keys[:-1],axis=1))+1,len(keys)]
+    parent=np.arange(len(t));bad_faces=set()
+    def root(x):
+        while parent[x]!=x:parent[x]=parent[parent[x]];x=parent[x]
+        return x
+    for lo,hi in zip(starts[:-1],starts[1:]):
+        ids=fids[lo:hi];a=root(ids[0])
+        for k in ids[1:]:parent[root(k)]=a
+        if hi-lo!=2 or keys[lo,0]==keys[lo,1] or not np.array_equal(edges[lo],edges[hi-1][::-1]):bad_faces.update(ids.tolist())
+    bad_roots={root(i) for i in bad_faces};groups={}
+    for i in range(len(t)):
+        k=root(i)
+        if k not in bad_roots:groups.setdefault(k,[]).append(i)
+    vertex_owner={};shared=set()
+    bad_vertices=set(r[[i for i in range(len(t)) if root(i) in bad_roots]].ravel().tolist())
+    for k,ids in groups.items():
+        for v in np.unique(r[ids]):
+            if v in bad_vertices:shared.add(k)
+            if v in vertex_owner:shared.update((k,vertex_owner[v]))
+            else:vertex_owner[v]=k
+    out=[]
+    for k,ids in groups.items():
+        if k in shared:continue
+        tri=t[ids];vertices=np.unique(tri);origin=np.asarray(base)[vertices].mean(axis=0)
+        target=volume_value(base,tri,origin)
+        if abs(target)>max(np.linalg.norm(np.ptp(np.asarray(base)[vertices],axis=0))**3*1e-10,1e-30):out.append((tri,vertices,origin,target))
+    return out
+
+
+def volume_value(a,tri,origin):
+    q=np.asarray(a)[tri]-origin
+    return float(np.einsum('ij,ij->i',q[:,0],np.cross(q[:,1],q[:,2])).sum()/6)
+
+
+def preserve_volume(base,raw,components,protect,seams,valid=lambda x:True):
+    """Signed enclosed volume constraint, not a surface-area proxy. Correct
+    only moving unprotected vertices. Preserve intentional scaling by caller.
+    Return achieved errors; impossible constraints remain explicitly unresolved."""
+    base=np.asarray(base,float);raw=np.asarray(raw,float);x=raw.copy()
+    freedom=np.any(raw!=base,axis=1)&(np.asarray(protect)<=1e-8)
+    for tri,verts,origin,target in components:
+        if not freedom[verts].any():continue
+        for _ in range(12):
+            v=volume_value(x,tri,origin);err=target-v
+            if abs(err)<=abs(target)*.002:break
+            q=x[tri]-origin;g=np.zeros_like(x)
+            for j in range(3):np.add.at(g,tri[:,j],np.cross(q[:,(j+1)%3],q[:,(j+2)%3])/6)
+            g[~freedom]=0
+            for ids in seams:
+                good=np.all(freedom[ids],axis=1);g[ids[~good]]=0
+                if good.any():g[ids[good]]=g[ids[good]].mean(axis=1)[:,None,:]
+            denom=np.sum(g*g)
+            if denom<=1e-30:break
+            step=err/denom*g
+            maxstep=np.linalg.norm(step,axis=1).max();limit=np.linalg.norm(np.ptp(base[verts],axis=0))*.025
+            if maxstep>limit>0:step*=limit/maxstep
+            accepted=False
+            for factor in (1.,.5,.25,.125,.0625):
+                cand=x+step*factor
+                if abs(target-volume_value(cand,tri,origin))<abs(err) and valid(cand):x=cand;accepted=True;break
+            if not accepted:break
+    errors=[abs(volume_value(x,t,o)-v)/abs(v) for t,_,o,v in components]
+    return x,errors
+
+
+def resolve_collisions(base,raw,triangles,pairs,query,graph,protect,seams,valid=lambda x:True):
+    """Discrete new-contact repair with best verified partial solution.
+    Prefer fewer intersections, then lower target displacement error. Preserve
+    protected/stationary vertices and avoid reverting a successful local repair
+    when another contact is impossible to resolve. No continuous collision claim.
+    """
+    base=np.asarray(base,float);raw=np.asarray(raw,float);t=np.asarray(triangles,int)
+    if not pairs:return raw,0,1.
+    freedom=np.any(raw!=base,axis=1)&(np.asarray(protect)<=1e-8)
+    if not freedom.any():return raw,len(pairs),1.
+    delta=raw-base;alpha=np.ones(len(raw));x=raw.copy();remaining=set(pairs)
+    best=raw;best_pairs=set(pairs);best_error=0.;factor=1.
+    def consider(cand,contacts,global_factor=1.):
+        nonlocal best,best_pairs,best_error,factor
+        error=float(np.sum((cand-raw)**2))
+        if (len(contacts),error)<(len(best_pairs),best_error) and valid(cand):
+            best=cand.copy();best_pairs=set(contacts);best_error=error;factor=global_factor
+    for i in range(16):
+        zone=np.zeros(len(raw),bool);zone[t[np.asarray(sorted(remaining),int).ravel()].ravel()]=True
+        outer=grow(zone,graph,2+min(i//4,4));alpha[outer&freedom]*=.7;alpha[zone&freedom]*=.6
+        cand=share_correction(raw,base+delta*alpha[:,None],freedom,seams)
+        if np.array_equal(cand,x):
+            if not (outer&freedom).any():break
+            continue
+        x=cand;remaining=query(x);consider(x,remaining)
+        if not remaining:break
+    if len(best_pairs)<len(pairs):
+        safe=best.copy();target_count=len(best_pairs)
+        for f in (.25,.5,.75,.875,.9375):
+            cand=raw+f*(safe-raw);contacts=query(cand)
+            if len(contacts)<=target_count and valid(cand):consider(cand,contacts);break
+        if not best_pairs:return best,0,factor
+    # Prefer a local partial repair to an equally effective global reduction.
+    for f in (.875,.75,.5,.25,.125,.0625,0.):
+        cand=share_correction(raw,base+f*delta,freedom,seams)
+        if np.array_equal(cand,raw):continue
+        contacts=query(cand)
+        if len(contacts)<len(best_pairs):consider(cand,contacts,f)
+        if not best_pairs:break
+    return best,len(best_pairs),factor

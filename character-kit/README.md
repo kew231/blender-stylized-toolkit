@@ -1,11 +1,100 @@
+# Character Kit v0.5.1 RC — native Blender solver revalidation
+
+294/294 Python tests passed. Exact final_solver.py (SHA-256 verified) passed four native solver checks in Blender 4.5.0 and 5.3.1 on GitHub Actions. The 5.3.1 synthetic 61,316-vertex / 121,498-triangle stress check also passed: old global multiplier 0.01995849609375, new 1.0; unrelated-region RMS target error 0.0; local RMS error 0.0164701991. Extreme case total compute time about 2.45 seconds. Partial collision repairs are retained when protected contacts cannot be fully removed. This is an RC: complete add-on registration, UI, Windows and original character model regression were not executed this run. The full source was not uploaded to the public main branch; CI ran only the exact solver and test fixtures. See TEST_REPORT.txt for scope and logs. The three optional constraint features remain disabled by default.
+
+---
+
+# Character Kit v0.5.0 RC — constraint solver update
+
+Validation: 281 existing Python tests plus 10 new synthetic geometry tests passed. Blender runtime, GUI, native BVH, Windows and user models were not available for execution. This is a release candidate, not a verified final release. The historical 800-case benchmark was not rerun.
+
+Back up your .blend, disable the old add-on, install the new ZIP, exit the wizard and reset to neutral. Existing manual weights and registered pivots are retained. For Adaptive masters with strain protection enabled, localized edge/triangle area projections and local displacement backtracking run automatically when the old guard restricts the target.
+
+Under Morph > Advanced Morph Settings > Precision Solver, independently enable surface frame, enclosed volume or new overlap repair at neutral. These are off by default for backwards compatibility. Surface frame transports generated unparented detail R/S axes, and attempts display-only delta rotation; translation remains in master coordinates. Axis-angle display is unsupported. Volume uses signed enclosed volume only for closed oriented manifold shells, skips intentional volume/scale operations, and reports residual error. Overlap repair compares nonadjacent BVH overlap pairs with neutral, tries local correction before global fallback, and reports unresolved contacts. Limits: 250,000 triangles / 2,000,000 returned pairs. Existing contacts, adjacent triangles, continuous collision, other objects, independent shape keys and final modifier output are excluded. Disable live mode for heavy meshes and use Refresh. See Performance and Memory for diagnostics. Global multiplier 100% does not mean every vertex exactly matches the requested target.
+
+The original high-density ear case, native display gizmo, and Blender integration remain unverified. A new Blender smoke script is provided in the development archive. No new arbitrary three-layer hierarchy or physical tissue simulation is claimed.
+
+Historical notes follow.
+
+---
+
+# Character Kit v0.4.2 — full-body precision refinement
+
+Back up your project, install this ZIP, exit the wizard, and reset to neutral. Under Morph > Additional pivots and weights, use **neck and lower-body continuous-weight repair** (목·하체 연속 웨이트 보정) for existing upright-body masters. It preserves existing pivot positions and manual groups; uncertain chains are retained rather than silently replaced. New full-body registration can use the neck/lower-body chain toggle. Head-only registration is excluded.
+
+Under automatic details, enable the two-stage engine, surface following and strain protection. Secondary generated handles can be configured as SCALE, ROTATION or FREE; the center of rotation/scale is transported to the primary-deformed pivot while input axes remain body-local. This is not full oriented-frame transport. Primary deformation is guarded before residuals and cached. The strain guard now attempts local, seam-aware displacement regularization only where original movement is present and protection allows it; it accepts only safe candidates closer to the requested coordinates than the original global limit. Global limiting remains a fallback. Existing ADAPTIVE masters with the guard enabled may evaluate differently: save a backup before updating.
+
+Face proposal coverage is computed separately from broad body masks. The explicit advanced mesh overlap diagnostic compares nonadjacent triangle BVH overlap candidates against neutral, excluding shared vertices and recognized seam adjacency, and is limited to 45,000 triangles. It does not resolve collisions or certify a collision-free surface. Existing manual weights and topology remain intact. High-density slender ear triangles still need improvement; see TEST_REPORT.txt for actual validation and limitations. No Windows or user-specific model verification.
+
+Historical instructions below; the v0.4.2 notes supersede earlier conflicting descriptions.
+
+---
+
+# Character Kit v0.4.1 — precision deformation stabilization
+
+Back up the project, install the ZIP, exit the wizard and reset to neutral. For an existing arm with incomplete support, use Morph > Additional pivots and weights > automatic arm pivot/weight repair. Use the keep-pivots variant if the original positions must be preserved. Manual groups are not replaced. Under automatic detail controls, explicitly select the two-stage precision engine and enable the distortion guard. Existing masters keep their prior mode and guard settings until changed. The guard can reduce the entire requested displacement; the applied fraction is shown under Performance and Memory. It can be disabled. Full-body detail generation prioritizes a facial subset within the original caps. Additional contour-only generation remains available at neutral.
+
+This is not an intersection or volume preservation solver. Lower-limb and neck chains, complete residual frame transport, and large-mesh performance improvements remain open. See TEST_REPORT.txt for the actual validation scope.
+
+---
+
+# Character Kit v0.4.0 — Adaptive Morph Engine
+
+Back up your project and install the ZIP. Existing masters keep the legacy engine. Exit the wizard, reset to neutral and open Morph → automatic detail generation. Generate details if none exist, then select the two-stage precision engine (2단계 정밀 적용). Keep surface following enabled. Use primary handles first, followed by independent G adjustments of the generated surface handles. Switch back to the legacy engine at neutral if needed.
+
+The new opt-in engine evaluates the primary structure first, then applies residual translations of connected generated SURFACE handles. A supported triangle and its changing normal determine displayed detail pivot offsets (vertex fallback for unstable triangles). Automatic contour masks use temporary soft eye/lip guards; raw paint is unchanged. Residual smoothing is screened by edge and local triangle area distortion. Curvature ranks existing anatomical proposals; it is not a new anatomy recognizer. Duplicate testing includes opposite directions, another amplitude, a moved primary anchor, and local maximum response errors. Deleted anchor references are cleaned. Presets store engine mode; missing newly generated unedited details can be restored to neutral in compatible presets, but unknown/deleted IDs, missing primary/manual controls or different engines are rejected. Primary deformation results are cached during secondary adjustments.
+
+Limitations: this is not a complete three-layer anatomical engine, a true enclosed-volume or collision solver, or full frame transport for arbitrary detail rotation/scale; unsupported advanced transforms use the legacy engine. Windows and the user's own models were not tested. Cache reuse was verified, not end-to-end FPS or memory gains.
+
+Historical usage below.
+
+---
+
+# Character Kit v0.3.1 — facial contour and cheek refinement
+
+- Scale facial spacing and local weight radii from the registered face landmarks rather than whole-body dimensions.
+- Add eleven three-anchor surface-patch recipes for the upper jawline, jaw angle, lower/front/outer cheek, below the cheekbone, inner cheek, temples and upper chin.
+- High density can also split suitable existing contour paths at 25/50/75 percent.
+- New generation scopes: facial contour/cheeks/jaw, jaw-focused, and cheek/cheekbone/temple-focused.
+- Interior surface candidates must be reachable from at least two local anchors; spacing and protection masks are respected.
+- Store local face scale and spacing for new details and reuse face scale in weight regeneration. Existing controls and weights remain unchanged.
+- Existing generated points are checked for spacing. Changed settings or previously budget-limited candidates may allow new distinct additions.
+
+## Workflow
+Back up the project, install the v0.3.1 ZIP, exit the wizard, and reset to the neutral shape in Object Mode. Use DIRECT blending. In Morph > Automatic detail controls, select the desired face scope and density, analyze candidates, then generate. Existing registered points need not be rebuilt. Move the new SURFACE controls with G and the desired axis. Remove generated details only if you intend to discard the generated controls and their manual edits. Add missing primary landmarks if candidate generation skips a region.
+
+The existing control and per-pass limits remain. More controls may require additional memory and processing. Rule-based refinement is not automatic anatomical recognition, skeleton generation, collision prevention, or a guarantee of artistic quality. Tested in Blender 5.3.1 Linux, not the user's Windows environment or actual project mesh. Some peak edge-strain measurements are higher despite greater coverage; see verification report.
+
+---
+
+# Character Kit v0.3.0 — automatic detail controls
+
+## Automatic secondary controls
+Analyze registered landmark locations and regions, connected mesh paths, the symmetry plane, existing influence and protection masks. A conservative library of 33 landmark relationships proposes local surface controls. This is rule-based refinement, not learned anatomical recognition or automatic skeletal rigging.
+
+### Workflow
+1. Back up the existing Blender project and install the v0.3.0 ZIP. Existing registered controls do not require re-registration.
+2. Exit the registration wizard. In Object Mode, reset to the neutral shape with no mixed shape keys.
+3. Open Morph > Automatic detail controls (자동 세밀 피벗 생성). Select All/Face/Body and Light/Balanced/High density.
+4. Analyze candidates; this does not modify controls or weights. Generate to add the proposed controls and weights.
+5. The original controls, hand-painted weights, topology, Basis and UVs are preserved. Use the region filter to edit new local SURFACE controls.
+6. Remove generated detail controls to delete only those automatically created controls (including any edits made to them); dependency checks can block removal.
+
+### Limits
+Light/Balanced/High limit a generation pass to 24/48/80 new controls. Total control cap is 160; meshes with at least 50,000 vertices are limited to 32 additions per pass. Actual counts depend on valid connections, spacing, registered landmarks and protected areas. Repeated generation excludes existing candidate keys. The DIRECT blend mode is required; an existing BALANCED mode is not automatically changed. Uncertain and disconnected regions are skipped rather than filled with arbitrary pivots. This is not a guarantee of anatomical placement or bilateral symmetry on every custom model.
+
+### Verification
+Blender 5.3.1 Linux runtime; 248 standalone tests, 14 previous Blender integration scripts, five new generation tests and 16 native UI states passed. New tests created 118 controls and exercised 236 moves successfully, with 30 existing-motion comparisons within 1e-8 absolute tolerance. No user-specific Windows or custom model validation. Test fixtures are excluded.
+
+
+---
+
 # Character Kit v0.2.9 — further evaluation optimization
 
 ## v0.2.9 — eye center confirmation fix
 
 The ORBIT (eye center) landmark keeps the exact position of the preview when confirmed, even with surface snapping enabled. Surface vertices are still chosen for weight generation, not for relocating the pivot. Other surface landmarks keep their existing snap setting. To repair an existing misplaced pivot, reset morphs, then use Adjust Pivot to 3D Cursor and regenerate its weights if needed, or delete that eye-center pair and register it again. Existing pivots are not automatically moved.
 
-
-[한국어](README.ko.md) · [Testing](TESTING.md) · [Toolkit](../README.md)
 
 ## v0.2.8
 - Batch active-pivot comparisons and skip neutral transforms.

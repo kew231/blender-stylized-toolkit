@@ -46,6 +46,13 @@ class WizardTests(unittest.TestCase):
         d={'a':{'label':'Eye Left','region':'ORBIT'},'b':{'label':'Eye Right','region':'ORBIT'},'c':{'label':'Eye Test','region':'NOSE'}}
         self.assertEqual(w.filter_ids(d,{},'EYES','RIGHT'),['b']);self.assertEqual(w.filter_ids(d,{},'ALL','eye'),['a','b','c'])
     def test_volume_legacy_filter(self):self.assertEqual(w.classify({'label':'다른 이름','volume_region':'CHEST_VOLUME'},{}),'TORSO')
+    def test_detail_display_filters(self):
+        controls={'a':{},'b':{},'x':{'detail_key':'x','detail_anchors':['a']},'y':{'detail_key':'y','detail_anchors':['b']}}
+        ids=list(controls)
+        self.assertEqual(w.display_ids(controls,ids,'PRIMARY'),['a','b'])
+        self.assertEqual(w.display_ids(controls,ids,'LINKED','a'),['a','b','x'])
+        self.assertEqual(w.display_ids(controls,ids,'LINKED','x'),['a','b','x'])
+        self.assertEqual(w.display_ids(controls,ids,'ALL','x'),ids)
     def test_unmapped_group(self):self.assertEqual(w.classify({'label':'custom'},{}),'OTHER')
 
 if __name__=='__main__':unittest.main()

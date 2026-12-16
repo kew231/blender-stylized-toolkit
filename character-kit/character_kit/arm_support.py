@@ -55,7 +55,7 @@ def _finish(profile):
     profile['length']=float(profile['arc'][-1])
     return profile
 
-def detect(base,plane,side):
+def _detect_slices(base,plane,side):
     """Trace lateral arms, including steeper A poses, from distal to proximal."""
     a=np.asarray(base,float)
     old=_detect_legacy(a,plane,side)
@@ -92,6 +92,64 @@ def detect(base,plane,side):
     dz=np.diff(yz[:,1])
     if np.sum(np.maximum(dz,0))>height*.14:return None
     return _finish({'side':side,'plane':float(plane),'height':height,'root':root,'tip':tip,'xs':xs,'yz':yz,'widths':widths})
+
+def detect_oblique(base,plane,side):
+    """Conservative diagonal tube fitting for sparse / steep A-pose arms.
+    Uses adaptive cross-section slabs in the shoulder-to-hand direction.
+    Does not claim to resolve hanging arms touching the torso."""
+    a=np.asarray(base,float)
+    if a.ndim!=2 or a.shape[1]!=3 or len(a)<32 or side not in (-1,1) or not np.isfinite(a).all():return None
+    lo=float(a[:,2].min());h=float(np.ptp(a[:,2]))
+    if h<=1e-8:return None
+    x=side*(a[:,0]-plane);z=(a[:,2]-lo)/h
+    outer=(x>h*.10)&(z>.18)&(z<.91)
+    if outer.sum()<24:return None
+    tipx=float(x[outer].max())
+    if tipx<h*.14:return None
+    distal=outer&(x>=tipx-max(h*.022,tipx*.08))
+    if distal.sum()<3:return None
+    tip=np.median(a[distal],axis=0)
+    # The shoulder root is estimated in the upper torso band, excluding
+    # outer arm samples. Its lateral coordinate scales with the silhouette.
+    rootx=max(h*.075,min(tipx*.35,h*.125))
+    candidates=[]
+    for rz in (.76,.79,.73,.82):
+        ids=np.flatnonzero((np.abs(x-rootx)<h*.035)&(np.abs(z-rz)<.045))
+        if len(ids)<4:continue
+        root=np.array([plane+side*rootx,np.median(a[ids,1]),lo+rz*h])
+        v=tip-root;length=np.linalg.norm(v)
+        if not h*.22<length<h*.64 or v[0]*side<h*.035:continue
+        axis=v/length;delta=a-root;along=np.sum(delta*axis,axis=1)
+        radial=np.linalg.norm(delta-along[:,None]*axis,axis=1)
+        path=[];width=[];valid=True
+        for t in np.linspace(0,length,19):
+            target=root+t*axis
+            # Adapt to coarse meshes without selecting distant body islands.
+            sel=np.flatnonzero((x>rootx-h*.025)&(np.abs(along-t)<max(length*.055,h*.016))&(radial<h*.095))
+            if len(sel)<3:
+                sel=np.flatnonzero((x>rootx-h*.025)&(np.abs(along-t)<max(length*.09,h*.025))&(radial<h*.095))
+            if len(sel)<3:valid=False;break
+            yz=np.median(a[sel],axis=0)
+            q=yz+axis*(t-np.dot(yz-root,axis))
+            if path and np.linalg.norm(q-path[-1])>h*.095:valid=False;break
+            path.append(q);width.append(float(np.percentile(np.linalg.norm(a[sel]-q,axis=1),85)))
+        if not valid:continue
+        path=np.asarray(path);width=np.asarray(width)
+        if np.median(width[3:-3])>h*.065:continue
+        if np.max(np.linalg.norm(np.diff(path,axis=0),axis=1))>h*.095:continue
+        for _ in range(2):path[1:-1]=.25*path[:-2]+.5*path[1:-1]+.25*path[2:]
+        arc=np.r_[0.,np.cumsum(np.linalg.norm(np.diff(path,axis=0),axis=1))]
+        if arc[-1]<h*.22 or arc[-1]>h*.7:continue
+        profile={'side':side,'plane':float(plane),'height':h,'root':rootx,'tip':tipx,
+                 'xs':side*(path[:,0]-plane),'yz':path[:,1:],'widths':width,
+                 'path':path,'arc':arc,'length':float(arc[-1]),'oblique':True}
+        candidates.append((float(np.median(width[3:-3]))+.15*abs(rz-.77)*h,profile))
+    return min(candidates,key=lambda v:v[0])[1] if candidates else None
+
+def detect(base,plane,side):
+    p=_detect_slices(base,plane,side)
+    return p if p is not None else detect_oblique(base,plane,side)
+
 
 def project(base,profile):
     """Closest longitudinal coordinate on the actual 3D arm centerline.
@@ -178,7 +236,7 @@ def weights(base,graph,profile,region,point,radius):
     # bound only to the proximal part of those explicitly supplied paths.
     floor=profile['root']-height*.030 if region=='SHOULDER' else profile['root']
     lateral_ok=lateral>floor
-    if 'anchors' in profile:lateral_ok|=along>length*.35
+    if 'anchors' in profile or profile.get('oblique'):lateral_ok|=along>length*.35
     allowed=same&lateral_ok&(along>=begin)&(along<=length+height*.10)&(radial<=limit)
     # A connected tube (and small nearby distal islands such as nails), not
     # whatever happens to share a projected X coordinate.
@@ -196,20 +254,33 @@ def weights(base,graph,profile,region,point,radius):
     if len(main)<4:return None
     if np.min(np.linalg.norm(a[main]-q,axis=1))>max(height*.1,length*.2):return None
     visited=np.zeros(len(a),bool);visited[main]=True
+    # Reduced meshes can disconnect fingertip islands and then split their
+    # nail overlays. Permit a bounded two-hop attachment to already accepted
+    # distal skin, with conservative size, position and separation tests.
+    islands=[]
     for ids in components:
-        if ids is main or len(ids)>min(256,max(40,int(len(main)*.35))):continue
+        if ids is main or len(ids)>min(256,max(64,int(len(main)*.35))):continue
         if along[ids].min()<length*.45:continue
         if any(not allowed[j] for i in ids for j,_ in graph[i]):continue
-        # Bound memory by processing small detached islands in chunks.
-        dist=min(float(np.min(np.linalg.norm(a[ids,None,:]-a[main[k:k+1024]][None,:,:],axis=2))) for k in range(0,len(main),1024))
-        if dist<=height*.012:visited[ids]=True
+        if np.linalg.norm(np.ptp(a[ids],axis=0))>height*.10:continue
+        islands.append(ids)
+    for _ in range(3):
+        anchor=np.flatnonzero(visited & (along>=length*.45))
+        if not len(anchor):break
+        pending=[]
+        for ids in islands:
+            dist=min(float(np.min(np.linalg.norm(a[ids,None,:]-a[anchor[k:k+1024]][None,:,:],axis=2))) for k in range(0,len(anchor),1024))
+            if dist<=height*.012:visited[ids]=True
+            else:pending.append(ids)
+        if len(pending)==len(islands):break
+        islands=pending
     t=np.clip((along-begin)/(end-begin),0,1)
     w=t*t*(3-2*t)*visited
     # Smoothly vanish at the proximal lateral cut instead of leaving a
     # one-ring step into the torso. Farther down the arm this cap is one.
     gate=np.clip((lateral-floor)/max(length*(.17 if region=='SHOULDER' else .085),height*(.055 if region=='SHOULDER' else .025)),0,1)
     gate=gate*gate*(3-2*gate)
-    if 'anchors' in profile:gate=np.where(along>length*.35,1.,gate)
+    if 'anchors' in profile or profile.get('oblique'):gate=np.where(along>length*.35,1.,gate)
     w=np.minimum(w,gate)
     # Soften shoulder boundary into adjacent torso only; do not taper a
     # distal finger merely because it lies away from the estimated arm axis.

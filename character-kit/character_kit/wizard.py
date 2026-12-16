@@ -78,6 +78,7 @@ def centered(region):return region in CENTER
 def group(region):return GROUPS.get(region,'OTHER')
 
 def classify(info,labels):
+    if info.get('detail_group') in {'FACE','EYES','NOSE','MOUTH','TORSO','LIMBS'}:return info['detail_group']
     region=info.get('region') or info.get('volume_region')
     if region:return group(region)
     label=info.get('label','').removesuffix('.L').removesuffix('.R')
@@ -113,3 +114,15 @@ def suggest(base,plane,region,head_only=False,front=-1,head_fraction=.23):
 def filter_ids(controls,labels,category='ALL',query=''):
     q=query.strip().casefold()
     return [k for k,v in controls.items() if (category=='ALL' or classify(v,labels)==category) and (not q or q in v.get('label','').casefold())]
+
+
+def display_ids(controls,ids,mode='ALL',active=None):
+    """Display filter only, independent of deformation/weights."""
+    if mode=='PRIMARY':return [i for i in ids if not controls[i].get('detail_key')]
+    if mode!='LINKED':return list(ids)
+    # If a detail itself is selected, keep its primary anchors accessible.
+    v=controls.get(active,{})
+    anchors=set(v.get('detail_anchors',[])) if v.get('detail_key') else {active}
+    if not active:return [i for i in ids if not controls[i].get('detail_key')]
+    return [i for i in ids if not controls[i].get('detail_key') or i==active or
+            bool(anchors.intersection(controls[i].get('detail_anchors',[])))]

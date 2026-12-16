@@ -1,0 +1,66 @@
+"""High-density derivatives, not independent source models."""
+import bpy,sys,pathlib,numpy as np,json,time,traceback
+from mathutils import Matrix
+sys.path.insert(0,str(pathlib.Path.cwd()/'character-kit'))
+import character_kit
+from character_kit import addon as ck
+source=pathlib.Path(sys.argv[sys.argv.index('--')+1])
+bpy.ops.wm.open_mainfile(filepath=str(source),load_ui=False)
+fixtures=[]
+for name,level in [('GEO-body_male_stylized',1),('GEO-head_stylized',2)]:
+    ob=bpy.data.objects[name];head=name.startswith('GEO-head')
+    a=np.array([tuple(ob.matrix_world @ v.co) for v in ob.data.vertices])
+    eyes=[o for o in bpy.data.objects if o.type=='MESH' and o.name.startswith(name+'.') and ('eye.' in o.name or 'sclera.' in o.name)]
+    ey=np.mean([np.mean([tuple(o.matrix_world @ v.co) for v in o.data.vertices],axis=0) for o in eyes],axis=0)
+    front=1 if ey[1]>np.median(a[a[:,2]>a[:,2].max()-.18*np.ptp(a[:,2]),1]) else -1
+    h=np.ptp(a[:,2]);frac=float(np.clip((a[:,2].max()-ey[2])/(.42*h),.45 if head else .14,1. if head else .32))
+    origin=np.array([.5*(a[:,0].min()+a[:,0].max()),.5*(a[:,1].min()+a[:,1].max()),a[:,2].min()])
+    a=(a-origin)*((.35 if head else 1.75)/h)
+    fixtures.append((name,a,[tuple(p.vertices) for p in ob.data.polygons],head,front,frac,level))
+bpy.ops.wm.read_factory_settings(use_empty=True);character_kit.register()
+out=pathlib.Path('multi-results');out.mkdir(exist_ok=True);report=[]
+for name,a,faces,head,front,frac,level in fixtures:
+    row={'source':name,'subdivision':'SIMPLE','levels':level,'source_vertices':len(a)}
+    try:
+        for ob in list(bpy.data.objects):bpy.data.objects.remove(ob,do_unlink=True)
+        ck.invalidate();ctx=bpy.context;s=ctx.scene.ck;s.body=None;s.wizard_index=-1;s.live=False;s.hide_source=False;s.wizard_auto_focus=False;s.mirror_move=False;s.wizard_head_only=head;s.wizard_front='NEG' if front==-1 else 'POS';s.wizard_head_fraction=.20 if head else frac;s.wizard_bust_fraction=frac if head else 1.
+        me=bpy.data.meshes.new(name);me.from_pydata(a.tolist(),[],faces);me.update()
+        ob=bpy.data.objects.new(name,me);ctx.scene.collection.objects.link(ob);ck.activate(ctx,ob)
+        mod=ob.modifiers.new('Density test subdivision','SUBSURF');mod.subdivision_type='SIMPLE';mod.levels=level;mod.render_levels=level
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        row['vertices']=len(ob.data.vertices);assert row['vertices']>=45000
+        start=time.perf_counter()
+        assert bpy.ops.ck.register_model()=={'FINISHED'};b=s.body;s.wizard_profile='QUICK_FACE'
+        assert bpy.ops.ck.center_plane('EXEC_DEFAULT',automatic=True)=={'FINISHED'}
+        assert bpy.ops.ck.wizard_start()=={'FINISHED'}
+        while s.wizard_index>=0:
+            if s.region not in {'CHIN','JAW','CHEEK','ORBIT','NOSE','MOUTH','MOUTH_CENTER','BROW'}:
+                assert bpy.ops.ck.wizard_next(skip=True)=={'FINISHED'};continue
+            assert bpy.ops.ck.wizard_next()=={'FINISHED'}
+        d=ck.meta(b);d.update(morph_engine='ADAPTIVE',strain_guard=True,detail_follow=True,surface_frame=True,physical_volume=False,collision_repair=True,face_polish=True);ck.put(b,d)
+        c=ck.get_cache(b);a=c['base'].copy();orig={k:Matrix(v['rest']) for k,v in c['d']['controls'].items()}
+        row['registration_seconds']=time.perf_counter()-start
+        row['triangles']=len(c['triangles'])
+        assert row['triangles']<=ck.mesh_audit.MAX_TRIANGLES
+        start=time.perf_counter();assert bpy.ops.ck.face_profile('EXEC_DEFAULT',profile='STYLIZED',strength=.65)=={'FINISHED'}
+        c=ck.get_cache(b);x=c['result'].copy();row['profile_seconds']=time.perf_counter()-start
+        assert np.isfinite(x).all() and np.max(np.linalg.norm(x-a,axis=1))>.0001
+        local=ck.overlap_query(c);full=ck.overlap_query(c,True);assert local(x)==full(x)==set()
+        times=[]
+        for f in (.91,.94,.97):
+            v=a+(x-a)*f;start=time.perf_counter();p=local(v);ms1=(time.perf_counter()-start)*1000;start=time.perf_counter();q=full(v);ms2=(time.perf_counter()-start)*1000
+            assert p==q;times.append([ms1,ms2])
+        row['overlap_local_ms']=float(np.median(np.array(times)[:,0]));row['overlap_full_ms']=float(np.median(np.array(times)[:,1]))
+        for k,h in c['handles'].items():ck.set_local(h,b,orig[k])
+        ctx.view_layer.update();reset=ck.evaluate(b,ctx,True,False);row['reset_error']=float(np.max(np.abs(reset-a)));assert row['reset_error']<1e-6
+        start=time.perf_counter()
+        assert bpy.ops.ck.face_silhouette('EXEC_DEFAULT',name='DenseSilhouette',jaw=-20,cheek=8,upper=8,length=-8)=={'FINISHED'}
+        y=ck.key_coords(b.data.shape_keys.key_blocks['DenseSilhouette']);row['silhouette_seconds']=time.perf_counter()-start
+        row['silhouette_max_mm']=float(np.max(np.linalg.norm(y-a,axis=1))*1000)
+        assert row['silhouette_max_mm']>3 and not ck.overlap_query(ck.get_cache(b),True)(y)
+        row['pass']=True
+    except Exception as ex:
+        row['pass']=False;row['error']=repr(ex);traceback.print_exc()
+    report.append(row);print('CK_DENSE_ASSET '+json.dumps(row),flush=True)
+    (out/'dense_report.json').write_text(json.dumps(report,indent=2))
+assert all(r['pass'] for r in report)

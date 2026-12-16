@@ -8,7 +8,7 @@ permissions:
 jobs:
   inventory:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +35,12 @@ jobs:
           file=$(find /tmp/human -name 'human_base_meshes_bundle.blend' -print -quit)
           test -n "$file"
           xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-multi/quality_test.py -- "$file"
+      - name: High-density derivatives of CC0 meshes
+        if: always()
+        run: |
+          file=$(find /tmp/human -name 'human_base_meshes_bundle.blend' -print -quit)
+          test -n "$file"
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-multi/dense_asset_test.py -- "$file"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

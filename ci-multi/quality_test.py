@@ -106,7 +106,7 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                 assert bpy.ops.ck.proportion_shape('EXEC_DEFAULT',name='LengthTest',thigh=8,calf=6,torso=-5)=={'FINISHED'}
                 key=b.data.shape_keys.key_blocks['LengthTest'];x=ck.key_coords(key)
                 k,sh=ck.proportion.landmarks(a,ck.meta(b)['controls'],ck.meta(b)['plane'])
-                row['proportion']={'max_mm':float(np.max(np.linalg.norm(x-a,axis=1))*1000),'height_before':float(np.ptp(a[:,2])),'height_after':float(np.ptp(x[:,2])),'expected_height_delta':float(np.dot(np.diff(k),[.06,.08,-.05])),'key_value':key.value,'pairs':len(ck.overlap_query(ck.get_cache(b))(x))}
+                row['proportion']={'max_mm':float(np.max(np.linalg.norm(x-a,axis=1))*1000),'height_before':float(np.ptp(a[:,2])),'height_after':float(np.ptp(x[:,2])),'expected_height_delta':float(np.dot(np.diff(k),[.06,.08,-.05])),'key_value':key.value,'pairs':len(ck.overlap_query(ck.get_cache(b),True)(x)),'repair':ck.get_cache(b).get('proportion_metrics')}
                 assert row['proportion']['max_mm']>1 and not row['proportion']['pairs'] and key.value==0
                 render(a,faces,name+'_body_original',head,front,full=True);render(x,faces,name+'_body_length',head,front,full=True)
             except Exception as ex:row['proportion']={'error':repr(ex)}
@@ -131,8 +131,11 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                 eo=bpy.data.objects.new(eye_name,em);ctx.scene.collection.objects.link(eo)
                 pid=ck.add_part(ctx,b,eo,anchors,eye_name,'EYE_SCALE')
                 for v in b.data.vertices:v.select=v.index in rim
-                assert bpy.ops.ck.eye_rim('EXEC_DEFAULT')=={'FINISHED'}
-                er.update(pid=pid,rim_count=len(rim),sphere_residual=res)
+                try:
+                    assert bpy.ops.ck.eye_rim('EXEC_DEFAULT',surface=True)=={'FINISHED'};mode='SURFACE'
+                except (RuntimeError,AssertionError):
+                    assert bpy.ops.ck.eye_rim('EXEC_DEFAULT',surface=False)=={'FINISHED'};mode='SPHERE'
+                er.update(pid=pid,rim_count=len(rim),sphere_residual=res,mode=mode)
             except Exception as ex:er['error']=repr(ex)
             row['eyes'].append(er)
         if any('pid' in er for er in row['eyes']):
@@ -144,7 +147,17 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                 for k,h in c['handles'].items():ck.set_local(h,b,orig[k])
                 ctx.view_layer.update();ck.evaluate(b,ctx,True,False)
             except Exception as ex:row['eye_test_error']=repr(ex)
-        row['pass']=row['max_morph_mm']>.1 and len(row['profiles'])==3 and all('error' not in p for p in row['profiles'].values())
+        # Independent full BVH equivalence and warm local query timings.
+        c=ck.get_cache(b);local=ck.overlap_query(c);full=ck.overlap_query(c,True)
+        candidates=[a+(raw-a)*f for f in (.71,.83,.97,1.08)]
+        local(candidates[0]);full(candidates[0]);times=[]
+        for x in candidates[1:]:
+            start=time.perf_counter();p1=local(x);m1=(time.perf_counter()-start)*1000
+            start=time.perf_counter();p2=full(x);m2=(time.perf_counter()-start)*1000
+            assert p1==p2,(len(p1),len(p2))
+            times.append([m1,m2])
+        row['overlap_ms']={'local':float(np.median(np.array(times)[:,0])),'full':float(np.median(np.array(times)[:,1])),'equivalent':True}
+        row['pass']=row['max_morph_mm']>.1 and len(row['profiles'])==3 and all('error' not in p for p in row['profiles'].values()) and (head or 'error' not in row.get('proportion',{'error':'missing'})) and len(row['eyes'])==2 and all('pid' in e for e in row['eyes']) and 'eye_test_error' not in row
         if not row['pass']:row['error']='all effective morph lost (below 0.1 mm)'
     except Exception as ex:
         row['pass']=False;row['error']=repr(ex);traceback.print_exc()

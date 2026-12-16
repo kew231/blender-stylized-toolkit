@@ -492,31 +492,76 @@ def apply_detail_follow(b,c,offsets):
         if not o.get(FOLLOW):o[FOLLOW]=True
         if (o.delta_location-delta).length>1e-9:o.delta_location=delta
 
-def overlap_query(c):
-    ref=c['geometry_ref'];tri=np.asarray(c['triangles'],dtype=np.intp).reshape(-1,3)
+def overlap_query(c,force_full=False):
+    ref=c['geometry_ref'];tri=np.asarray(c['triangles'],dtype=np.intp).reshape(-1,3);base=c['base']
     if len(tri)>mesh_audit.MAX_TRIANGLES:raise ValueError(f'교차 검사는 삼각형 {mesh_audit.MAX_TRIANGLES:,}개 이하에서 지원합니다.')
-    groups=weight_seams(c);rep=mesh_audit.representatives(len(c['base']),groups)
-    indices=tri.tolist()
-    def overlaps(a):
+    groups=weight_seams(c);rep=mesh_audit.representatives(len(base),groups)
+    if 'overlap_indices' not in ref:ref['overlap_indices']=tri.tolist()
+    indices=ref['overlap_indices']
+    def full(a):
         tree=BVHTree.FromPolygons([Vector(v) for v in a],indices,all_triangles=True,epsilon=0.)
         return mesh_audit.nonadjacent_pairs(tree.overlap(tree),tri,rep)
-    if 'baseline_overlap_pairs' not in ref:ref['baseline_overlap_pairs']=overlaps(c['base'])
-    memo=ref.setdefault('recent_overlap_queries',[])
+    if 'baseline_overlap_pairs' not in ref:ref['baseline_overlap_pairs']=full(base)
+    baseline=ref['baseline_overlap_pairs']
+    def compact(ids):
+        selected=tri[ids];vertices,local=np.unique(selected.ravel(),return_inverse=True)
+        return vertices,local.reshape(-1,3).tolist()
+    def tree(a,vertices,polys):
+        return BVHTree.FromPolygons([Vector(v) for v in a[vertices]],polys,all_triangles=True,epsilon=0.)
+    memo=ref.setdefault('recent_overlap_full' if force_full else 'recent_overlap_queries',[])
     def query(a):
         a=np.asarray(a)
         for old,pairs in memo:
             if np.array_equal(old,a):return set(pairs)
-        pairs=overlaps(a)-ref['baseline_overlap_pairs']
+        if force_full:pairs=full(a)-baseline
+        else:
+            active=np.any(np.any(a!=base,axis=1)[tri],axis=1)
+            count=int(active.sum())
+            if not count:pairs=set()
+            elif count>len(tri)*.28 or len(tri)<256:pairs=full(a)-baseline
+            else:
+                plan=ref.get('overlap_local_plan')
+                if plan is None or np.any(active&~plan[0]):
+                    mask=active.copy()
+                    if plan is not None and np.count_nonzero(active|plan[0])<=len(tri)*.28:mask|=plan[0]
+                    local_ids=np.flatnonzero(mask);static_ids=np.flatnonzero(~mask)
+                    lv,lp=compact(local_ids);sv,sp=compact(static_ids)
+                    plan=(mask,local_ids,static_ids,lv,lp,tree(base,sv,sp));ref['overlap_local_plan']=plan
+                _,local_ids,static_ids,lv,lp,static_tree=plan
+                moving=tree(a,lv,lp)
+                one=moving.overlap(moving);two=moving.overlap(static_tree)
+                if len(one)+len(two)>mesh_audit.MAX_PAIRS:raise ValueError('겹침 후보가 너무 많습니다.')
+                one=np.asarray(one,np.intp).reshape(-1,2);two=np.asarray(two,np.intp).reshape(-1,2)
+                combined=np.concatenate([local_ids[one],np.column_stack([local_ids[two[:,0]],static_ids[two[:,1]]])])
+                pairs=mesh_audit.nonadjacent_pairs(combined,tri,rep)-baseline
         memo.insert(0,(a.copy(),frozenset(pairs)));del memo[2:]
         return pairs
     return query
-
 
 def eye_proxy_points(c,pid,result):
     p=c['d']['parts'][pid];o=c['parts'][pid]
     if p.get('mode') not in {'EYE','EYE_SCALE'} or p.get('socket') or p.get('fit')!='MULTI':raise ValueError('독립 다점 안구 소켓만 지원')
     if any(m.show_viewport or m.show_render for m in o.modifiers) or o.data.shape_keys:raise ValueError('안구 원본의 모디파이어/Shape Key를 확정하세요.')
     return eye.transform_points(basis(o),socket_pose(c,result,p) @ np.asarray(p['offset'],float))
+
+
+def eye_surface_query(c,pid,points):
+    center,radius,res=eye.sphere_proxy(points)
+    if res>.12:raise ValueError('안구 중심 근사 불안정')
+    faces=[tuple(p.vertices) for p in c['parts'][pid].data.polygons]
+    tree=BVHTree.FromPolygons([Vector(v) for v in points],faces,all_triangles=False,epsilon=0.)
+    def radius_for(directions):
+        out=[]
+        for direction in directions:
+            loc,normal,index,distance=tree.ray_cast(Vector(center),Vector(direction),radius*1.65)
+            if index is None or not radius*.45<=distance<=radius*1.55:raise ValueError('안구 표면 방사 교차 실패: 구형 근사 모드 또는 눈꺼풀 선택 확인')
+            # Reject a second distinct surface (inner shell / double wall).
+            step=radius*1e-4
+            loc2,normal2,index2,distance2=tree.ray_cast(loc+Vector(direction)*step,Vector(direction),max(radius*1.65-distance-step,step))
+            if index2 is not None and distance2>step:raise ValueError('안구 방사 교차가 여러 개: 단일 표면 필요')
+            out.append(float(distance))
+        return np.asarray(out,float)
+    return radius_for
 
 def correct_eye_rims(c,result):
     d=c['d'];a=c['base'];notes=[];c['rim_metrics']={}
@@ -538,9 +583,11 @@ def correct_eye_rims(c,result):
             rest_eye=eye_proxy_points(c,pid,a);current_eye=eye_proxy_points(c,pid,result)
             contacts=query(result)
             def valid(x):return np.isfinite(x).all() and not any(adaptive_engine.distortion_counts(x,ref['distortion_reference'])) and query(x)<=contacts
-            result,used,before,after=eye.correct_rim(a,result,rest_eye,current_eye,ids,c['smooth_graph'],c['protect'],locked,c['seam_batches'],valid)
+            rest_surface=eye_surface_query(c,pid,rest_eye) if p.get('lid_surface',False) else None
+            current_surface=eye_surface_query(c,pid,current_eye) if p.get('lid_surface',False) else None
+            result,used,before,after=eye.correct_rim(a,result,rest_eye,current_eye,ids,c['smooth_graph'],c['protect'],locked,c['seam_batches'],valid,rest_surface,current_surface)
             c['rim_metrics'][pid]=(used,before,after)
-            notes.append(f"안구 간격 근사 {p['label']}: {before*1000:.3f}→{after*1000:.3f} mm"+(' / 기존 유지' if not used else ''))
+            notes.append(f"안구 {'표면' if p.get('lid_surface',False) else '구형 근사'} 간격 {p['label']}: {before*1000:.3f}→{after*1000:.3f} mm"+(' / 기존 유지' if not used else ''))
         except ValueError as exc:notes.append('안구 간격 보정 생략: '+str(exc))
     return result,notes
 
@@ -1468,18 +1515,24 @@ class CK_OT_eye_clearance(SafeOp,Operator):
 class CK_OT_eye_rim(SafeOp,Operator):
     bl_idname='ck.eye_rim';bl_label='선택 눈꺼풀 간격 보정 등록';bl_options={'REGISTER','UNDO'}
     clear:BoolProperty(default=False)
+    surface:BoolProperty(name='실제 안구 표면 방사 간격',default=True)
+    def invoke(self,ctx,event):return self.execute(ctx) if self.clear else ctx.window_manager.invoke_props_dialog(self,width=360)
+    def draw(self,ctx):
+        self.layout.prop(self,'surface')
+        self.layout.label(text='끄면 구형 근사 간격을 사용합니다.')
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);pid=require_part(ctx,b,d);p=d['parts'][pid]
         if b.mode=='EDIT':bpy.ops.object.mode_set(mode='OBJECT')
         c=get_cache(b);neutral_controls(b,d,c['handles'])
         previous=meta(b)
-        if self.clear:p.pop('lid_rim',None)
+        if self.clear:p.pop('lid_rim',None);p.pop('lid_surface',None)
         else:
             ids=[v.index for v in b.data.vertices if v.select and not v.hide]
-            eye.rim_reference(c['base'],eye_proxy_points(c,pid,c['base']),ids)
+            points=eye_proxy_points(c,pid,c['base'])
+            eye.rim_reference(c['base'],points,ids,eye_surface_query(c,pid,points) if self.surface else None)
             anchors=set(i for node in d['parts'].values() if node.get('mode') not in {'SURFACE','CURVE_FIT'} for i in node.get('indices',[]))
             if len(set(ids)-anchors)<6:raise ValueError('안구 소켓과 겹치지 않는 눈꺼풀 정점 6개 이상 필요')
-            p['lid_rim']=ids
+            p['lid_rim']=ids;p['lid_surface']=self.surface
         put(b,d)
         try:evaluate(b,ctx,True,False)
         except Exception:put(b,previous);evaluate(b,ctx,True,False);raise
@@ -3145,10 +3198,13 @@ class CK_OT_proportion_shape(SafeOp,Operator):
         scales=1+np.array([self.calf,self.thigh,self.torso])/100
         result=proportion.deform(a,knots,shoulder,scales,arm,c['protect'],c['seam_batches'])
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
-        if any(adaptive_engine.distortion_counts(result,ref)) or overlap_query(c)(result):raise ValueError('길이 변형이 안전 제한을 초과합니다. 값을 줄이세요.')
+        result,stats=proportion.solve(a,result,knots,arm,c['protect'],c['seam_batches'],ref,c['smooth_graph'],overlap_query(c),c['triangles'])
+        # Verify optimized overlap against the full model before publishing a shape key.
+        if overlap_query(c,True)(result):raise ValueError('길이 변형의 최종 전체 교차 검사 실패')
+        c['proportion_metrics']=stats
         key=b.shape_key_add(name=name,from_mix=False);key.relative_key=b.data.shape_keys.reference_key
         key.data.foreach_set('co',np.asarray(result,np.float32).ravel());key.value=0.;b.data.update()
-        self.report({'INFO'},'길이 Shape Key 생성 / 기존 파츠는 일반 Shape Key 추종 사용')
+        self.report({'INFO'},f"길이 Shape Key 생성 / 국소 보정 RMS {stats['rms_mm']:.3f} mm")
 
 class CK_OT_inspect_intersections(SafeOp,Operator):
     bl_idname='ck.inspect_intersections';bl_label='메시 겹침 후보 검사';bl_options={'REGISTER'}

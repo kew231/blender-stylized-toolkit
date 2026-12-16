@@ -48,16 +48,19 @@ def transform_points(points,matrix):
     p=np.asarray(points,float);m=np.asarray(matrix,float)
     return p @ m[:3,:3].T+m[:3,3]
 
-def rim_reference(base,eye_points,indices):
+def rim_reference(base,eye_points,indices,surface=None):
     a=np.asarray(base,float);ids=np.asarray(indices,np.intp)
     if ids.ndim!=1 or not 6<=len(ids)<=256 or len(np.unique(ids))!=len(ids) or np.min(ids)<0 or np.max(ids)>=len(a):raise ValueError('select 6–256 unique eyelid rim vertices')
     center,radius,res=sphere_proxy(eye_points)
     if res>.12:raise ValueError('eye sphere proxy residual exceeds 12%')
-    gap=np.linalg.norm(a[ids]-center,axis=1)/radius-1
+    d=a[ids]-center;length=np.linalg.norm(d,axis=1)
+    if np.any(length<radius*.15):raise ValueError('rim too close to center')
+    target=radius if surface is None else surface(d/length[:,None])
+    gap=(length-target)/radius
     if np.max(np.abs(gap))>.30:raise ValueError('selected rim too far from the eye proxy (30% radius)')
     return ids,gap
 
-def correct_rim(base,raw,rest_eye,current_eye,indices,graph,protect,locked,seams,valid=lambda x:True):
+def correct_rim(base,raw,rest_eye,current_eye,indices,graph,protect,locked,seams,valid=lambda x:True,rest_surface=None,current_surface=None):
     """Bounded radial gap preservation for explicitly confirmed rim vertices.
     Not an eyelid anatomical detector or a true surface collision solver.
     Existing gap is preserved, including intentional overlap. Socket anchors
@@ -66,14 +69,19 @@ def correct_rim(base,raw,rest_eye,current_eye,indices,graph,protect,locked,seams
     """
     from . import surface_smooth,final_solver
     a=np.asarray(base,float);r=np.asarray(raw,float)
-    ids,gap=rim_reference(a,rest_eye,indices)
+    ids,gap=rim_reference(a,rest_eye,indices,rest_surface)
     center,radius,res=sphere_proxy(current_eye)
     if res>.12:raise ValueError('deformed eye is not sufficiently sphere-like')
     fixed=(np.asarray(protect)>1e-8)|np.asarray(locked,bool)
     d=r[ids]-center;length=np.linalg.norm(d,axis=1)
     if np.any(length<radius*.15):raise ValueError('eyelid collapsed toward eye center')
-    desired=(1+gap)*radius
-    def error(x):return float(np.sqrt(np.mean((np.linalg.norm(x[ids]-center,axis=1)-desired)**2)))
+    def desired_for(d,length):
+        return radius*(1+gap) if current_surface is None else current_surface(d/length[:,None])+gap*radius
+    desired=desired_for(d,length)
+    def error(x):
+        dx=x[ids]-center;ln=np.linalg.norm(dx,axis=1)
+        if np.any(ln<radius*.15):return float('inf')
+        return float(np.sqrt(np.mean((ln-desired_for(dx,ln))**2)))
     before=error(r)
     if before<radius*1e-6:return r,False,before,before
     correction=np.zeros_like(r);free_ids=ids[~fixed[ids]]

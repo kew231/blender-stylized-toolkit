@@ -40,3 +40,27 @@ def deform(base,knots,shoulder,scales,arm_mask,protect,seams):
     dz=(1-w)*dz+w*axial_offset(np.array([shoulder]),knots,scales)[0]
     out=a.copy();out[:,2]+=dz*(1-np.clip(p,0,1))
     return final_solver.share_correction(a,out,p<=1e-8,seams) if np.any(p>1e-8) else final_solver.share_correction(a,out,np.ones(len(a),bool),seams)
+
+def solve(base,raw,knots,arm,protect,seams,ref,graph,query,triangles):
+    from . import final_solver,adaptive_engine
+    a=np.asarray(base,float);raw=np.asarray(raw,float)
+    pinned=(np.asarray(protect)>1e-8)|(a[:,2]<=knots[0])|(a[:,2]>=knots[-1])|(np.asarray(arm)>=.95)
+    mask=pinned.astype(float)
+    def valid(x):
+        return np.isfinite(x).all() and not any(adaptive_engine.distortion_counts(x,ref)) and np.array_equal(x[pinned],raw[pinned])
+    x=raw
+    counts=adaptive_engine.distortion_counts(raw,ref)
+    input_pairs=query(raw)
+    stats={'input_strain':list(counts),'input_pairs':len(input_pairs)}
+    if any(counts):
+        x,_,_=final_solver.constrained_strain(a,raw,ref,graph,mask,seams,adaptive_engine.distortion_counts,(a.copy(),0.,False))
+        if not valid(x):raise ValueError(f'길이 국소 왜곡 보정 실패: {counts}')
+    contacts=query(x)
+    if contacts:
+        x,left,f=final_solver.resolve_collisions_regional(a,x,triangles,contacts,query,graph,mask,seams,valid)
+        if left or query(x) or not valid(x):raise ValueError(f'길이 국소 교차 보정 실패: {len(contacts)}→{left}')
+    rms=float(np.sqrt(np.mean(np.sum((x-raw)**2,axis=1))))
+    requested=float(np.sqrt(np.mean(np.sum((raw-a)**2,axis=1))))
+    stats.update(rms_mm=rms*1000,remaining_pairs=len(query(x)))
+    if not valid(x) or stats['remaining_pairs'] or rms>max(requested*.12,1e-7):raise ValueError('길이 보정의 목표 좌표 오차가 허용 범위를 초과합니다.')
+    return x,stats

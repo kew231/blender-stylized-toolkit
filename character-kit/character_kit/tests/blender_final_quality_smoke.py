@@ -14,7 +14,7 @@ assert bpy.ops.ck.register_model()=={'FINISHED'};b=s.body
 bpy.ops.mesh.primitive_uv_sphere_add(segments=32,ring_count=16,radius=.1);source=ctx.object
 pid=ck.add_part(ctx,b,source,list(range(72,96,2)),'globe','EYE_SCALE')
 for v in b.data.vertices:v.select=v.index<24
-assert bpy.ops.ck.eye_rim('EXEC_DEFAULT')=={'FINISHED'}
+assert bpy.ops.ck.eye_rim('EXEC_DEFAULT',surface=True)=={'FINISHED'}
 c=ck.get_cache(b);a=c['base'];raw=a.copy();raw[:24,[0,2]]*=.92
 out,notes=ck.correct_eye_rims(c,raw)
 used,before,after=c['rim_metrics'][pid]
@@ -27,6 +27,6 @@ assert not ck.overlap_query(c)(out)
 print('CK_NATIVE_RIM_CORRECTION_PASS',before,after,flush=True)
 # Cache must return independent sets and distinguish changed geometry.
 q=ck.overlap_query(c);first=q(raw);first.add((999,1000));assert (999,1000) not in q(raw)
-assert q(out)==q(out.copy())
+assert q(out)==q(out.copy())==ck.overlap_query(c,True)(out)
 print('CK_NATIVE_BVH_CACHE_PASS',flush=True)
 character_kit.unregister()

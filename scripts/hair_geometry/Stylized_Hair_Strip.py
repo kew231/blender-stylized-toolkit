@@ -3,7 +3,7 @@
 from math import sqrt, isfinite, sin, cos, radians
 
 bl_info = {
-    'name': 'Stylized Hair Strip', 'author': 'OpenAI', 'version': (1, 2, 0),
+    'name': 'Stylized Hair Strip', 'author': 'OpenAI', 'version': (1, 3, 0),
     'blender': (3, 6, 0), 'location': 'View3D > N > Hair Strip',
     'category': 'Mesh', 'description': 'Build a tapered hair strip from selected guide edges',
 }
@@ -73,9 +73,9 @@ def smooth_guide(points, strength):
                                               add(mul(m0,t3-2*t2+t),mul(m1,t3-t2))))
     return result
 
-def generate(points, segments=12, across=4, root_width=.035, tip_width=.003,
-             roundness=.35, thickness=0., reference_normal=(0,0,1),
-             smoothness=.85, taper_power=1.35, adaptive=False, twist=0.):
+def generate(points, segments=16, across=4, root_width=.035, tip_width=.001,
+             roundness=.24, thickness=0., reference_normal=(0,0,1),
+             smoothness=.85, taper_power=.95, adaptive=False, twist=0., profile='BLADE'):
     """Return vertices, faces and per-face UVs. Back is open at zero thickness.
     Guide coordinates and dimensions are in the same local units.
     """
@@ -87,6 +87,8 @@ def generate(points, segments=12, across=4, root_width=.035, tip_width=.003,
     if not all(map(isfinite,(root_width,tip_width,roundness,thickness,smoothness,taper_power,twist))) or not (
         root_width>0 and tip_width>0 and 0<=roundness<=1 and 0<=thickness<=root_width*.5 and 0<=smoothness<=1 and .35<=taper_power<=3 and -180<=twist<=180):
         raise ValueError('Invalid width, roundness or thickness')
+    if profile not in ('BLADE','ROUND'):
+        raise ValueError('Invalid cross-section profile')
     reference_normal=unit(reference_normal)
     path=resample(smooth_guide(points,smoothness),segments)
     verts=[];normals=[];depths=[];uv=[];faces=[];side=None;rows=[]
@@ -102,7 +104,7 @@ def generate(points, segments=12, across=4, root_width=.035, tip_width=.003,
         side=unit(raw)
         normal=unit(cross(tangent,side))
         t=i/segments
-        # Keep volume until closer to the tip; no long, nearly collapsed tail.
+        # Gradual taper with a finite narrow endpoint; endpoints remain editable.
         blend=t**taper_power
         width=root_width+(tip_width-root_width)*blend
         angle=radians(twist)*t
@@ -117,7 +119,10 @@ def generate(points, segments=12, across=4, root_width=.035, tip_width=.003,
         start=len(verts);rows.append((start,count))
         for j in range(count+1):
             u=2*j/count-1
-            verts.append(add(p,add(mul(axis,u*width*.5),mul(front_normal,-roundness*width*.5*u*u))))
+            # A defined ridge with flatter shoulders rather than a puffy
+            # semicircular cross-section. ROUND retains the old parabolic shape.
+            crown=u*u if profile=='ROUND' else .40*u*u+.60*abs(u)**1.2
+            verts.append(add(p,add(mul(axis,u*width*.5),mul(front_normal,-roundness*width*.5*crown))))
             normals.append(front_normal)
             depths.append(min(thickness*width/root_width,width*.48)*(1-.72*u*u))
             uv.append((j/count,t))
@@ -185,14 +190,15 @@ if bpy:
         bl_idname='mesh.stylized_hair_strip'
         bl_label='Create Hair Strip'
         bl_options={'REGISTER','UNDO'}
-        segments:IntProperty(name='Length segments',min=1,max=128,default=12)
+        segments:IntProperty(name='Length segments',min=1,max=128,default=16)
         across:IntProperty(name='Width segments',min=2,max=32,default=4)
         root_width:FloatProperty(name='Root width',min=.0001,max=5,default=.035)
-        tip_width:FloatProperty(name='Tip width',min=.0001,max=5,default=.003)
-        roundness:FloatProperty(name='Roundness',min=0,max=1,default=.35)
+        tip_width:FloatProperty(name='Tip width',min=.0001,max=5,default=.001)
+        roundness:FloatProperty(name='Roundness',min=0,max=1,default=.24)
         thickness:FloatProperty(name='Back thickness (0 = open)',min=0,max=1,default=0)
         smoothness:FloatProperty(name='Guide smoothness',min=0,max=1,default=.85)
-        taper_power:FloatProperty(name='Taper profile',min=.35,max=3,default=1.35)
+        taper_power:FloatProperty(name='Taper profile',min=.35,max=3,default=.95)
+        profile:EnumProperty(name='Cross section',items=[('BLADE','Blade / defined ridge','Stylized flatter pointed strand'),('ROUND','Round / legacy','Parabolic cross-section')],default='BLADE')
         adaptive:BoolProperty(name='Reduce narrow tip loops (even width)',default=True)
         twist:FloatProperty(name='Twist (degrees)',min=-180,max=180,default=0)
         reverse:BoolProperty(name='Reverse root / tip',default=False)
@@ -216,7 +222,7 @@ if bpy:
                 points=[tuple(bm.verts[i].co) for i in order]
                 params=dict(segments=self.segments,across=self.across,root_width=self.root_width,
                     tip_width=self.tip_width,roundness=self.roundness,thickness=self.thickness,
-                    smoothness=self.smoothness,taper_power=self.taper_power,adaptive=self.adaptive,twist=self.twist,
+                    smoothness=self.smoothness,taper_power=self.taper_power,adaptive=self.adaptive,twist=self.twist,profile=self.profile,
                     reference_normal={'X':(1,0,0),'Y':(0,1,0),'Z':(0,0,1)}[self.axis])
                 generate(points,**params) # Validate before leaving edit mode.
             except ValueError as exc:

@@ -511,8 +511,10 @@ def overlap_query(c,force_full=False):
     memo=ref.setdefault('recent_overlap_full' if force_full else 'recent_overlap_queries',[])
     def query(a):
         a=np.asarray(a)
-        for old,pairs in memo:
-            if np.array_equal(old,a):return set(pairs)
+        for old,pairs,ignored in memo:
+            if np.array_equal(old,a):
+                ref['last_rigid_overlap_candidates']=ignored
+                return set(pairs)
         if force_full:pairs=full(a)-baseline
         else:
             active=np.any(np.any(a!=base,axis=1)[tri],axis=1)
@@ -534,7 +536,9 @@ def overlap_query(c,force_full=False):
                 one=np.asarray(one,np.intp).reshape(-1,2);two=np.asarray(two,np.intp).reshape(-1,2)
                 combined=np.concatenate([local_ids[one],np.column_stack([local_ids[two[:,0]],static_ids[two[:,1]]])])
                 pairs=mesh_audit.nonadjacent_pairs(combined,tri,rep)-baseline
-        memo.insert(0,(a.copy(),frozenset(pairs)));del memo[2:]
+        pairs,ignored=mesh_audit.exclude_exact_translations(base,a,tri,pairs)
+        ref['last_rigid_overlap_candidates']=ignored
+        memo.insert(0,(a.copy(),frozenset(pairs),ignored));del memo[2:]
         return pairs
     return query
 
@@ -3205,6 +3209,7 @@ class CK_OT_proportion_shape(SafeOp,Operator):
         # Verify optimized overlap against the full model before publishing a shape key.
         result=result.astype(np.float32).astype(float)
         if overlap_query(c,True)(result) or any(adaptive_engine.distortion_counts(result,ref)):raise ValueError('길이 변형의 최종 전체 교차 검사 실패')
+        stats['rigid_numerical_candidates']=c['geometry_ref'].get('last_rigid_overlap_candidates',0)
         c['proportion_metrics']=stats
         key=b.shape_key_add(name=name,from_mix=False);key.relative_key=b.data.shape_keys.reference_key
         key.data.foreach_set('co',np.asarray(result,np.float32).ravel());key.value=0.;b.data.update()

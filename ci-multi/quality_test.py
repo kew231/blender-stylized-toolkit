@@ -107,6 +107,8 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
             row['silhouette']={'max_mm':float(np.max(np.linalg.norm(x-a,axis=1))*1000),'pairs':len(ck.overlap_query(ck.get_cache(b),True)(x)),'key_value':key.value,'repair':ck.get_cache(b).get('silhouette_metrics')}
             assert row['silhouette']['max_mm']>3 and not row['silhouette']['pairs'] and key.value==0
             render(x,faces,name+'_silhouette',head,front)
+            c=ck.get_cache(b);old=ck.silhouette._legacy_deform(a,c['d']['controls'],c['d']['plane'],front,[-.20,.08,.08,-.08],c['protect'],c['seam_batches'])
+            render(old,faces,name+'_silhouette_previous_raw',head,front)
         except Exception as ex:row['silhouette']={'error':repr(ex)}
         # Non-destructive body shape-key generator (no claim of landmark recognition).
         if not head:

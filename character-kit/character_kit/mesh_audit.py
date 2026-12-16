@@ -25,3 +25,20 @@ def nonadjacent_pairs(pairs,triangles,reps):
         keep=~np.any(r[a[:,0],:,None]==r[a[:,1],None,:],axis=(1,2))
         out.update(map(tuple,np.sort(a[keep],axis=1).tolist()))
     return out
+
+
+def exclude_exact_translations(base,current,triangles,pairs):
+    """Discard only new candidates whose six vertices have identical displacement
+    in the stored float32 geometry. Their relative configuration is unchanged.
+    No tolerance, near-rigid rotations or genuinely changed pairs are excluded.
+    """
+    if not pairs:return set(),0
+    a=np.asarray(base,dtype=np.float32).astype(np.float64)
+    b=np.asarray(current,dtype=np.float32).astype(np.float64)
+    delta=b-a;t=np.asarray(triangles,dtype=np.intp).reshape(-1,3)
+    keep=set();removed=0
+    for i,j in pairs:
+        d=delta[t[[i,j]].ravel()]
+        if np.isfinite(d).all() and np.all(d==d[0]):removed+=1
+        else:keep.add((i,j))
+    return keep,removed

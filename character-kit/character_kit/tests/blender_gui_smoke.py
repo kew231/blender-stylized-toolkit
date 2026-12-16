@@ -29,7 +29,7 @@ for ob in ctx.scene.objects:
         try:ob.hide_set(True)
         except Exception:pass
 b.hide_set(False)
-steps=['wizard','wizard_jaw','wizard_manage','maintenance','edit','morph','auto_detail','jaw_detail','cheek_detail','detail_link','detail_display','adaptive_engine','pivot','performance','surface','shape','advanced','parts','parts_advanced','library','library_advanced']
+steps=['wizard','wizard_jaw','wizard_manage','maintenance','edit','morph','auto_detail','jaw_detail','cheek_detail','detail_link','detail_display','adaptive_engine','numeric','pivot','performance','surface','shape','advanced','parts','parts_advanced','library','library_advanced']
 index=-1;attempt=0
 def change(p):
     global phase
@@ -80,7 +80,8 @@ def change(p):
     elif p=='adaptive_engine':
         assert bpy.ops.ck.detail_link(mode='ADAPTIVE')=={'FINISHED'}
         s.detail_display='ALL'
-    elif p=='pivot':s.detail_display='ALL';s.ui_auto_detail=False;s.ui_pivot=True
+    elif p=='numeric':s.ui_auto_detail=False;s.ui_quick_shape=True
+        elif p=='pivot':s.detail_display='ALL';s.ui_auto_detail=False;s.ui_quick_shape=False;s.ui_pivot=True
     elif p=='performance':s.ui_performance=True;s.ui_pivot=False
     elif p=='surface':s.ui_performance=False;s.ui_surface=True;s.ui_pivot=False
     elif p=='shape':s.ui_surface=False;s.ui_shape=True

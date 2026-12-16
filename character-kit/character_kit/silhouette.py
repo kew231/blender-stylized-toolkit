@@ -16,7 +16,7 @@ def prepare(base,controls,plane,front):
     if not (span>np.ptp(a[:,2])*.025 and chin<jaw<cheek<orbit and (jaw-chin)/span<.55 and (cheek-chin)/span>.35):raise ValueError('face landmark height order invalid')
     return p,span
 
-def deform(base,controls,plane,front,values,protect,seams):
+def _legacy_deform(base,controls,plane,front,values,protect,seams):
     a=np.asarray(base,float);p,span=prepare(a,controls,plane,front)
     values=np.asarray(values,float)
     if values.shape!=(4,) or not np.isfinite(values).all() or np.any(np.abs(values)>.30):raise ValueError('invalid silhouette range')
@@ -37,6 +37,31 @@ def deform(base,controls,plane,front,values,protect,seams):
     out[:,2]-=span*length*wl
     freedom=np.asarray(protect)<=1e-8
     return final_solver.share_correction(a,out,freedom,seams)
+
+def section_scale(z,chin,jaw,cheek,orbit,jaw_value,cheek_value):
+    span=orbit-chin;lower=chin-span*.20
+    s0=jaw_value*structure.smooth((z-lower)/(jaw-lower))
+    s1=jaw_value+(cheek_value-jaw_value)*structure.smooth((z-jaw)/(cheek-jaw))
+    s2=cheek_value*(1-structure.smooth((z-cheek)/(orbit+span*.18-cheek)))
+    return np.where(z<=jaw,s0,np.where(z<=cheek,s1,s2))
+
+def deform(base,controls,plane,front,values,protect,seams):
+    a=np.asarray(base,float);p,span=prepare(a,controls,plane,front)
+    values=np.asarray(values,float)
+    if values.shape!=(4,) or not np.isfinite(values).all() or np.any(np.abs(values)>.30):raise ValueError('invalid silhouette range')
+    jaw,cheek,upper,length=values;z=a[:,2];x=np.abs(a[:,0]-plane);out=a.copy()
+    ch,j,c,o=[p[k][2] for k in ('CHIN','JAW','CHEEK','ORBIT')]
+    scale=section_scale(z,ch,j,c,o,jaw,cheek)
+    half=np.interp(z,[ch,j,c,o],[p['JAW_half'],p['JAW_half'],p['CHEEK_half'],p['ORBIT_half']])
+    yref=np.interp(z,[ch,j,c,o],[p[k][1] for k in ('CHIN','JAW','CHEEK','ORBIT')])
+    lateral=structure.smooth(x/np.maximum(half*.6,span*.08))
+    frontgate=structure.smooth((front*(a[:,1]-yref)+span*.40)/(span*.30))
+    wu=structure.smooth((z-o)/(span*.65))
+    out[:,0]+=(a[:,0]-plane)*(scale*lateral*frontgate+upper*wu)
+    wl=structure.smooth((z-(ch-span*.18))/(span*.18))*(1-structure.smooth((z-ch)/(o-ch)))
+    wl*=structure.smooth((front*(a[:,1]-p['CHIN'][1])+span*.25)/(span*.22))
+    out[:,2]-=span*length*wl
+    return final_solver.share_correction(a,out,np.asarray(protect)<=1e-8,seams)
 
 def solve(base,raw,ref,graph,protect,seams,query,triangles):
     a=np.asarray(base,float);r=np.asarray(raw,float)

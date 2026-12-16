@@ -37,6 +37,20 @@ class FinalQuality(unittest.TestCase):
         self.assertGreater(np.max(np.abs(x-a)),.01)
         np.testing.assert_array_equal(x[0],a[0])
         np.testing.assert_array_equal(sh.deform(a,c,0,-1,[0,0,0,0],p,()),a)
+    def test_exact_translation_filter_stored_precision(self):
+        m=importlib.import_module(pkg.__name__+'.mesh_audit')
+        a=np.array([[.008587568998,-.109556838870,1.495123267174],[-1.612764855e-8,-.110717438161,1.495115280151],[-1.612764855e-8,-.112167358398,1.493806481361],[-1.612764855e-8,-.107144340873,1.495577692986],[-1.612764855e-8,-.106907263398,1.496518015862],[-.008404456079,-.106145180762,1.496456861496]],np.float32).astype(float)
+        b=a+[0,0,.025204361975193157];t=np.array([[0,1,2],[3,4,5]])
+        self.assertEqual(m.exclude_exact_translations(a,b,t,{(0,1)}),(set(),1))
+        b=b.astype(np.float32);b[0,2]=np.nextafter(b[0,2],np.float32(np.inf))
+        self.assertEqual(m.exclude_exact_translations(a,b,t,{(0,1)}),({(0,1)},0))
+    def test_continuous_silhouette_sections(self):
+        sh=importlib.import_module(pkg.__name__+'.silhouette')
+        z=np.array([.3-1e-6,.3,.3+1e-6,.48-1e-6,.48,.48+1e-6])
+        s=sh.section_scale(z,.2,.3,.48,.6,-.2,.08)
+        self.assertAlmostEqual(s[1],-.2);self.assertAlmostEqual(s[4],.08)
+        self.assertLess(np.max(np.abs(s[[0,2]]-s[1])),1e-8)
+        self.assertLess(np.max(np.abs(s[[3,5]]-s[4])),1e-8)
     def test_coherent_contact_repair(self):
         fs=importlib.import_module(pkg.__name__+'.final_solver')
         a=np.array([[0.,0,0],[1,0,0],[0,1,0],[.25,.25,.01],[.5,.25,.01],[.25,.25,.03]])

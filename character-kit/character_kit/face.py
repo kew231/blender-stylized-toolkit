@@ -202,3 +202,43 @@ def mix_relative_shapes(preview,records):
             delta*=np.clip(w,0,1)[:,None]
         out+=delta
     return out
+
+
+def quality_reference(base,edges,triangles):
+    """Invariant geometry used by both regularization and the severe-quality guard."""
+    a=np.asarray(base,float);e=np.asarray(edges,int).reshape(-1,2);t=np.asarray(triangles,int).reshape(-1,3)
+    length=np.linalg.norm(a[e[:,1]]-a[e[:,0]],axis=1)
+    p=a[t];area=np.linalg.norm(np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0]),axis=1)
+    return e,t,length,area
+
+def select_regularized_cached(base,raw,refined,active,reference):
+    e,_,length,_=reference
+    ok=(length>1e-10)&((active[e[:,0]]>1e-8)|(active[e[:,1]]>1e-8))
+    ix=e[ok];x=length[ok]
+    if not len(ix):return np.asarray(raw,float)
+    # Gather affected endpoints once; construct full mesh only for winner.
+    left=raw[ix[:,0]];right=raw[ix[:,1]]
+    dl=refined[ix[:,0]]-left;dr=refined[ix[:,1]]-right
+    def metrics(l,r):
+        q=np.abs(np.log(np.maximum(np.linalg.norm(r-l,axis=1)/x,1e-12)))
+        return float(np.percentile(q,95)),float(q.max())
+    baseline=metrics(left,right);score=baseline;best_alpha=0.
+    for alpha in (1.,.75,.5,.25):
+        m=metrics(left+dl*alpha,right+dr*alpha)
+        if m[0]<=baseline[0]+1e-10 and m[1]<=baseline[1]+1e-10 and sum(m)<sum(score):
+            best_alpha=alpha;score=m
+    return raw+(refined-raw)*best_alpha if best_alpha else np.asarray(raw,float)
+
+def severe_quality_cached(base,result,reference,min_edge=.15,max_edge=4.,min_area=.015):
+    a=np.asarray(base,float);b=np.asarray(result,float);e,t,length,area=reference
+    if not np.isfinite(b).all():raise ValueError('non-finite deformation')
+    changed=np.any(a!=b,axis=1)
+    # Unchanged edges and triangles have ratio 1. For unusual thresholds
+    # use the original full check, preserving public function semantics.
+    if not (min_edge<=1<=max_edge and min_area<=1):
+        return severe_quality(a,b,e,t,min_edge,max_edge,min_area)
+    ok=(length>1e-10)&(changed[e[:,0]]|changed[e[:,1]])
+    ix=e[ok];ratio=np.linalg.norm(b[ix[:,1]]-b[ix[:,0]],axis=1)/length[ok]
+    ok=(area>1e-16)&(changed[t[:,0]]|changed[t[:,1]]|changed[t[:,2]])
+    tri=b[t[ok]];new_area=np.linalg.norm(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]),axis=1)
+    return {'short':int(np.sum(ratio<min_edge)),'long':int(np.sum(ratio>max_edge)),'collapsed':int(np.sum(new_area/area[ok]<min_area))}

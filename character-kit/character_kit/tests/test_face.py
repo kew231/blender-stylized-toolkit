@@ -41,7 +41,7 @@ class FaceTests(unittest.TestCase):
     def test_fit_rotation(self):
         r=np.array([[1,0,0],[0,0,-1],[0,1,0.]])
         p=np.array([[.2,.2,.4]]);q=face.bind_surface(p,self.a,[[0,1,2]],[[.2,.2,0]],gap=.02)
-        np.testing.assert_allclose(face.surface_points(self.a @ r.T,q),face.surface_points(self.a,q) @ r.T,atol=1e-12)
+        np.testing.assert_allclose(face.surface_points(self.a@r.T,q),face.surface_points(self.a,q)@r.T,atol=1e-12)
     def test_fit_curved_surface(self):
         p=np.array([[.2,.2,0.],[2.2,.2,0.]]);q=face.bind_surface(p,self.a,[[0,1,2],[3,4,5]],p,keep_depth=False)
         b=self.a.copy();b[5,2]=.5;out=face.surface_points(b,q);np.testing.assert_allclose(out[:,2],[0,.1],atol=1e-12)

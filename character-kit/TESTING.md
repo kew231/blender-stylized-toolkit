@@ -1,6 +1,6 @@
 # Testing
 
-[한국어](TESTING.ko.md) · [Usage](README.md)
+[한국어](TESTING.ko.md) · [Usage](README.md) · [Local v0.2.8 report](TEST_REPORT.txt)
 
 Run from `character-kit/`.
 
@@ -9,14 +9,18 @@ python -m pip install numpy
 python -m unittest discover -s character_kit/tests -q
 ```
 
-For actual Blender integration, run each of the following scripts with an installed Blender 5.3.1 using:
+Run the 13 self-contained integration scripts using Blender 5.3.1:
 
 ```sh
-blender --background --factory-startup --python-exit-code 1 --python character_kit/tests/blender_wizard_smoke.py
+for name in wizard_smoke smoothing_smoke smoke face_smoke volume_smoke release_smoke failure_smoke maintenance_smoke edit_recovery_smoke clean_copy_keys_smoke weight_seam_smoke a_pose_smoke performance_smoke; do
+  blender --background --factory-startup --python-exit-code 1 --python "character_kit/tests/blender_$name.py" || exit 1
+done
 ```
 
-Repeat for `blender_smoke.py`, `blender_face_smoke.py`, `blender_volume_smoke.py`, `blender_smoothing_smoke.py`, `blender_release_smoke.py`, and `blender_failure_smoke.py`. On Windows, the included `character_kit/RUN_BLENDER_TESTS.bat` runs these seven checks.
+Windows: run `character_kit/RUN_BLENDER_TESTS.bat` from the repository source. The lightweight install ZIP intentionally excludes tests and the runner.
 
-`blender_gui_smoke.py` needs a graphical Blender session; model-dependent smoke scripts need separately obtained compatible test assets (not bundled). Tests do not establish artistic quality, complete collision avoidance, or compatibility with every system.
+The native UI test `blender_gui_smoke.py` requires a graphical session or Xvfb. The additional model-dependent tests and benchmark scripts require separately supplied compatible comparison models or fixture data; see their docstrings. These assets are not bundled, and those model-dependent benchmarks are not part of the self-contained CI run.
 
-Generated logs, test models and binaries are not tracked.
+The historical local report records 241 standalone checks, 13 integration scripts, 15 GUI draw states and 576 arm-pose cases. See Actions for the actual results on the current public commit. Solver timing is not viewport FPS; Windows manual interaction, every user model, and collision-free artistic quality are not guaranteed.
+
+Generated logs, model assets, fixture binaries, and install ZIPs are not tracked.

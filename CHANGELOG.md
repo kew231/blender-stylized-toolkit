@@ -2,6 +2,32 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## Character Kit 0.2.8
+
+- Batch active-pivot comparisons, restrict quality evaluation to affected edges, reuse unchanged-coordinate round trips, and limit large-master caches.
+- Preserve all 108 measured vertex arrays and all 576 recorded arm-pose metrics in local regression comparisons. One paired benchmark reduced median evaluation latency from 18.983 to 11.002 ms; batch weight rebuilding and process RSS did not improve in that comparison.
+- Update bilingual documentation, lightweight ZIP builder, and 13 self-contained Blender integration checks. See [the local report](character-kit/TEST_REPORT.txt) for conditions and limitations.
+
+## Character Kit 0.2.7
+
+- Reuse geometry, adjacency, seam and mirror caches; restrict smoothing and quality work to relevant regions; add live update caps and cache-release controls.
+
+## Character Kit 0.2.6
+
+- Trace steep A-pose arm centerlines in 3D; use confirmed landmarks as a fallback and offer weight-only repair without moving pivots.
+
+## Character Kit 0.2.5
+
+- Improve conservative boundary-edge matching and distal arm-chain influence, including eligible small disconnected islands.
+
+## Character Kit 0.2.4
+
+- Refine automatic surface weights, adaptive falloff and seam continuity without welding vertices or changing UVs.
+
+## Character Kit 0.2.3
+
+- Add master editing and safe rebasing with unchanged topology, clean-copy recovery, centerline display, registration cancellation and removal, extra pivots and weight repair.
+
 ## Character Kit 0.2.2
 
 - Validate each preview against its owner and logical region; invalidate stale previews on recommendation failure without discarding the previous confirmed landmark.

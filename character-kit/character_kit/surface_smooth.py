@@ -35,6 +35,34 @@ def smooth_local(base,result,influence,prepared,iterations=6,strength=.65,protec
     freedom[(w<=1e-8)|(w>=.95)|(p>=1-1e-8)]=0
     alpha=np.clip(strength,0,1)*.65*freedom
     original=raw-a; delta=original.copy()
+    # Only active receiver vertices contribute to the roughness score or
+    # update. Include all their neighbors (including unchanged anchors).
+    active=np.flatnonzero((w>1e-8)&(prepared[3]>0))
+    if not len(active):return raw.copy()
+    if len(active)<len(a)*.65:
+        src,dst,ew,den=prepared
+        remap=np.full(len(a),-1,dtype=np.intp);remap[active]=np.arange(len(active))
+        take=remap[src]>=0
+        si=remap[src[take]];di=dst[take];sw=ew[take];sd=den[active]
+        def local_avg(v):
+            return np.column_stack([np.bincount(si,weights=sw*v[di,k],minlength=len(active)) for k in range(3)])/sd[:,None]
+        def score(v):
+            residual=v[active]-local_avg(v)
+            return float(np.sqrt(np.mean(np.sum(residual**2,axis=1))))
+        best=delta[active].copy();best_score=score(original)
+        # Only active vertices change. Cache the coordinate round trip
+        # for every other vertex; preserve the old score exactly.
+        rounded=(a+delta)-a
+        local_base=a[active];local_original=original[active];local_alpha=alpha[active,None]
+        for _ in range(min(int(iterations),24)):
+            target=.85*local_avg(delta)+.15*local_original
+            delta[active]+=(target-delta[active])*local_alpha
+            rounded[active]=(local_base+delta[active])-local_base
+            value=score(rounded)
+            if value<best_score:best=delta[active].copy();best_score=value
+        out=raw.copy();out[active]=a[active]+best
+        out[alpha==0]=raw[alpha==0]
+        return out
     best=delta.copy(); best_score=roughness(a,raw,w,prepared)
     for _ in range(min(int(iterations),24)):
         # Mild tether to the original displacement avoids excessive redistribution.

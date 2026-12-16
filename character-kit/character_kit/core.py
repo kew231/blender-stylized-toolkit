@@ -99,16 +99,16 @@ def depths(controls):
     return levels
 
 
-def inherited_weights(controls, weights):
+def inherited_weights(controls, weights, copy=True):
     """A joint/scale parent includes its descendants' affected vertices.
     Preserve raw paint arrays, only modify cached evaluation weights.
     """
     levels=depths(controls)
-    result={k:np.asarray(v,dtype=float).copy() for k,v in weights.items()}
+    result={k:np.asarray(v,dtype=float).copy() for k,v in weights.items()} if copy else weights
     for cid in sorted(levels,key=lambda k:levels[k],reverse=True):
         parent=controls[cid].get('parent')
         if parent in result and cid in result and controls[parent].get('kind') in ('JOINT','SCALE'):
-            result[parent]=np.maximum(result[parent],result[cid])
+            np.maximum(result[parent],result[cid],out=result[parent])
     return result
 
 
@@ -201,10 +201,12 @@ def deform_prepared(base, currents, prepared, blend_mode='BALANCED'):
     transforms[np.all(current==p['rest'],axis=(1,2))]=ident
     if np.all(transforms==ident):return out
     inv_parents={}
+    neutral=np.all(transforms==ident,axis=(1,2))
     for records,balanced_total in p['groups']:
         delta_sum=np.zeros_like(out); total=np.zeros(len(out)) if blend_mode=='DIRECT' else balanced_total
         for i,ix,w in records:
             t=transforms[i];parent=p['parents'][i]
+            if neutral[i] and (parent<0 or neutral[parent]):continue
             if parent>=0:
                 if np.array_equal(t,transforms[parent]):continue
                 if parent not in inv_parents:inv_parents[parent]=np.linalg.inv(transforms[parent])

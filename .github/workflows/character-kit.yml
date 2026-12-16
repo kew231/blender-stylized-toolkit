@@ -21,7 +21,10 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in wizard_smoke smoothing_smoke smoke face_smoke volume_smoke release_smoke failure_smoke; do
+          for name in wizard_smoke smoothing_smoke smoke face_smoke volume_smoke release_smoke failure_smoke maintenance_smoke edit_recovery_smoke clean_copy_keys_smoke weight_seam_smoke a_pose_smoke performance_smoke; do
             echo "Testing blender_$name.py"
             "$RUNNER_TEMP/blender/blender" --background --factory-startup --python-exit-code 1 --python "character-kit/character_kit/tests/blender_$name.py"
           done
@@ -69,7 +72,7 @@ jobs:
         run: python character-kit/build_zip.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Character-Kit-0.2.2
-          path: character-kit/Character_Kit_0.2.2.zip
+          name: Character-Kit-0.2.8
+          path: character-kit/Character_Kit_0.2.8.zip
           if-no-files-found: error
           retention-days: 30

@@ -8,7 +8,7 @@
 
 | 도구 | 주요 기능 | 사용법 |
 | --- | --- | --- |
-| Character Kit 0.2.2 | 마스터 캐릭터, 얼굴·몸체 변형, 등록 마법사, 소켓, 쉐이프키 | [한글 안내](character-kit/README.ko.md) |
+| Character Kit 0.2.8 | 마스터 편집, 기준점 마법사, 얼굴·몸체·팔 연결 웨이트, 쉐이프키, 실시간 연산 최적화 | [한글 안내](character-kit/README.ko.md) |
 | Footwear 2.5 | 부츠 형상 및 기본 UV 생성 | [신발 도구](scripts/footwear/README.ko.md) |
 | Hair Strip 1.4 | 가이드 엣지 기반 머리카락 메시 | [머리카락 형상](scripts/hair_geometry/README.ko.md) |
 | Hair MToon | VRM 머리카락 재질 보조 | [머리카락 재질](scripts/hair_materials/README.ko.md) |
@@ -36,7 +36,7 @@ tools/              소스 개인정보 검사
 
 [기존 테스트](tests/README.ko.md) · [오프라인 뷰어](viewer/README.ko.md) · [개인정보 보호 도구](tools/README.ko.md)
 
-[Character Kit 검증 안내](character-kit/TESTING.ko.md) · [기존 도구 및 모델 뷰어](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)
+[Character Kit 검증 안내](character-kit/TESTING.ko.md) · [v0.2.8 로컬 검증 기록](character-kit/TEST_REPORT.txt) · [기존 도구 및 모델 뷰어](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)
 
 Blender 5.3.1을 주요 검증 대상으로 합니다. 실험적 도구이므로 모든 모델과 운영체제에서의 동작, 완성된 시각 품질, 관통 방지까지 보장하지 않습니다.
 

@@ -48,11 +48,14 @@ class UI(unittest.TestCase):
     def test_registration_detailed(self):self.assertIn(('prop','wizard_front'),self.draw(section='SETUP',ui_registration=True))
     def test_wizard_active(self):
         r=self.draw(wizard_index=0,wizard_marker=types.SimpleNamespace(location=(0,0,0)));self.assertIn(('op','ck.wizard_stop'),r);self.assertIn(('op','ck.wizard_next'),r);self.assertNotIn(('prop','section'),r)
-    def test_wizard_guide_visible(self):
-        r=self.draw(wizard_index=0,wizard_show_guide=True,wizard_show_confirmed=True)
-        self.assertIn(('icon',123),r);self.assertIn(('prop','wizard_show_confirmed'),r)
-    def test_wizard_guide_hidden(self):
-        self.assertNotIn(('icon',123),self.draw(wizard_index=0,wizard_show_guide=False))
+    def test_maintenance(self):
+        r=self.draw(ui_maintenance=True);self.assertIn(('op','ck.edit_master'),r);self.assertIn(('op','ck.rebase_master'),r);self.assertIn(('op','ck.clean_copy'),r)
+    def test_edit_mode(self):self.assertIn(('op','ck.rebase_master'),self.draw(edit_owner=True))
+    def test_pivot_tools(self):
+        r=self.draw(ui_pivot=True);self.assertIn(('op','ck.refine_pivot'),r);self.assertIn(('op','ck.adjust_pivot'),r);self.assertIn(('op','ck.auto_weights'),r);self.assertIn(('op','ck.rebuild_weights'),r);self.assertIn(('op','ck.add_patch_pivot'),r)
+    def test_wizard_manage(self):
+        r=self.draw(wizard_index=0,wizard_manage=True,wizard_owner=True,wizard_manage_page=1,wizard_show_guide=True)
+        self.assertIn(('op','ck.wizard_delete'),r);self.assertIn(('op','ck.wizard_cancel'),r);self.assertIn(('icon',123),r)
     def test_wizard_marker_missing(self):self.assertIn(('op','ck.wizard_resuggest'),self.draw(wizard_index=0))
     def test_wizard_exhausted(self):self.assertIn(('op','ck.wizard_stop'),self.draw(wizard_index=99))
     def test_parts_default(self):self.assertIn(('op','ck.attach'),self.draw(section='PARTS'))
@@ -72,7 +75,7 @@ class Retry(unittest.TestCase):
             self.calls+=1
             if self.fail:raise ValueError('fixture')
             self.ns['CACHE'][1]={'handles':{'a':self.h},'parts':{},'base':[0,1],'last':True}
-        self.ns=load({'invalidate','poll_signature','timer'}, {'bpy':types.SimpleNamespace(context=self.ctx),'CACHE':{},'WIZ_GEOM':{},'FAILED_POLLS':{},'MODES':{},'LAST_ERROR':'','PAINT':None,'CID':'cid','objects_for':lambda *a:{'a':self.h},'shape_signature':lambda b:(),'body_for':lambda ctx:self.b,'coll_for':lambda b:types.SimpleNamespace(objects=[0,1]),'evaluate':ev,'print':Mock()})
+        self.ns=load({'invalidate','poll_signature','timer'}, {'bpy':types.SimpleNamespace(context=self.ctx),'CACHE':{},'GEOMETRY_CACHE':{},'WIZ_GEOM':{},'time':__import__('time'),'FAILED_POLLS':{},'MODES':{},'LAST_ERROR':'','PAINT':None,'CID':'cid','objects_for':lambda *a:{'a':self.h},'shape_signature':lambda b:(),'body_for':lambda ctx:self.b,'coll_for':lambda b:types.SimpleNamespace(objects=[0,1]),'evaluate':ev,'print':Mock()})
     def tick(self):return self.ns['timer']()
     def test_unchanged_error_backoff(self):
         for i in range(30):self.tick()

@@ -27,13 +27,13 @@ def refine(base,result,edges,influence,iterations=4,strength=.45,protect=None):
 
 
 def active_influence(base,controls,currents,weights):
-    """Exclude inactive handles from the regularizer support. Parent-inherited
-    movement still counts because current transforms are in body space."""
+    """Exclude inactive handles; compare small matrices in one vectorized pass."""
     out=np.zeros(len(base))
-    for cid,info in controls.items():
-        if not info.get('enabled',True) or cid not in weights: continue
-        rest=np.asarray(info['rest'],dtype=float).reshape(4,4)
-        current=np.asarray(currents.get(cid,rest),dtype=float).reshape(4,4)
-        if not np.allclose(current,rest,rtol=0,atol=1e-9):
-            out=np.maximum(out,np.clip(weights[cid],0,1))
+    ids=[cid for cid,info in controls.items() if info.get('enabled',True) and cid in weights]
+    if not ids:return out
+    rest=np.asarray([controls[cid]['rest'] for cid in ids],dtype=float).reshape(-1,4,4)
+    current=np.asarray([currents.get(cid,rest[i]) for i,cid in enumerate(ids)],dtype=float).reshape(-1,4,4)
+    active=np.flatnonzero(~np.isclose(current,rest,rtol=0,atol=1e-9).all(axis=(1,2)))
+    for i in active:
+        np.maximum(out,np.clip(weights[ids[i]],0,1),out=out)
     return out

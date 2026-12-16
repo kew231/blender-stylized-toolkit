@@ -1,0 +1,59 @@
+Character Kit 0.2.8 — 추가 최적화 검증
+기준: 실제 0.2.7 개발검증 ZIP. Blender 5.3.1 Linux CPU/NumPy, 가상 디스플레이. 사용자 Windows/RTX 환경 미검증.
+
+[변형 성능 비교]
+동일 11,327 정점, 62개 조작점, 40도 A자 여성형 fixture.
+각 항목 12회 강제 평가. 단일 7개 부위와 동시 3개/7개 피벗, 총 108회.
+비교는 동일 스크립트 및 동일 입력으로 두 프로세스를 순차 실행한 1쌍의 측정. BLAS/OMP 스레드 제한 1.
+각 부위 평가 시간 중앙값 (ms), 0.2.7 → 0.2.8:
+CHIN: 24.395 → 8.354
+NOSE: 24.976 → 9.209
+CHEEK: 15.562 → 10.147
+ELBOW: 19.984 → 13.437
+WRIST: 17.799 → 13.181
+SHOULDER: 18.983 → 14.952
+CHEST_VOLUME: 14.271 → 11.002
+MULTI_3: 16.450 → 10.639
+MULTI_7: 20.426 → 15.510
+
+9개 항목 중앙값의 중앙값: 18.983 → 11.002 ms (1.73배, 42.0% 감소).
+정점 배열: (108, 11327, 3), 완전 일치, 최대 절대 차이 0.0.
+39단계 등록: 9.896 → 8.122 s.
+전체 AUTO 웨이트 보정: 1.623 → 2.814 s (이번 비교에서 느려짐).
+캐시 무효화 후 평가 중앙값: 94.609 → 94.927 ms (거의 동일).
+전체 Blender 프로세스 최고 RSS: 384.832 → 387.215 MiB (이번 비교에서 소폭 증가).
+중요: 이전 0.2.7 보고의 12.08ms와 이번 0.2.7 기준 18.98ms는 별개 실행으로, 환경 부하 차이가 있음.
+따라서 42% 감소는 이번 단일 짝 비교의 관측값이며 지속적인 성능 향상 또는 Windows FPS를 보장하지 않음.
+성능 측정 이후 최종판에는 캐시 상한 및 마스터 조회 경로의 보완만 추가함. 변형 연산 자체는 동일함.
+
+[최종 소스 기능 및 품질]
+Python 자동 테스트 241/241 통과.
+Blender 통합 13/13 통과, 50,000 정점 이상 마스터 캐시 상한과 작은 마스터 전환 시 대형 캐시 해제 시험 포함.
+Blender 실제 그래픽 UI 15/15 상태 그리기 통과, 중심선 15회 그림.
+8개 남녀형 T/A자 및 굽힘 fixture 총 576개 팔 변형: 기존 0.2.7의 모든 기록 지표와 정확히 일치.
+변형 차단 0, 연결 경계 불일치 0, 반대쪽 변형 0.
+모든 사용자 모델의 시각적 품질/관통 방지 및 임의 복합 변형 보장은 아님.
+실제 그래픽 UI 그리기는 자동 검사이며 Windows 수동 조작/FPS는 검증하지 않음.
+
+[실행 상태]
+unit 0
+pose 0
+gui 0
+blender_wizard_smoke.py 0
+blender_smoothing_smoke.py 0
+blender_smoke.py 0
+blender_face_smoke.py 0
+blender_volume_smoke.py 0
+blender_release_smoke.py 0
+blender_failure_smoke.py 0
+blender_maintenance_smoke.py 0
+blender_edit_recovery_smoke.py 0
+blender_clean_copy_keys_smoke.py 0
+blender_weight_seam_smoke.py 0
+blender_a_pose_smoke.py 0
+blender_performance_smoke.py 0
+
+[설치 및 보존]
+원본 기하학, 기존 웨이트, 쉐이프키, UV, 저장 파일 및 데이터 스키마 유지.
+실시간 계산/캐시 정책만 변경. 기존 0.2.7 마스터 재등록 불필요.
+이 기록은 공개 저장소 반영 전 로컬 검증 결과입니다. 공개 CI의 최신 결과는 Actions를 확인하세요.

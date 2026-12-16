@@ -1,11 +1,9 @@
-"""Test preview identity and recovery using actual add-on function bodies."""
 import ast,pathlib,unittest,types
 p=pathlib.Path(__file__).resolve().parents[1]/'addon.py'
 src=ast.parse(p.read_text(encoding='utf-8'))
 names={'wizard_marker_ready','clear_marker','wizard_preview'}
 code=compile(ast.Module(body=[n for n in src.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),str(p),'exec')
-class Obj(dict):
-    pass
+class Obj(dict):pass
 class PreviewTests(unittest.TestCase):
     def setUp(self):
         self.b=Obj(owner='a');self.marker=Obj(preview=True,owner='a',region='CHIN');self.marker.parent=self.b

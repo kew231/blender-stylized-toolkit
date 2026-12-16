@@ -10,8 +10,7 @@ orig=ck.CK_PT_main.draw
 def checked(self,ctx):
     try:
         orig(self,ctx)
-        if phase in {'wizard','wizard_jaw','wizard_cheek'}:
-            assert ck.landmark_guide.icon(ck.wizard_step(ctx.scene.ck)[0])>0
+        if phase in {'wizard','wizard_jaw','wizard_manage'}:assert ck.landmark_guide.icon(ck.wizard_step(ctx.scene.ck)[0])>0
         drawn.add(phase)
     except Exception:
         errors.append({'phase':phase,'traceback':traceback.format_exc()});raise
@@ -30,22 +29,32 @@ for ob in ctx.scene.objects:
         try:ob.hide_set(True)
         except Exception:pass
 b.hide_set(False)
-steps=['wizard','wizard_jaw','wizard_cheek','morph','surface','shape','advanced','parts','parts_advanced','library','library_advanced']
+steps=['wizard','wizard_jaw','wizard_manage','maintenance','edit','morph','pivot','performance','surface','shape','advanced','parts','parts_advanced','library','library_advanced']
 index=-1;attempt=0
 def change(p):
     global phase
     phase=p
     if p=='wizard':
         assert bpy.ops.ck.wizard_start()=={'FINISHED'}
-    elif p in {'wizard_jaw','wizard_cheek'}:
+    elif p=='wizard_jaw':
         assert bpy.ops.ck.wizard_next()=={'FINISHED'}
-        assert all(not o.hide_get() and o.hide_select for o in ck.objects_for(b,ck.CID).values())
-    elif p=='morph':
+    elif p=='wizard_manage':
+        assert bpy.ops.ck.wizard_next()=={'FINISHED'}
+        s.wizard_manage=True
+    elif p=='maintenance':
         assert bpy.ops.ck.wizard_stop()=={'FINISHED'}
+        s.ui_maintenance=True
+    elif p=='edit':
+        assert bpy.ops.ck.edit_master()=={'FINISHED'}
+    elif p=='morph':
+        assert bpy.ops.ck.rebase_master('EXEC_DEFAULT')=={'FINISHED'}
+        s.ui_maintenance=False
         s.section='MORPH';s.control_filter='FACE';cid=next(iter(ck.meta(b)['controls']))
         ck.select_control(bpy.context,b,cid)
         h=ck.objects_for(b,ck.CID)[cid];h.location.z-=ck.get_cache(b)['diag']*.004;ck.evaluate(b,bpy.context,True,False)
-    elif p=='surface':s.ui_surface=True
+    elif p=='pivot':s.ui_pivot=True
+    elif p=='performance':s.ui_performance=True;s.ui_pivot=False
+    elif p=='surface':s.ui_performance=False;s.ui_surface=True;s.ui_pivot=False
     elif p=='shape':s.ui_surface=False;s.ui_shape=True
     elif p=='advanced':s.ui_shape=False;s.advanced=True
     elif p=='parts':s.advanced=False;s.section='PARTS'
@@ -70,11 +79,15 @@ def tick():
                 except Exception:pass
             index=0;change(steps[index]);attempt=0;return .7
         if phase in drawn:
+            if phase=='wizard' and ck.CENTER_DRAW_COUNT==0:
+                attempt+=1
+                if attempt>15:raise RuntimeError('centerline not drawn: '+ck.CENTER_DRAW_ERROR)
+                return .7
             records.append(phase)
             index+=1;attempt=0
             if index==len(steps):
-                (out/'report.json').write_text(json.dumps({'drawn':records,'errors':errors,'version':bpy.app.version_string,'actual_addon':True}))
-                print('FULL_ADDON_NATIVE_GUI_DRAW_PASS',records,flush=True);bpy.ops.wm.quit_blender();return None
+                (out/'report.json').write_text(json.dumps({'drawn':records,'errors':errors,'version':bpy.app.version_string,'actual_addon':True,'centerline_draws':ck.CENTER_DRAW_COUNT,'centerline_error':ck.CENTER_DRAW_ERROR}))
+                print('FULL_ADDON_NATIVE_GUI_DRAW_PASS',records,'CENTERLINE_DRAWS',ck.CENTER_DRAW_COUNT,flush=True);bpy.ops.wm.quit_blender();return None
             change(steps[index]);return .7
         attempt+=1
         if attempt>25:raise RuntimeError('actual panel did not draw: '+phase)

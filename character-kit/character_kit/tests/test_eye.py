@@ -9,9 +9,9 @@ class EyeTests(unittest.TestCase):
         self.ball=np.vstack((np.eye(3),-np.eye(3)))
     def test_neutral(self):np.testing.assert_allclose(e.fit_socket(self.a,self.a),np.eye(4),atol=1e-12)
     def test_rigid(self):
-        m=e.fit_socket(self.a,self.a @ self.r.T+self.t);np.testing.assert_allclose(m[:3,:3],self.r,atol=1e-12);np.testing.assert_allclose(m[:3,3],self.t)
-    def test_scaled(self):np.testing.assert_allclose(e.fit_socket(self.a,self.a @ self.r.T*self.s+self.t,'SCALE')[:3,:3],self.r*self.s,atol=1e-12)
-    def test_gaze(self):np.testing.assert_allclose(e.fit_socket(self.a,self.a @ self.r.T+self.t,'EYE')[:3,:3],np.eye(3))
+        m=e.fit_socket(self.a,self.a@self.r.T+self.t);np.testing.assert_allclose(m[:3,:3],self.r,atol=1e-12);np.testing.assert_allclose(m[:3,3],self.t)
+    def test_scaled(self):np.testing.assert_allclose(e.fit_socket(self.a,self.a@self.r.T*self.s+self.t,'SCALE')[:3,:3],self.r*self.s,atol=1e-12)
+    def test_gaze(self):np.testing.assert_allclose(e.fit_socket(self.a,self.a@self.r.T+self.t,'EYE')[:3,:3],np.eye(3))
     def test_eye_scale(self):np.testing.assert_allclose(e.fit_socket(self.a,self.a*self.s+self.t,'EYE_SCALE')[:3,:3],np.eye(3)*self.s,atol=1e-12)
     def test_single_anchor_disturbance(self):
         b=self.a+self.t;b[0,2]+=.2;m=e.fit_socket(self.a,b,'EYE');np.testing.assert_allclose(m[:3,3],self.t+[0,0,.2/16]);np.testing.assert_allclose(m[:3,:3],np.eye(3))

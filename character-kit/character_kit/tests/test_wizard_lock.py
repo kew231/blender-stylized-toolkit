@@ -5,10 +5,10 @@ from unittest.mock import Mock
 class WizardLockTests(unittest.TestCase):
     def setUp(self):
         source=ast.parse((pathlib.Path(__file__).resolve().parents[1]/'addon.py').read_text())
-        names={'SafeOp','WizardOp','wizard_end','CK_OT_wizard_stop'}
+        names={'SafeOp','WizardOp','wizard_end','restore_wizard_selection','CK_OT_wizard_stop'}
         selected=[x for x in source.body if isinstance(x,(ast.ClassDef,ast.FunctionDef)) and x.name in names]
         self.remove=Mock();self.refresh=Mock();self.visibility=Mock()
-        self.ns={'traceback':Mock(),'Operator':type('Operator',(),{}),'bpy':types.SimpleNamespace(data=types.SimpleNamespace(objects=types.SimpleNamespace(remove=self.remove))), 'WIZ_MARK':'preview','META':'meta','WIZ_GEOM':{},'invalidate':Mock(),'activate':Mock(),'apply_visibility':self.visibility,'evaluate':self.refresh,'print':Mock()}
+        self.ns={'traceback':Mock(),'Operator':type('Operator',(),{}),'bpy':types.SimpleNamespace(data=types.SimpleNamespace(objects=types.SimpleNamespace(remove=self.remove))), 'WIZ_MARK':'preview','WIZ_SELECT':'prior_lock','META':'meta','WIZ_GEOM':{},'invalidate':Mock(),'activate':Mock(),'apply_visibility':self.visibility,'evaluate':self.refresh,'print':Mock()}
         exec(compile(ast.Module(body=selected,type_ignores=[]),'addon.py','exec'),self.ns)
         self.s=types.SimpleNamespace(wizard_index=0,wizard_marker=None,wizard_owner=None,wizard_saved_live=True,live=False,status='')
         self.ctx=types.SimpleNamespace(scene=types.SimpleNamespace(ck=self.s,objects={}))

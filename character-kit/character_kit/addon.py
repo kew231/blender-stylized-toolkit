@@ -12,10 +12,10 @@ from mathutils.kdtree import KDTree
 import json, os, uuid, time, traceback
 from pathlib import Path
 import numpy as np
-from . import core, precision, eye, face, volume, wizard, surface_smooth
+from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.2.0'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.2.1'; GUIDE='ck_socket_guide'
 CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 I4=Matrix.Identity(4)
 REGIONS=[('CUSTOM','직접 이름 지정',''),('CHIN','턱 중심',''),('JAW','턱 옆',''),('JAW_HINGE','턱관절 회전 중심',''),('CHEEK','광대',''),('CHEEK_PAD','볼살',''),('NASOLABIAL','팔자/입 주변',''),('TEMPLE','관자놀이',''),('FOREHEAD','이마',''),('EYE_BAG','눈 밑',''),('ORBIT','안와 중심',''),('EYE_IN','눈 안쪽',''),('EYE_OUT','눈꼬리',''),('EYE_UP','위 눈꺼풀',''),('EYE_LOW','아래 눈꺼풀',''),('BROW','눈썹 중심',''),('BROW_IN','눈썹 안쪽',''),('BROW_OUT','눈썹 꼬리',''),('BROW_ARCH','눈썹 굴곡',''),('NOSE_ROOT','미간/코 시작',''),('NOSE_BRIDGE','콧대',''),('NOSE','코끝',''),('NOSTRIL','콧방울',''),('NOSE_WING','콧볼',''),('COLUMELLA','비주',''),('PHILTRUM','인중',''),('MOUTH_CENTER','입 중심',''),('MOUTH','입꼬리',''),('LIP','입술 중앙',''),('LIP_UP','윗입술 중심',''),('LIP_LOW','아랫입술 중심',''),('LIP_BOW','입술 산',''),('LIP_EDGE','입술 외곽',''),('CHIN_CREASE','턱 아래 입술 경계',''),('EAR','귀',''),('HEAD','두상',''),('NECK','목',''),('SHOULDER','어깨',''),('ELBOW','팔꿈치',''),('WRIST','손목',''),('HAND','손',''),('FINGER','손가락',''),('CHEST','가슴',''),('WAIST','허리',''),('HIP','골반',''),('KNEE','무릎',''),('ANKLE','발목',''),('FOOT','발','')]
@@ -400,6 +400,13 @@ def visibility_update(self,ctx):
         if b:apply_visibility(ctx,b)
     except (RuntimeError,ValueError,ReferenceError,AttributeError) as exc:print('[Character Kit] Visibility:',exc)
 
+def wizard_visibility_update(self,ctx):
+    if not ctx or not getattr(ctx,'scene',None) or self.wizard_index<0:return
+    try:
+        b=self.wizard_owner
+        if b and META in b:apply_visibility(ctx,b)
+    except (RuntimeError,ValueError,ReferenceError,AttributeError) as exc:print('[Character Kit] Wizard visibility:',exc)
+
 class CK_Settings(PropertyGroup):
     body:PointerProperty(type=bpy.types.Object)
     wizard_profile:EnumProperty(name='등록 범위',items=[('ESSENTIAL','핵심 전체 (14단계)',''),('QUICK','빠른 전체 (25단계)',''),('QUICK_FACE','빠른 얼굴',''),('QUICK_BODY','빠른 몸체',''),('FACE','얼굴 상세',''),('BODY','몸체 상세',''),('FULL','전체 상세','')],default='ESSENTIAL')
@@ -411,6 +418,8 @@ class CK_Settings(PropertyGroup):
     wizard_owner:PointerProperty(type=bpy.types.Object)
     wizard_saved_live:BoolProperty(default=True)
     wizard_auto_focus:BoolProperty(name='부위 전환 시 자동 확대',default=True)
+    wizard_show_confirmed:BoolProperty(name='확정점 계속 표시',default=True,update=wizard_visibility_update)
+    wizard_show_guide:BoolProperty(name='부위별 예시 그림',default=True)
     wizard_snap:BoolProperty(name='표면에 맞추기',default=True)
     advanced:BoolProperty(name='고급 설정',default=False)
     ui_display:BoolProperty(name='표시·검색',default=False)
@@ -1501,6 +1510,7 @@ class CK_OT_capture_shape(SafeOp,Operator):
 # ---- Guided registration and clean viewport ----------------------------------
 REGION_LABELS={v[1]:v[0] for v in REGIONS}
 WIZ_MARK='ck_wizard_preview'
+WIZ_SELECT='ck_wizard_prior_hide_select'
 
 def wizard_body(ctx):
     s=ctx.scene.ck; b=s.wizard_owner
@@ -1534,23 +1544,39 @@ def clear_marker(ctx):
     if o and o.get(WIZ_MARK):bpy.data.objects.remove(o,do_unlink=True)
     s.wizard_marker=None
 
+def restore_wizard_selection(scene):
+    # Restore only controls that were temporarily locked by this wizard.
+    for o in scene.objects.values():
+        if WIZ_SELECT in o:
+            try:
+                o.hide_select=bool(o[WIZ_SELECT]);del o[WIZ_SELECT]
+            except (RuntimeError,ReferenceError,AttributeError) as exc:
+                print('[Character Kit] Selection recovery:',exc)
+
 def apply_visibility(ctx,b,select=None):
     s=ctx.scene.ck; d=meta(b); h=objects_for(b,CID)
     cid=select or active_id(ctx,b,d)
     ids=set(wizard.filter_ids(d['controls'],REGION_LABELS,s.control_filter,s.control_search))
     if s.show_only_selected:ids={cid} if cid in ids else set()
-    if s.wizard_index>=0 and s.wizard_owner==b:ids=set()
+    in_wizard=s.wizard_index>=0 and s.wizard_owner==b
+    if in_wizard:ids=set(h) if s.wizard_show_confirmed else set()
     cached=CACHE.get(b.as_pointer()) or WIZ_GEOM.get(b.as_pointer())
     diag=cached['diag'] if cached else max(float(np.linalg.norm(np.ptp(basis(b),axis=0))),1e-6)
     previous=ctx.object
     for key,o in h.items():
         show=key in ids
-        if not show and o.select_get():o.select_set(False)
+        if (not show or in_wizard) and o.select_get():o.select_set(False)
+        if in_wizard:
+            if WIZ_SELECT not in o:o[WIZ_SELECT]=bool(o.hide_select)
+            o.hide_select=True
+        elif WIZ_SELECT in o:
+            o.hide_select=bool(o[WIZ_SELECT]);del o[WIZ_SELECT]
         if o.hide_get()==show:o.hide_set(not show)
-        o.show_name=bool(s.show_labels and show)
+        o.show_name=bool(s.show_labels and show and not in_wizard)
         region=region_of(d['controls'][key]); group=wizard.group(region)
-        o.empty_display_size=max(diag*(.0035 if group in {'FACE','EYES','NOSE','MOUTH'} else .006)*s.handle_size,.0001)
-    if previous in h.values() and previous.hide_get():activate(ctx,b)
+        size=(.0045 if group in {'FACE','EYES','NOSE','MOUTH'} else .006) if in_wizard else (.0035 if group in {'FACE','EYES','NOSE','MOUTH'} else .006)
+        o.empty_display_size=max(diag*size*s.handle_size,.0001)
+    if previous in h.values() and (previous.hide_get() or in_wizard):activate(ctx,b)
 
 def wizard_end(ctx,b=None):
     s=ctx.scene.ck;b=b if b is not None else s.wizard_owner
@@ -1560,6 +1586,8 @@ def wizard_end(ctx,b=None):
     s.wizard_index=-1;s.wizard_owner=None;s.wizard_marker=None
     if was_active:s.live=s.wizard_saved_live
     warnings=[]
+    try:restore_wizard_selection(ctx.scene)
+    except Exception as exc:warnings.append('확정점 선택 복구: '+str(exc))
     try:
         if marker and marker.get(WIZ_MARK):bpy.data.objects.remove(marker,do_unlink=True)
     except Exception as exc:warnings.append('미리보기 정리: '+str(exc))
@@ -1764,10 +1792,21 @@ def draw_wizard(l,s):
     box=l.box();box.label(text=f'등록 {min(s.wizard_index+1,total)} / {total}',icon='TRACKING')
     if step:
         box.label(text=step[1]+' · '+('좌우' if step[3] else '중앙'),icon='EMPTY_AXIS')
-        box.label(text='G로 점 이동 → 확정')
+        box.label(text='G로 현재 점 이동 → 확정')
+        box.label(text='큰 점: 현재 / 작은 점: 확정 완료')
         if not s.wizard_marker:box.label(text='추천점 없음: 다시 추천',icon='ERROR')
         row=box.row(align=True);row.scale_y=1.6;row.operator('ck.wizard_next',text='확정 · 다음',icon='CHECKMARK');row.operator('ck.wizard_next',text='건너뛰기').skip=True
         row=box.row(align=True);row.operator('ck.wizard_focus',text='점 선택');row.operator('ck.wizard_resuggest',text='다시 추천')
+        box.prop(s,'wizard_show_confirmed')
+        box.prop(s,'wizard_show_guide')
+        if s.wizard_show_guide:
+            guide=box.box();guide.label(text='기준점 위치 예시',icon='IMAGE_DATA')
+            value=landmark_guide.icon(step[0])
+            if value:guide.template_icon(icon_value=value,scale=7)
+            guide.label(text=landmark_guide.hint(step[0]))
+            if step[0]=='GLUTE':guide.label(text='후면 기준')
+            elif step[3]:guide.label(text='양쪽 위치 중 한쪽을 지정')
+            guide.label(text='예시는 모델에 맞게 조정하세요.')
         box.prop(s,'radius',text='영향 반경 (%)')
         if step[3]:box.prop(s,'make_pair',text='좌우 함께 등록')
         sub=fold(box,s,'ui_registration','추천 상세')
@@ -1849,7 +1888,7 @@ def draw_library(l,s):
     if sub:sub.prop(s,'library');sub.operator('ck.open_library');sub.operator('ck.save_preset');sub.operator('ck.load_preset')
 
 class CK_PT_main(Panel):
-    bl_label='Character Kit 0.2.0'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
+    bl_label='Character Kit 0.2.1'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
     def draw(self,ctx):
         l=self.layout;s=ctx.scene.ck
         if s.wizard_index>=0:draw_wizard(l,s);return
@@ -1886,6 +1925,7 @@ def register():
 def unregister():
     global PAINT
     for scene in bpy.data.scenes:
+        restore_wizard_selection(scene)
         if hasattr(scene,'ck') and scene.ck.wizard_index>=0:
             marker=scene.ck.wizard_marker
             if marker and marker.get(WIZ_MARK):bpy.data.objects.remove(marker,do_unlink=True)
@@ -1897,5 +1937,7 @@ def unregister():
     for handler in (bpy.app.handlers.load_post,bpy.app.handlers.undo_post,bpy.app.handlers.redo_post):
         if clear_cache in handler: handler.remove(clear_cache)
     invalidate()
+    try:landmark_guide.close()
+    except Exception as exc:print('[Character Kit] Guide cleanup:',exc)
     if hasattr(bpy.types.Scene,'ck'): del bpy.types.Scene.ck
     for cls in reversed(CLASSES): bpy.utils.unregister_class(cls)

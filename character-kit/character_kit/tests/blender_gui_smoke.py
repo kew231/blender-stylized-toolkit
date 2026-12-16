@@ -9,7 +9,10 @@ records=[];errors=[];phase='initial';drawn=set()
 orig=ck.CK_PT_main.draw
 def checked(self,ctx):
     try:
-        orig(self,ctx);drawn.add(phase)
+        orig(self,ctx)
+        if phase in {'wizard','wizard_jaw','wizard_cheek'}:
+            assert ck.landmark_guide.icon(ck.wizard_step(ctx.scene.ck)[0])>0
+        drawn.add(phase)
     except Exception:
         errors.append({'phase':phase,'traceback':traceback.format_exc()});raise
 ck.CK_PT_main.draw=checked
@@ -27,16 +30,17 @@ for ob in ctx.scene.objects:
         try:ob.hide_set(True)
         except Exception:pass
 b.hide_set(False)
-steps=['wizard','morph','surface','shape','advanced','parts','parts_advanced','library','library_advanced']
+steps=['wizard','wizard_jaw','wizard_cheek','morph','surface','shape','advanced','parts','parts_advanced','library','library_advanced']
 index=-1;attempt=0
 def change(p):
     global phase
     phase=p
     if p=='wizard':
         assert bpy.ops.ck.wizard_start()=={'FINISHED'}
+    elif p in {'wizard_jaw','wizard_cheek'}:
+        assert bpy.ops.ck.wizard_next()=={'FINISHED'}
+        assert all(not o.hide_get() and o.hide_select for o in ck.objects_for(b,ck.CID).values())
     elif p=='morph':
-        assert bpy.ops.ck.wizard_next()=={'FINISHED'}
-        assert bpy.ops.ck.wizard_next()=={'FINISHED'}
         assert bpy.ops.ck.wizard_stop()=={'FINISHED'}
         s.section='MORPH';s.control_filter='FACE';cid=next(iter(ck.meta(b)['controls']))
         ck.select_control(bpy.context,b,cid)

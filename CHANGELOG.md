@@ -2,6 +2,12 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## Character Kit 0.2.1
+
+- Keep confirmed landmarks visible and temporarily non-selectable during guided registration; restore prior selection restrictions on exit.
+- Add 39 cached offline anatomical schematics and short placement hints to the wizard. Optional display toggles keep the panel compact.
+- Add complete schematic coverage tests, selection recovery checks and native UI drawing checks.
+
 ## Character Kit 0.2.0
 
 - Publish the complete add-on in a dedicated source folder with Korean and English instructions, installable ZIP builder, and reproducible tests.

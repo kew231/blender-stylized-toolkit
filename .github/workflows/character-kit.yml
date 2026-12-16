@@ -59,11 +59,17 @@ jobs:
             echo "Testing blender_$name.py"
             "$RUNNER_TEMP/blender/blender" --background --factory-startup --python-exit-code 1 --python "character-kit/character_kit/tests/blender_$name.py"
           done
+      - name: Native wizard and panel drawing
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 120s xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" --factory-startup --python character-kit/character_kit/tests/blender_gui_smoke.py | tee "$RUNNER_TEMP/ck-gui.log"
+          grep -q FULL_ADDON_NATIVE_GUI_DRAW_PASS "$RUNNER_TEMP/ck-gui.log"
       - name: Build source-only installable ZIP
         run: python character-kit/build_zip.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Character-Kit-0.2.0
-          path: character-kit/Character_Kit_0.2.0.zip
+          name: Character-Kit-0.2.1
+          path: character-kit/Character_Kit_0.2.1.zip
           if-no-files-found: error
           retention-days: 30

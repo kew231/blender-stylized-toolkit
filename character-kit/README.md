@@ -1,4 +1,4 @@
-# Character Kit | Morph Rig v0.2.0
+# Character Kit | Morph Rig v0.2.1
 
 [한국어 사용법](README.ko.md) · [Testing](TESTING.md) · [Toolkit](../README.md)
 
@@ -11,7 +11,7 @@ From this directory, run `python build_zip.py` (or `python character-kit/build_z
 ## Workflow
 
 1. In Object Mode select a single base mesh and choose **Duplicate and Register (복제하여 등록)**. This creates a master separate from the original. Hair, eyes and rigging need not be present.
-2. In **Setup (등록)** start the registration wizard. Move the suggested marker with G, confirm and advance. Paired regions can be registered on both sides; the chin, nose and mouth center use single central controls. Ending the wizard keeps confirmed points.
+2. In **Setup (등록)** start the registration wizard. Move the suggested marker with G, confirm and advance. Paired regions can be registered on both sides; the chin, nose and mouth center use single central controls. Confirmed points remain visible as smaller, non-selectable markers during subsequent steps; the current marker is larger. The panel shows a schematic for each region, plus a brief Korean placement hint. Toggle the confirmed points or guide off if needed. Ending the wizard restores ordinary selection and keeps confirmed points.
 3. In **Morph (변형)** choose a working region, select a handle and use G for movement, S for scale, R for rotation where the handle type permits. Edit influence weights with the brush. Full reset requires confirmation.
 4. Expand Surface Smoothing, Shape Keys, Display/Search or Advanced settings only when needed.
 5. In **Parts (파츠)** select an independent mesh and attach it. For eye mode, select 6–24 eye-socket vertices on the master in Edit Mode, then attach the eye to selected vertices. This is not automatic anatomical recognition.

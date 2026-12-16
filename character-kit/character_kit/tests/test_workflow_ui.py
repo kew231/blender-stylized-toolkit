@@ -17,6 +17,7 @@ class Layout:
     def row(self,**kw):return Layout(self.records)
     def box(self):return Layout(self.records)
     def label(self,**kw):self.records.append(('label',kw.get('text')))
+    def template_icon(self,**kw):self.records.append(('icon',kw.get('icon_value')))
     def prop(self,o,name,**kw):
         if not hasattr(o,name):raise AssertionError('missing property '+name)
         self.records.append(('prop',name))
@@ -31,7 +32,7 @@ class Settings(types.SimpleNamespace):
 class UI(unittest.TestCase):
     def setUp(self):
         self.b=types.SimpleNamespace(name='Fixture',vertex_groups=[]);self.d={'controls':{'a':{'label':'턱 중심','region':'CHIN','group':'g','kind':'SURFACE','pair':None},'b':{'label':'눈 전체.L','region':'ORBIT','group':'h','kind':'SCALE','pair':None}},'parts':{'p':{'label':'Eye'}},'sockets':{'root':{'label':'Root'}}}
-        self.ns=load({'fold','status_box','draw_advanced_morph','draw_advanced_parts','draw_wizard','draw_setup','draw_morph','draw_parts','draw_library','CK_PT_main','wizard_step'}, {'wizard':wizard,'REGION_LABELS':{},'region_of':lambda x:x['region'],'LAST_ERROR':'','PAINT':None,'Panel':object,'body_for':lambda ctx:self.b,'meta':lambda b:self.d,'active_id':lambda *args:'a','objects_for':lambda *args:{'a':types.SimpleNamespace(location=(0,0,0))},'part_id_for':lambda *args:'p','CID':'cid','META':'meta','OWNER':'owner'})
+        self.ns=load({'fold','status_box','draw_advanced_morph','draw_advanced_parts','draw_wizard','draw_setup','draw_morph','draw_parts','draw_library','CK_PT_main','wizard_step'}, {'wizard':wizard,'landmark_guide':types.SimpleNamespace(icon=lambda region:123,hint=lambda region:region),'REGION_LABELS':{},'region_of':lambda x:x['region'],'LAST_ERROR':'','PAINT':None,'Panel':object,'body_for':lambda ctx:self.b,'meta':lambda b:self.d,'active_id':lambda *args:'a','objects_for':lambda *args:{'a':types.SimpleNamespace(location=(0,0,0))},'part_id_for':lambda *args:'p','CID':'cid','META':'meta','OWNER':'owner'})
     def draw(self,**kw):
         s=Settings(**kw);ctx=types.SimpleNamespace(scene=types.SimpleNamespace(ck=s),object=None);panel=self.ns['CK_PT_main']();panel.layout=Layout();panel.draw(ctx);return panel.layout.records
     def test_default_morph_compact(self):
@@ -47,6 +48,11 @@ class UI(unittest.TestCase):
     def test_registration_detailed(self):self.assertIn(('prop','wizard_front'),self.draw(section='SETUP',ui_registration=True))
     def test_wizard_active(self):
         r=self.draw(wizard_index=0,wizard_marker=types.SimpleNamespace(location=(0,0,0)));self.assertIn(('op','ck.wizard_stop'),r);self.assertIn(('op','ck.wizard_next'),r);self.assertNotIn(('prop','section'),r)
+    def test_wizard_guide_visible(self):
+        r=self.draw(wizard_index=0,wizard_show_guide=True,wizard_show_confirmed=True)
+        self.assertIn(('icon',123),r);self.assertIn(('prop','wizard_show_confirmed'),r)
+    def test_wizard_guide_hidden(self):
+        self.assertNotIn(('icon',123),self.draw(wizard_index=0,wizard_show_guide=False))
     def test_wizard_marker_missing(self):self.assertIn(('op','ck.wizard_resuggest'),self.draw(wizard_index=0))
     def test_wizard_exhausted(self):self.assertIn(('op','ck.wizard_stop'),self.draw(wizard_index=99))
     def test_parts_default(self):self.assertIn(('op','ck.attach'),self.draw(section='PARTS'))

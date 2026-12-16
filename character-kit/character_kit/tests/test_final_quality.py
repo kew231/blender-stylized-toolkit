@@ -25,6 +25,25 @@ class FinalQuality(unittest.TestCase):
         out=pr.deform(a,[.1,.3,.5,.8],.75,[1.1,1.1,1.1],np.array([0,0,0,0,1,0,0]),np.array([0,0,0,0,0,0,1]),())
         self.assertAlmostEqual(out[4,2]-.4,pr.axial_offset(np.array([.75]),[.1,.3,.5,.8],[1.1]*3)[0])
         np.testing.assert_array_equal(out[6],a[6])
+    def test_silhouette_controls_and_protection(self):
+        sh=importlib.import_module(pkg.__name__+'.silhouette')
+        a=np.array([(r*np.cos(t),r*.8*np.sin(t),z) for z in np.linspace(0,1,51) for t in np.linspace(0,2*np.pi,24,endpoint=False) for r in [.12]])
+        c={}
+        for region,z in [('CHIN',.2),('JAW',.3),('CHEEK',.48),('ORBIT',.60)]:
+            for side in ([0] if region=='CHIN' else [-1,1]):
+                m=np.eye(4);m[:3,3]=[side*.1,-.06,z];c[region+str(side)]=dict(region=region,rest=m.tolist())
+        p=np.zeros(len(a));p[0]=1
+        x=sh.deform(a,c,0,-1,[-.2,.1,.1,-.1],p,())
+        self.assertGreater(np.max(np.abs(x-a)),.01)
+        np.testing.assert_array_equal(x[0],a[0])
+        np.testing.assert_array_equal(sh.deform(a,c,0,-1,[0,0,0,0],p,()),a)
+    def test_contact_separation(self):
+        fs=importlib.import_module(pkg.__name__+'.final_solver')
+        a=np.array([[0.,0,0],[1,0,0],[0,1,0],[.25,.25,-.01],[.5,.25,-.01],[.25,.25,.01]])
+        t=np.array([[0,1,2],[3,4,5]]);e=np.array([[0,1],[1,2],[2,0],[3,4],[4,5],[5,3]])
+        def query(x):return {(0,1)} if x[3:,2].min()<=0<=x[3:,2].max() else set()
+        x,left=fs.separate_contact_candidates(a,t,query(a),query,ss.prepare(a,e),np.array([1,1,1,0,0,0]),(),limit=.1)
+        self.assertEqual(left,0);np.testing.assert_array_equal(x[:3],a[:3])
     def test_profile_idempotent(self):
         controls={}
         for region in ('ORBIT','JAW','CHEEK'):

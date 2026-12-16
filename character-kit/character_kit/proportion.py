@@ -44,7 +44,7 @@ def deform(base,knots,shoulder,scales,arm_mask,protect,seams):
 def solve(base,raw,knots,arm,protect,seams,ref,graph,query,triangles):
     from . import final_solver,adaptive_engine
     a=np.asarray(base,float);raw=np.asarray(raw,float)
-    pinned=(np.asarray(protect)>1e-8)|(a[:,2]<=knots[0])|(a[:,2]>=knots[-1])|(np.asarray(arm)>=.95)
+    h=float(np.ptp(a[:,2]));pinned=(np.asarray(protect)>1e-8)|(a[:,2]<=a[:,2].min()+.012*h)|(a[:,2]>=a[:,2].max()-.012*h)
     mask=pinned.astype(float)
     def valid(x):
         return np.isfinite(x).all() and not any(adaptive_engine.distortion_counts(x,ref)) and np.array_equal(x[pinned],raw[pinned])
@@ -57,8 +57,16 @@ def solve(base,raw,knots,arm,protect,seams,ref,graph,query,triangles):
         if not valid(x):raise ValueError(f'길이 국소 왜곡 보정 실패: {counts}')
     contacts=query(x)
     if contacts:
-        x,left,f=final_solver.resolve_collisions_regional(a,x,triangles,contacts,query,graph,mask,seams,valid)
-        if left or query(x) or not valid(x):raise ValueError(f'길이 국소 교차 보정 실패: {len(contacts)}→{left}')
+        initial=x.copy();x,left=final_solver.separate_contact_candidates(initial,triangles,contacts,query,graph,mask,seams,valid,limit=h*.004)
+        if left:
+            x,left,f=final_solver.resolve_collisions_regional(a,x,triangles,query(x),query,graph,mask,seams,valid)
+        if left or query(x) or not valid(x):
+            t=np.asarray(triangles,int);diagnostic=[]
+            for i,j in sorted(query(x))[:4]:
+                ids=np.unique(t[[i,j]])
+                diagnostic.append({'pairs':[int(i),int(j)],'base_z':a[ids,2].tolist(),'pinned':pinned[ids].tolist(),'arm':np.asarray(arm)[ids].tolist()})
+            print('CK_LENGTH_CONTACT_DIAGNOSTIC',diagnostic,flush=True)
+            raise ValueError(f'길이 국소 교차 보정 실패: {len(contacts)}→{left}')
     rms=float(np.sqrt(np.mean(np.sum((x-raw)**2,axis=1))))
     requested=float(np.sqrt(np.mean(np.sum((raw-a)**2,axis=1))))
     stats.update(rms_mm=rms*1000,remaining_pairs=len(query(x)))

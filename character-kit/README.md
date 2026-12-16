@@ -1,3 +1,5 @@
+Third iteration: broad side-of-face / upper-skull / lower-face silhouette Shape Key and bounded triangle-axis contact separation for body length. These are explicit neutral-only, non-destructive shape keys, not a continuous collision guarantee or automatic skeletal retarget.
+
 Second iteration: real first-hit eye-surface radial gap is the default for explicit rim registration; choose sphere proxy if the selected directions cannot be resolved on the surface. Not a continuous collision certificate. Local BVH partitions are checked against the full audit in multi-asset regression. Longitudinal shape keys use bounded local strain/contact repair and require a final full audit.
 
 # v0.9.0 RC — proportions, face profiles, explicit eyelid rim compensation

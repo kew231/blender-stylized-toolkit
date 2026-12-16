@@ -100,6 +100,14 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
             finally:
                 for k,h in ck.get_cache(b)['handles'].items():ck.set_local(h,b,orig[k])
                 ctx.view_layer.update();ck.evaluate(b,ctx,True,False)
+        # Broad face silhouette (visibly larger geometry change than narrow pivots).
+        try:
+            assert bpy.ops.ck.face_silhouette('EXEC_DEFAULT',name='SilhouetteTest',jaw=-20,cheek=8,upper=8,length=-8)=={'FINISHED'}
+            key=b.data.shape_keys.key_blocks['SilhouetteTest'];x=ck.key_coords(key)
+            row['silhouette']={'max_mm':float(np.max(np.linalg.norm(x-a,axis=1))*1000),'pairs':len(ck.overlap_query(ck.get_cache(b),True)(x)),'key_value':key.value,'repair':ck.get_cache(b).get('silhouette_metrics')}
+            assert row['silhouette']['max_mm']>3 and not row['silhouette']['pairs'] and key.value==0
+            render(x,faces,name+'_silhouette',head,front)
+        except Exception as ex:row['silhouette']={'error':repr(ex)}
         # Non-destructive body shape-key generator (no claim of landmark recognition).
         if not head:
             try:
@@ -157,8 +165,8 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
             assert p1==p2,(len(p1),len(p2))
             times.append([m1,m2])
         row['overlap_ms']={'local':float(np.median(np.array(times)[:,0])),'full':float(np.median(np.array(times)[:,1])),'equivalent':True}
-        row['pass']=row['max_morph_mm']>.1 and len(row['profiles'])==3 and all('error' not in p for p in row['profiles'].values()) and (head or 'error' not in row.get('proportion',{'error':'missing'})) and len(row['eyes'])==2 and all('pid' in e for e in row['eyes']) and 'eye_test_error' not in row
-        if not row['pass']:row['error']='all effective morph lost (below 0.1 mm)'
+        row['pass']=row['max_morph_mm']>.1 and len(row['profiles'])==3 and all('error' not in p for p in row['profiles'].values()) and (head or 'error' not in row.get('proportion',{'error':'missing'})) and len(row['eyes'])==2 and all('pid' in e for e in row['eyes']) and 'eye_test_error' not in row and 'error' not in row.get('silhouette',{'error':'missing'})
+        if not row['pass']:row['error']='one or more required acceptance gates failed; see component results'
     except Exception as ex:
         row['pass']=False;row['error']=repr(ex);traceback.print_exc()
     report.append(row);print('CK_MULTI_ROW '+json.dumps(row),flush=True)

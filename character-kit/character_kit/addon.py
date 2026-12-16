@@ -12,7 +12,7 @@ from mathutils.kdtree import KDTree
 import json, os, uuid, time, traceback
 from pathlib import Path
 import numpy as np
-from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure, quick_shape, shape_quality, proportion
+from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure, quick_shape, shape_quality, proportion, silhouette
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
@@ -3200,11 +3200,41 @@ class CK_OT_proportion_shape(SafeOp,Operator):
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
         result,stats=proportion.solve(a,result,knots,arm,c['protect'],c['seam_batches'],ref,c['smooth_graph'],overlap_query(c),c['triangles'])
         # Verify optimized overlap against the full model before publishing a shape key.
-        if overlap_query(c,True)(result):raise ValueError('길이 변형의 최종 전체 교차 검사 실패')
+        result=result.astype(np.float32).astype(float)
+        if overlap_query(c,True)(result) or any(adaptive_engine.distortion_counts(result,ref)):raise ValueError('길이 변형의 최종 전체 교차 검사 실패')
         c['proportion_metrics']=stats
         key=b.shape_key_add(name=name,from_mix=False);key.relative_key=b.data.shape_keys.reference_key
         key.data.foreach_set('co',np.asarray(result,np.float32).ravel());key.value=0.;b.data.update()
         self.report({'INFO'},f"길이 Shape Key 생성 / 국소 보정 RMS {stats['rms_mm']:.3f} mm")
+
+
+class CK_OT_face_silhouette(SafeOp,Operator):
+    bl_idname='ck.face_silhouette';bl_label='얼굴 실루엣 Shape Key 만들기';bl_options={'REGISTER','UNDO'}
+    name:StringProperty(name='Shape Key 이름',default='Face Silhouette')
+    jaw:FloatProperty(name='하악 윤곽 폭 %',min=-30,max=30,default=-20)
+    cheek:FloatProperty(name='광대 윤곽 폭 %',min=-30,max=30,default=8)
+    upper:FloatProperty(name='상부 두상 폭 %',min=-30,max=30,default=8)
+    length:FloatProperty(name='하안면 길이 %',min=-30,max=30,default=-8)
+    def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=380)
+    def draw(self,ctx):
+        l=self.layout
+        for k in ('name','jaw','cheek','upper','length'):l.prop(self,k)
+        l.label(text='중립에서 생성 · 표준 Shape Key 값 0')
+        l.label(text='턱·광대·눈 중심 기준점 확인 필요')
+    def run(self,ctx):
+        b=require_body(ctx);d=meta(b);c=get_cache(b);neutral_controls(b,d,c['handles'])
+        name=self.name.strip()
+        if not name or name.startswith('CK_') or b.data.shape_keys.key_blocks.get(name):raise ValueError('고유 Shape Key 이름 필요')
+        a=c['base'];weight_seams(c);front=-1 if ctx.scene.ck.wizard_front=='NEG' else 1
+        raw=silhouette.deform(a,d['controls'],d['plane'],front,np.array([self.jaw,self.cheek,self.upper,self.length])/100,c['protect'],c['seam_batches'])
+        ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
+        x,stats=silhouette.solve(a,raw,ref,c['smooth_graph'],c['protect'],c['seam_batches'],overlap_query(c),c['triangles'])
+        x=x.astype(np.float32).astype(float)
+        if overlap_query(c,True)(x) or any(adaptive_engine.distortion_counts(x,ref)):raise ValueError('얼굴 실루엣 최종 전체 검사 실패')
+        c['silhouette_metrics']=stats
+        key=b.shape_key_add(name=name,from_mix=False);key.relative_key=b.data.shape_keys.reference_key
+        key.data.foreach_set('co',np.asarray(x,np.float32).ravel());key.value=0.;b.data.update()
+        self.report({'INFO'},'얼굴 실루엣 Shape Key 생성')
 
 class CK_OT_inspect_intersections(SafeOp,Operator):
     bl_idname='ck.inspect_intersections';bl_label='메시 겹침 후보 검사';bl_options={'REGISTER'}
@@ -3326,7 +3356,7 @@ def draw_morph(l,s,b,d,ctx):
         available=[(k,v) for k,v in quick_shape.SPECS.items() if quick_shape.eligible(d['controls'],k)]
         if not available:numeric.label(text='독립 기준점을 먼저 등록하세요.')
         for action,spec in available:numeric.operator('ck.quick_shape',text=spec[-1]).action=action
-        numeric.operator('ck.face_profile',icon='PRESET');numeric.operator('ck.proportion_shape',icon='SHAPEKEY_DATA')
+        numeric.operator('ck.face_profile',icon='PRESET');numeric.operator('ck.face_silhouette',icon='SHAPEKEY_DATA');numeric.operator('ck.proportion_shape',icon='SHAPEKEY_DATA')
         numeric.label(text='단면 크기는 정밀 솔버의 인체 단면 기능 권장')
     l.prop(s,'control_filter',text='작업 부위')
     if any(v.get('detail_key') for v in d['controls'].values()):l.prop(s,'detail_display',text='세밀점 표시')
@@ -3444,7 +3474,7 @@ class CK_PT_main(Panel):
         else:draw_library(l,s)
         status_box(l,s)
 
-CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
 
 def draw_centerline():
     global CENTER_DRAW_COUNT,CENTER_DRAW_ERROR,CENTER_SHADER,CENTER_BATCH,CENTER_BATCH_KEY

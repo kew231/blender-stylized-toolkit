@@ -280,3 +280,55 @@ def resolve_collisions_regional(base,raw,triangles,pairs,query,graph,protect,sea
         old,left,f=resolve_collisions(a,raw,t,pairs,query,graph,protect,seams,valid)
         consider(old,query(old),f)
     return best,len(best_pairs),factor
+
+
+def separate_contact_candidates(raw,triangles,pairs,query,graph,protect,seams,valid=lambda x:True,limit=None):
+    """Bounded discrete contact separation. Candidate directions are triangle
+    face normals and edge-cross axes; no continuous collision claim. Preserve
+    immovable vertices and verify each accepted candidate using the caller.
+    """
+    r=np.asarray(raw,float);t=np.asarray(triangles,int);x=r.copy();fixed=np.asarray(protect)>1e-8
+    if not pairs:return x,0
+    scale=max(float(np.linalg.norm(np.ptp(r,axis=0))),1e-8)
+    eps=scale*2e-6;limit=scale*.005 if limit is None else float(limit)
+    contacts=set(pairs)
+    from . import surface_smooth
+    for iteration in range(min(12,max(3,len(contacts)*2))):
+        best=x;best_contacts=contacts;best_error=float(np.sum((x-r)**2))
+        for i,j in sorted(contacts)[:8]:
+            ia=t[i];ib=t[j];a=x[ia];b=x[ib];fa=~fixed[ia];fb=~fixed[ib]
+            if not fa.any() and not fb.any():continue
+            ea=np.roll(a,-1,axis=0)-a;eb=np.roll(b,-1,axis=0)-b
+            axes=np.vstack([np.cross(ea[0],ea[1]),np.cross(eb[0],eb[1]),np.cross(ea[:,None,:],eb[None,:,:]).reshape(-1,3)])
+            lengths=np.linalg.norm(axes,axis=1);axes=axes[lengths>1e-20]/lengths[lengths>1e-20,None]
+            candidates=[]
+            for n in axes:
+                ap=a @ n;bp=b @ n
+                for sign,dist in ((1,bp.max()-ap.min()),(-1,ap.max()-bp.min())):
+                    if dist<-eps:continue
+                    candidates.append((max(float(dist),0.)+eps,sign*n))
+            for dist,n in sorted(candidates,key=lambda v:v[0])[:6]:
+                for split in ((.5,.5),(1.,0.),(0.,1.)):
+                    if split[0] and not fa.any() or split[1] and not fb.any():continue
+                    for factor in (1.,2.,4.):
+                        amount=dist*factor
+                        if amount>limit:continue
+                        correction=np.zeros_like(x);correction[ia[fa]]=n*amount*split[0];correction[ib[fb]]=-n*amount*split[1]
+                        seeds=np.zeros(len(x),bool);seeds[ia[fa]]=True;seeds[ib[fb]]=True
+                        freedom=grow(seeds,graph,2)&~fixed
+                        # Never inadvertently push the other triangle with a smoothed seed.
+                        stop=np.zeros(len(x),bool);stop[ia]=True;stop[ib]=True
+                        anchor=correction.copy()
+                        for _ in range(2):
+                            avg=surface_smooth.average(correction,graph)
+                            correction[freedom&~stop]=.45*avg[freedom&~stop]
+                            correction[stop]=anchor[stop];correction[~freedom]=0
+                        candidate=share_correction(x,x+correction,freedom,seams)
+                        if np.max(np.linalg.norm(candidate-r,axis=1))>limit or not valid(candidate):continue
+                        hit=query(candidate);err=float(np.sum((candidate-r)**2))
+                        if (len(hit),err)<(len(best_contacts),best_error):
+                            best,best_contacts,best_error=candidate,hit,err
+                        if not hit:return candidate,0
+        if len(best_contacts)>=len(contacts):break
+        x,contacts=best,set(best_contacts)
+    return x,len(contacts)

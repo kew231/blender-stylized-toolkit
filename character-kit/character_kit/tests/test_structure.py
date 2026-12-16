@@ -14,6 +14,13 @@ class StructureTests(unittest.TestCase):
         m={k:np.array(v['rest']) for k,v in c.items()};m['WAIST'][0,0]=.8
         out,legacy,used=s.separate(a,c,m,p);self.assertEqual(used,['WAIST']);ids=np.isclose(a[:,2],.57)&(abs(a[:,0])<.2)
         np.testing.assert_allclose(out[ids,0],a[ids,0]*.8,atol=1e-12);np.testing.assert_array_equal(out[-2:],a[-2:]);np.testing.assert_array_equal(legacy['WAIST'],c['WAIST']['rest'])
+    def test_simultaneous_torso_widths(self):
+        a,c=fixture();p=s.prepare(a,c,0,np.zeros(len(a)));m={k:np.array(v['rest']) for k,v in c.items()}
+        m['WAIST'][0,0]=.83;m['PELVIS_VOLUME'][0,0]=1.08
+        out,_,used=s.separate(a,c,m,p);self.assertEqual(set(used),{'WAIST','PELVIS_VOLUME'})
+        for k,ratio in [('WAIST',.83),('PELVIS_VOLUME',1.08)]:
+            band=p[k][2];np.testing.assert_allclose(out[band,0],a[band,0]*ratio,atol=1e-12)
+        np.testing.assert_array_equal(out[-2:],a[-2:])
     def test_protected_manual_hierarchy(self):
         a,c=fixture();protect=np.zeros(len(a));protect[::3]=1;c['WAIST']['weight_source']='MANUAL';c['NECK']['parent']='HEAD';p=s.prepare(a,c,0,protect);self.assertNotIn('WAIST',p);self.assertNotIn('HEAD',p);self.assertNotIn('NECK',p)
         m={k:np.array(v['rest']) for k,v in c.items()};m['PELVIS_VOLUME'][0,0]=1.2

@@ -1,5 +1,5 @@
 # v0.6.0 RC — structure scale
-Opt-in in Advanced Morph > precise solver > structural section scaling; confirm HEAD/WAIST/PELVIS_VOLUME on an upright body. Broad X/Y/Z scale consumes only eligible AUTO controls, leaving manual masks and old masters unchanged unless enabled. Regional contact rollback remains discrete; no continuous collision guarantee.
+Opt-in in Advanced Morph > precise solver > structural section scaling; confirm HEAD/WAIST/PELVIS_VOLUME on an upright body. Broad X/Y/Z scale consumes only eligible AUTO controls, leaving manual masks and old masters unchanged unless enabled. Simultaneous torso scales interpolate across core sections instead of adding overlapping masks. Regional contact rollback remains discrete; no continuous collision guarantee.
 
 # Character Kit v0.5.1 RC — native Blender solver revalidation
 

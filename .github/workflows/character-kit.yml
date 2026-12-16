@@ -76,3 +76,44 @@ jobs:
           path: character-kit/Character_Kit_0.6.0_RC.zip
           if-no-files-found: error
           retention-days: 30
+
+  windows:
+    if: github.ref == 'refs/heads/release/character-kit-v0.6.0-rc'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download verified Blender 5.3.1 Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://download.blender.org/release/Blender5.3'
+          $archive = 'blender-5.3.1-windows-x64.zip'
+          $zip = Join-Path $env:RUNNER_TEMP $archive
+          $sums = Join-Path $env:RUNNER_TEMP 'blender.sha256'
+          curl.exe -fL --retry 2 "$base/blender-5.3.1.sha256" -o $sums
+          if ($LASTEXITCODE -ne 0) { throw 'checksum download failed' }
+          curl.exe -fL --retry 2 "$base/$archive" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw 'archive download failed' }
+          $line = Get-Content $sums | Where-Object { $_ -match ([regex]::Escape($archive) + '$') } | Select-Object -First 1
+          if (-not $line) { throw 'checksum entry missing' }
+          $expected = ($line -split '\s+')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'checksum mismatch' }
+          $dest = Join-Path $env:RUNNER_TEMP 'ck-blender'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest
+          $exe = (Get-ChildItem $dest -Filter blender.exe -Recurse | Select-Object -First 1).FullName
+          if (-not $exe) { throw 'blender executable missing' }
+          "CK_BLENDER_EXE=$exe" >> $env:GITHUB_ENV
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'blender failed' }
+      - name: Windows native integration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('smoke','wizard_smoke','body_chain_042_smoke','final_solver_smoke','adaptive_engine_smoke')) {
+            & $env:CK_BLENDER_EXE --background --factory-startup --python-exit-code 1 --python "character-kit/character_kit/tests/blender_$name.py"
+            if ($LASTEXITCODE -ne 0) { throw "Failed $name" }
+          }
+          Write-Output 'CK_WINDOWS_NATIVE_INTEGRATION_PASS'

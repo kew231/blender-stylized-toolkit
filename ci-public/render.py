@@ -77,6 +77,22 @@ def set_profile(name):
     print('PROFILE_METRICS',name,'max_mm',float(disp.max()*1000),'guard',ck.get_cache(b).get('strain_factor'),'status',ck.get_cache(b).get('final_status'),flush=True)
     ca=ck.get_cache(b)
     return r.copy(),{'affected':int((disp>1e-5).sum()),'max_mm':float(disp.max()*1000),'rms_mm':float(np.sqrt(np.mean(disp**2))*1000),'strain_factor':float(ca.get('strain_factor',1)),'collision_status':ca.get('final_status',''),'collision_target_rms_mm':1000*ca.get('collision_target_rms',0.),'section_widths':{region:float(np.ptp(r[plans[i][2],0])/np.ptp(a[plans[i][2],0])) for region,i in regions.items()},'quality':{k:int(v) for k,v in ck.face.severe_quality_cached(a,r,ca['quality_reference']).items()}}
+# Compare both contact algorithms on exactly the same legacy HM08 target.
+dd=ck.meta(b);dd.update(structure_scale=False,collision_repair=False);ck.put(b,dd)
+c=ck.get_cache(b);handles=c['handles'];raw,_=set_profile('stylized')
+c=ck.get_cache(b);q=ck.overlap_query(c);pairs=q(raw)
+reference=ck.adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
+def valid(x):return np.isfinite(x).all() and not any(ck.adaptive_engine.distortion_counts(x,reference))
+stress={'input_pairs':len(pairs)}
+for key,solver in [('old',ck.final_solver.resolve_collisions),('regional',ck.final_solver.resolve_collisions_regional)]:
+    result,left,factor=solver(a,raw,c['triangles'],pairs,q,c['smooth_graph'],c['protect'],c['seam_batches'],valid)
+    stress[key]={'remaining':len(q(result)),'factor':float(factor),'rms_error_mm':float(1000*np.sqrt(np.mean(np.sum((result-raw)**2,axis=1))))}
+    assert valid(result)
+print('CK_HM08_COLLISION_STRESS',json.dumps(stress),flush=True)
+for i in orig:ck.set_local(handles[i],b,orig[i])
+ctx.view_layer.update()
+dd=ck.meta(b);dd.update(structure_scale=True,collision_repair=False);ck.put(b,dd)
+c=ck.get_cache(b);handles=c['handles']
 results={'original':a};metrics={}
 for name in ('stylized','broad'):
     for i in orig:ck.set_local(handles[i],b,orig[i])
@@ -87,6 +103,10 @@ for name in ('stylized','broad'):
     metrics[name]['collision_repair']=bool(ck.meta(b).get('collision_repair'))
     metrics[name]['remaining_new_pairs']=len(ck.overlap_query(ck.get_cache(b))(results[name]))
     assert metrics[name]['max_mm']>5
+    expected={'stylized':{'HEAD':1.10,'WAIST':.83,'PELVIS_VOLUME':1.08},'broad':{'HEAD':.95,'WAIST':1.13,'PELVIS_VOLUME':1.06}}[name]
+    metrics[name]['target_achievement']={k:(metrics[name]['section_widths'][k]-1)/(v-1) for k,v in expected.items()}
+    print('CK_COMBINED_ACHIEVEMENT',name,json.dumps(metrics[name]['target_achievement']),flush=True)
+    assert metrics[name]['remaining_new_pairs']==0
 for i in orig:ck.set_local(handles[i],b,orig[i])
 ctx.view_layer.update()
 reset=ck.evaluate(b,ctx,True,False);assert np.max(np.abs(reset-a))<1e-6
@@ -123,6 +143,6 @@ for name,coords in results.items():
         f.write('# MakeHuman HM08 CC0; Character Kit evaluated geometry; Blender Z-up\n')
         for x,y,z in coords:f.write(f'v {x:.8f} {y:.8f} {z:.8f}\n')
         for face in faces:f.write('f '+' '.join(str(i+1) for i in face)+'\n')
-report={'blender':bpy.app.version_string,'source_url':'https://github.com/makehumancommunity/makehuman/blob/master/makehuman/data/3dobjs/base.obj','source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'license':'CC0-1.0 (base mesh only)','vertices':len(a),'faces':len(faces),'registered_regions':registered,'skipped_regions':skipped,'controls':len(controls),'isolated':isolated,'metrics':metrics,'reset_max_error':float(np.max(np.abs(reset-a)))}
+report={'blender':bpy.app.version_string,'source_url':'https://github.com/makehumancommunity/makehuman/blob/master/makehuman/data/3dobjs/base.obj','source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'license':'CC0-1.0 (base mesh only)','vertices':len(a),'faces':len(faces),'registered_regions':registered,'skipped_regions':skipped,'controls':len(controls),'isolated':isolated,'collision_stress':stress,'metrics':metrics,'reset_max_error':float(np.max(np.abs(reset-a)))}
 (out/'report.json').write_text(json.dumps(report,indent=2))
 print('CK_PUBLIC_MODEL_RENDER_PASS '+json.dumps(report),flush=True)

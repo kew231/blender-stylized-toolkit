@@ -33,6 +33,8 @@ def prepare(base,controls,plane,protect):
             else:
                 if not .37<q<.76:continue
                 width,fade,cap=.025,.105,.14
+                nearby=[abs(q-zj) for rj,zj in zz.items() if rj in REGIONS-{'HEAD','NECK',r} and abs(q-zj)>1e-5]
+                if nearby:width=min(width,.40*min(nearby))
             band=(np.abs(z-q)<=width)&(x<cap)
             w=(1-smooth((np.abs(z-q)-width)/fade))*(1-smooth((x-cap)/.045))
         if np.count_nonzero(band)<8:continue
@@ -44,7 +46,7 @@ def prepare(base,controls,plane,protect):
 def separate(base,controls,currents,plans):
     """Consume only positive body-axis diagonal scaling; preserve translations,
     manual groups and arbitrary rotated transforms in the legacy path."""
-    a=np.asarray(base,float);out=a.copy();legacy=dict(currents);active=[]
+    a=np.asarray(base,float);out=a.copy();legacy=dict(currents);active=[];scales={}
     for k,(p,w,band) in plans.items():
         if k not in controls or k not in currents:continue
         v=controls[k];rest=np.asarray(v['rest'],float);m=np.asarray(currents[k],float)
@@ -52,6 +54,18 @@ def separate(base,controls,currents,plans):
         t=m @ np.linalg.inv(rest);linear=t[:3,:3];diag=np.diag(linear)
         if not np.allclose(linear,np.diag(diag),atol=1e-7,rtol=0) or np.any(diag<=0) or np.allclose(diag,1.,atol=1e-8,rtol=0):continue
         plain=m.copy();plain[:3,:3]=rest[:3,:3];legacy[k]=plain
-        delta=(a-p)*(diag-1.)*w[:,None]*float(np.clip(v.get('strength',1.),0,1))
-        out+=delta;active.append(k)
+        scales[k]=diag;active.append(k)
+    # Interpolate between active torso sections without diluting either core.
+    torso=REGIONS-{'HEAD','NECK'};z=a[:,2]
+    for k in active:
+        p,w,band=plans[k];v=controls[k];w=w.copy()
+        if v.get('region') in torso:
+            own=float(np.max(np.abs(z[band]-p[2])))
+            for j in active:
+                if j==k or controls[j].get('region') not in torso:continue
+                pj,_,bj=plans[j];other=float(np.max(np.abs(z[bj]-pj[2])))
+                gap=abs(p[2]-pj[2])-own-other
+                if gap>1e-9:
+                    w*=smooth(((z-pj[2])*np.sign(p[2]-pj[2])-other)/gap)
+        out+=(a-p)*(scales[k]-1.)*w[:,None]*float(np.clip(v.get('strength',1.),0,1))
     return out,legacy,active

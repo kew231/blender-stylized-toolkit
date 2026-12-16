@@ -11,6 +11,12 @@ class WizardTests(unittest.TestCase):
     def test_quick_count(self):self.assertEqual(len(w.steps('QUICK')),25)
     def test_full_count(self):self.assertEqual(len(w.steps('FULL')),39)
     def test_unique_steps(self):self.assertEqual(len({x[0] for x in w.steps('FULL')}),39)
+    def test_eye_center_snap_policy(self):
+        for kind in ('SCALE','SURFACE','FREE','JOINT','VOLUME'):
+            self.assertFalse(w.surface_snap_allowed('ORBIT',kind,True))
+        self.assertTrue(w.surface_snap_allowed('EYE_OUT','SURFACE',True))
+        self.assertFalse(w.surface_snap_allowed('EYE_OUT','SURFACE',False))
+        self.assertFalse(w.surface_snap_allowed('ELBOW','JOINT',True))
     def test_center_policy(self):
         for region in ('CHIN','FOREHEAD','NOSE_ROOT','NOSE_BRIDGE','NOSE','PHILTRUM','MOUTH_CENTER','LIP_UP','LIP_LOW','HEAD','NECK','WAIST','STERNUM','PELVIS_VOLUME','COLUMELLA','CHIN_CREASE'):self.assertTrue(w.centered(region),region)
     def test_bilateral_policy(self):

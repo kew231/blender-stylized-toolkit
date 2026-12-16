@@ -1,3 +1,7 @@
+Character Kit 0.2.9 — eye pivot fix verification
+Blender 5.3.1 Linux. Baseline 0.2.8 synthetic fixture: eye center moved from (0.360000,-0.400000,0.550000) to (0.461478,-0.515713,0.719446) upon confirmation due to BVH surface projection.
+Fixed: confirmed eye-center coordinates exactly match the manually placed preview. Synthetic 1490-vertex mesh and two 3989-vertex stylized Face fixtures, paired and single-side modes: 6/6 pass, maximum primary coordinate error 0.0; original Basis and neutral preview unchanged. Standalone tests 242/242 pass, integration scripts 14/14 pass. Existing pivots not changed automatically. No Windows or user-specific model validation; previous performance numbers below refer to 0.2.8, not a new performance benchmark.
+
 Character Kit 0.2.8 — 추가 최적화 검증
 기준: 실제 0.2.7 개발검증 ZIP. Blender 5.3.1 Linux CPU/NumPy, 가상 디스플레이. 사용자 Windows/RTX 환경 미검증.
 

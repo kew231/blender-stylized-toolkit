@@ -24,3 +24,5 @@ The native UI test `blender_gui_smoke.py` requires a graphical session or Xvfb. 
 The historical local report records 241 standalone checks, 13 integration scripts, 15 GUI draw states and 576 arm-pose cases. See Actions for the actual results on the current public commit. Solver timing is not viewport FPS; Windows manual interaction, every user model, and collision-free artistic quality are not guaranteed.
 
 Generated logs, model assets, fixture binaries, and install ZIPs are not tracked.
+
+The v0.2.9 eye-center regression is `blender_eye_pivot_smoke.py`, included in the automated workflow and Windows batch. The same test can be run with a separately obtained Face fixture loaded.

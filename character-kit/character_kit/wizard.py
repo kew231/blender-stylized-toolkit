@@ -69,6 +69,10 @@ def steps(profile):
     if profile=='QUICK_BODY':return tuple(r for r in BODY if r[0] in QUICK_BODY)
     return tuple(r for r in FACE+BODY if r[0] in QUICK_FACE|QUICK_BODY)
 
+def surface_snap_allowed(region,kind,enabled=True):
+    """Interior eye centers are pivots, not skin landmarks."""
+    return bool(enabled and region!='ORBIT' and kind not in {'JOINT','VOLUME'})
+
 def centered(region):return region in CENTER
 
 def group(region):return GROUPS.get(region,'OTHER')

@@ -8,7 +8,7 @@ Experimental, local-first Blender tools for stylized character production. No AI
 
 | Tool | Purpose | Guide |
 | --- | --- | --- |
-| Character Kit 0.2.8 | Reusable character masters, guided landmarks, adaptive face/body and arm-chain weights, local mesh editing, shape keys and optimized live morph evaluation | [Character Kit](character-kit/README.md) |
+| Character Kit 0.2.9 | Reusable character masters, guided landmarks, adaptive face/body and arm-chain weights, local mesh editing, shape keys and optimized live morph evaluation | [Character Kit](character-kit/README.md) |
 | Footwear 2.5 | Adjustable stylized boot geometry and starter UVs | [Footwear](scripts/footwear/README.md) |
 | Hair Strip 1.4 | Editable hair geometry from guide edges | [Hair geometry](scripts/hair_geometry/README.md) |
 | Hair MToon | Assign and configure VRM hair materials | [Hair materials](scripts/hair_materials/README.md) |

@@ -8,7 +8,7 @@
 
 | 도구 | 주요 기능 | 사용법 |
 | --- | --- | --- |
-| Character Kit 0.2.8 | 마스터 편집, 기준점 마법사, 얼굴·몸체·팔 연결 웨이트, 쉐이프키, 실시간 연산 최적화 | [한글 안내](character-kit/README.ko.md) |
+| Character Kit 0.2.9 | 마스터 편집, 기준점 마법사, 얼굴·몸체·팔 연결 웨이트, 쉐이프키, 실시간 연산 최적화 | [한글 안내](character-kit/README.ko.md) |
 | Footwear 2.5 | 부츠 형상 및 기본 UV 생성 | [신발 도구](scripts/footwear/README.ko.md) |
 | Hair Strip 1.4 | 가이드 엣지 기반 머리카락 메시 | [머리카락 형상](scripts/hair_geometry/README.ko.md) |
 | Hair MToon | VRM 머리카락 재질 보조 | [머리카락 재질](scripts/hair_materials/README.ko.md) |

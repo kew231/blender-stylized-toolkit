@@ -1,4 +1,9 @@
-# Character Kit v0.2.8 — further evaluation optimization
+# Character Kit v0.2.9 — further evaluation optimization
+
+## v0.2.9 — eye center confirmation fix
+
+The ORBIT (eye center) landmark keeps the exact position of the preview when confirmed, even with surface snapping enabled. Surface vertices are still chosen for weight generation, not for relocating the pivot. Other surface landmarks keep their existing snap setting. To repair an existing misplaced pivot, reset morphs, then use Adjust Pivot to 3D Cursor and regenerate its weights if needed, or delete that eye-center pair and register it again. Existing pivots are not automatically moved.
+
 
 [한국어](README.ko.md) · [Testing](TESTING.md) · [Toolkit](../README.md)
 

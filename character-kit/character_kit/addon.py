@@ -15,7 +15,7 @@ import numpy as np
 from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.2.8'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.2.9'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -2229,7 +2229,7 @@ class CK_OT_wizard_next(WizardOp,Operator):
             region,label,group,paired,_,_,_,_=step;s.region=region
             if not paired:p[0]=d['plane'];s.make_pair=False
             if paired and s.make_pair and abs(p[0]-d['plane'])<=g['diag']*.0001:raise ValueError('좌우 부위는 중앙선 바깥에 배치하세요.')
-            if s.wizard_snap and s.kind not in {'JOINT','VOLUME'}:
+            if wizard.surface_snap_allowed(region,s.kind,s.wizard_snap):
                 if 'bvh' not in g:g['bvh']=BVHTree.FromPolygons([Vector(v) for v in a],g['faces'])
                 closest=g['bvh'].find_nearest(Vector(p))[0]
                 if closest is not None:p=np.array(closest,dtype=float,copy=True)
@@ -2429,13 +2429,15 @@ def draw_wizard(l,s):
             if step[0]=='GLUTE':guide.label(text='후면 기준')
             elif step[3]:guide.label(text='한쪽 지정 → 양쪽 등록' if s.make_pair else '한쪽만 등록')
             guide.label(text='예시는 모델에 맞게 조정하세요.')
+        if step[0]=='ORBIT':box.label(text='눈 중심: 지정한 위치 그대로 확정',icon='INFO')
         box.prop(s,'radius',text='영향 반경 (%)')
         box.prop(s,'adaptive_weights');box.prop(s,'arm_support_enabled')
         if step[3]:box.prop(s,'make_pair',text='좌우 함께 등록')
         sub=fold(box,s,'ui_registration','추천 상세')
         if sub:
             if s.wizard_marker:sub.prop(s.wizard_marker,'location',text='위치')
-            sub.prop(s,'wizard_snap')
+            if step[0]!='ORBIT':sub.prop(s,'wizard_snap')
+            else:sub.label(text='눈 중심은 표면에 붙이지 않음')
             sub.prop(s,'kind');sub.prop(s,'hardness');sub.prop(s,'wizard_front');sub.prop(s,'wizard_head_fraction')
     manage=fold(box,s,'wizard_manage','확정점 관리·삭제')
     if manage and s.wizard_owner:
@@ -2542,7 +2544,7 @@ def draw_library(l,s):
     if sub:sub.prop(s,'library');sub.operator('ck.open_library');sub.operator('ck.save_preset');sub.operator('ck.load_preset')
 
 class CK_PT_main(Panel):
-    bl_label='Character Kit 0.2.8'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
+    bl_label='Character Kit 0.2.9'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
     def draw(self,ctx):
         l=self.layout;s=ctx.scene.ck
         if s.edit_owner:

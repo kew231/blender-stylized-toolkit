@@ -2,6 +2,11 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## Character Kit 0.2.9
+
+- Preserve manually placed eye-center pivots during confirmation; retain surface snapping for other landmarks.
+- Add eye-center coordinate regression tests in Blender and the standalone suite.
+
 ## Character Kit 0.2.8
 
 - Batch active-pivot comparisons, restrict quality evaluation to affected edges, reuse unchanged-coordinate round trips, and limit large-master caches.

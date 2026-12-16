@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) · [도구 모음](README.ko.md)
 
+## Character Kit 0.2.9
+
+- 눈 중심 확정 시 지정 좌표 유지. 다른 표면 기준점의 맞춤 유지.
+- 실제 Blender 눈 중심 위치 회귀 시험 추가.
+
 ## Character Kit 0.2.8
 
 - 활성 피벗 일괄 비교, 영향 엣지 중심 품질 평가, 변경되지 않은 좌표 계산 재사용 및 대형 마스터 캐시 제한.

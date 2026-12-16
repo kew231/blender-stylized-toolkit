@@ -49,6 +49,10 @@ try:
     assert len(fitted)==2
     assert abs(fitted[0].location.x-fitted[1].location.x-.205)<1e-5
     for obj in fitted:check_mesh(obj)
+    bpy.ops.wm.save_as_mainfile(filepath=str(OUT / "boots-fitted.blend"))
+    clear_scene()
+    defaults=boot["build"](bpy.context,detail=2,pair=True,combine=True)
+    for obj in defaults:check_mesh(obj)
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT / "boots.blend"))
 finally:
     boot["unregister"]()
@@ -97,7 +101,7 @@ try:
     assert len(source.data.vertices)==3 and len(source.data.edges)==2
     # Save a directly comparable open strip and a reduced-loop closed strip.
     closed=strand["build"](bpy.context,[(.08,0,0),(.08,.1,0),(.12,.2,0)],
-                          segments=16,across=6,thickness=.006,adaptive=True,twist=12)
+                          segments=16,across=6,thickness=.003,adaptive=True,twist=12)
     check_mesh(closed)
     assert len(closed.data.vertices)<238
     assert any(len(p.vertices)==3 for p in closed.data.polygons)

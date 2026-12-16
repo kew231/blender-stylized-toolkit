@@ -69,6 +69,30 @@ class TestScripts(unittest.TestCase):
             self.assertEqual(len(rings),10)
             self.assertTrue(all(len(p['v'])==4*[6,8,10][detail] for p in rings))
             self.assertGreater(max(abs(v[0]) for v in sole['v']),max(abs(v[0]) for v in parts[0]['v']))
+    def test_refined_boot_silhouette_and_attachment(self):
+        m=runpy.run_path(str(SCRIPTS/'footwear'/'ReferenceBoot_v2_Generate.py'))
+        # Quality gates for the new last, not an aesthetic score.
+        for detail in range(3):
+            parts=m['generate'](detail,eyelets=True)
+            upper,sole=parts[:2]
+            span=lambda p,a:max(v[a] for v in p['v'])-min(v[a] for v in p['v'])
+            self.assertLess(span(sole,0)/span(sole,1),.40)
+            self.assertLess(span(sole,2),.030)
+            self.assertGreater(max(v[2] for v in upper['v']),.17)
+            self.assertAlmostEqual(min(v[2] for v in sole['v']),0.)
+            for p in parts:
+                for face in p['f']:
+                    a,b,c=(p['v'][j] for j in face[:3])
+                    self.assertGreater(m['norm'](m['cross'](m['sub'](b,a),m['sub'](c,a))),1e-12,p['name'])
+            self.assertGreater(sum(p['name']=='측면 가죽 절개' for p in parts),0)
+        # Both plain and detailed scripts use the same refined upper/sole.
+        plain=SCRIPTS/'footwear'/'ReferenceBoot_Plain_Generate.py'
+        env={}
+        exec(plain.read_text(encoding='utf-8').split('import bpy',1)[0],env)
+        for detail in range(3):
+            self.assertEqual(env['make_upper'](detail),m['make_upper'](detail))
+            self.assertEqual(env['sole'](detail),m['sole'](detail))
+
     def test_surface_sample(self):
         m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
         for detail in range(3):

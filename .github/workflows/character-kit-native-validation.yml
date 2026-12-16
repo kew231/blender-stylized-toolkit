@@ -1,0 +1,60 @@
+name: Character Kit native Blender validation
+on:
+  push:
+    branches: [ci/character-kit-native-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  blender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install official Blender 4.5.0
+        run: |
+          curl -fL --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.0-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          mkdir -p /tmp/ck-blender
+          tar -xf /tmp/blender.tar.xz -C /tmp/ck-blender --strip-components=1
+          /tmp/ck-blender/blender --version
+      - name: Native Blender API probe
+        run: |
+          cat > /tmp/ck_probe.py <<'PY'
+          import bpy
+          from mathutils import Vector, Matrix
+          from mathutils.bvhtree import BVHTree
+          v = [(0,0,0),(1,0,0),(0,1,0),(.25,.25,-.5),(.25,.25,.5),(.75,.25,-.5)]
+          t = [(0,1,2),(3,4,5)]
+          b = BVHTree.FromPolygons([Vector(x) for x in v], t, all_triangles=True, epsilon=0.)
+          pairs = {tuple(sorted(p)) for p in b.overlap(b) if p[0] != p[1]}
+          assert (0,1) in pairs, pairs
+          v = [Vector(x) for x in v]
+          for i in (3,4,5): v[i].z += 2
+          b = BVHTree.FromPolygons(v,t,all_triangles=True,epsilon=0.)
+          assert not any(i!=j for i,j in b.overlap(b))
+          ob=bpy.data.objects.new('CK API probe',None)
+          bpy.context.scene.collection.objects.link(ob)
+          ob.rotation_euler=(.2,.3,.4)
+          ob.scale=(1.1,.9,1.)
+          ob.location=(.3,.4,.5)
+          bpy.context.view_layer.update()
+          rest=ob.matrix_basis.copy()
+          ob.delta_location=(.1,.2,.3)
+          ob.delta_rotation_euler=(0.,0.,.5)
+          bpy.context.view_layer.update()
+          reconstructed=Matrix.LocRotScale(ob.location,ob.rotation_euler.to_quaternion(),ob.scale)
+          assert max(abs(rest[i][j]-reconstructed[i][j]) for i in range(4) for j in range(4))<1e-6
+          print('CK_NATIVE_API_PROBE_PASS', bpy.app.version_string, flush=True)
+          PY
+          /tmp/ck-blender/blender -b --factory-startup --python-exit-code 1 --python /tmp/ck_probe.py
+      - name: Run full package tests if supplied
+        run: |
+          if [ ! -f ci-input/character_kit/tests/blender_final_solver_smoke.py ]; then
+            echo "::notice::v0.5.x source not present; only native API probe performed."
+            exit 0
+          fi
+          cd ci-input/character_kit
+          for f in tests/blender_*_smoke.py; do
+            case "$f" in *gui*|*vroid*) continue;; esac
+            /tmp/ck-blender/blender -b --factory-startup --python-exit-code 1 --python "$f"
+          done

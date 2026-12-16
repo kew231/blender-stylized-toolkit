@@ -7,25 +7,42 @@ permissions:
   contents: read
 jobs:
   solver:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install official Blender 4.5.0
+        with:
+          persist-credentials: false
+      - name: Download verified official Blender 5.3.1
+        shell: bash
         run: |
-          curl -fL --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.0-linux-x64.tar.xz -o /tmp/blender.tar.xz
-          mkdir -p /tmp/ck-blender
-          tar -xf /tmp/blender.tar.xz -C /tmp/ck-blender --strip-components=1
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=blender-5.3.1-linux-x64.tar.xz
+          for base in https://mirror.blender.org/release/Blender5.3 https://download.blender.org/release/Blender5.3; do
+            if curl -fL --retry 1 --max-time 180 "$base/blender-5.3.1.sha256" -o checksums.txt && curl -fL --retry 1 --max-time 300 "$base/$archive" -o "$archive" && grep -F "$archive" checksums.txt | sha256sum --check --strict; then
+              mkdir -p blender
+              tar -xJf "$archive" -C blender --strip-components=1
+              blender/blender --version
+              exit 0
+            fi
+          done
+          exit 1
       - name: Exact solver native tests
-        run: /tmp/ck-blender/blender -b --factory-startup --python-exit-code 1 --python ci-native/test_solver.py
+        run: "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-native/test_solver.py
+      - name: Dense synthetic mesh stress
+        run: "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-native/test_dense.py
       - name: Full addon integration scope
         run: |
           if [ ! -f ci-input/character_kit/tests/blender_final_solver_smoke.py ]; then
             echo "::notice::Full v0.5.1 addon source not present; native solver tests only."
             exit 0
           fi
-          cd ci-input/character_kit
-          for f in tests/blender_*_smoke.py; do
-            case "$f" in *gui*|*vroid*) continue;; esac
-            /tmp/ck-blender/blender -b --factory-startup --python-exit-code 1 --python "$f"
+          for name in wizard_smoke smoothing_smoke smoke face_smoke volume_smoke release_smoke failure_smoke maintenance_smoke edit_recovery_smoke clean_copy_keys_smoke weight_seam_smoke a_pose_smoke performance_smoke eye_pivot_smoke body_chain_042_smoke final_solver_smoke auto_detail_smoke contour_detail_smoke detail_link_smoke adaptive_engine_smoke; do
+            "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python "ci-input/character_kit/tests/blender_$name.py"
           done
+          timeout 120s xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" --factory-startup --python ci-input/character_kit/tests/blender_gui_smoke.py | tee "$RUNNER_TEMP/ck-gui.log"
+          grep -q FULL_ADDON_NATIVE_GUI_DRAW_PASS "$RUNNER_TEMP/ck-gui.log"

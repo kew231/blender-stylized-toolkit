@@ -58,3 +58,7 @@ GPL-3.0-or-later (see LICENSE). Existing source attribution is retained. Externa
 ## Shape-quality revision
 
 Boot v2.4 and Hair v1.3 prioritize a slim silhouette, restrained seams, close-fitting laces and sharper hair tips. The plain boot uses the same last as the detailed boot. CI artifacts include default and fitted boot samples and multi-angle PNGs (`boots-angles.png`, `hair-angles.png`) in addition to the topology viewer. Geometry tests are not a substitute for artistic review.
+
+## Security and privacy
+
+See [SECURITY.md](SECURITY.md) for the source-only privacy policy, local index checks, safe CI artifacts, and account email guidance.

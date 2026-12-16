@@ -42,7 +42,7 @@ let key="boots",mode="wire",az=35,elev=23,zoom=1,triBuffer=null,lineBuffer=null,
 function buffer(data){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);return b}
 function load(k){key=k;const m=models[k],lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
 for(const p of m.vertices)for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],p[i]);hi[i]=Math.max(hi[i],p[i])}
-const center=lo.map((x,i)=>(x+hi[i])/2),raw=m.vertices.map(p=>sub(p,center)),radius=Math.max(...raw.map(p=>Math.hypot(...p)),1e-9),v=raw.map(p=>p.map(x=>x/radius)),tri=[],lines=[];
+const center=lo.map((x,i)=>(x+hi[i])/2),raw=m.vertices.map(p=>sub(p,center)),radius=raw.reduce((r,p)=>Math.max(r,Math.hypot(...p)),1e-9),v=raw.map(p=>p.map(x=>x/radius)),tri=[],lines=[];
 for(let j=0;j<m.triangles.length;j++){const f=m.triangles[j],color=m.triangle_colors[j];for(let k=0;k<3;k++)tri.push(...v[f[k]],...m.triangle_normals[j][k],...color)}
 for(const edge of m.edges)for(const i of edge)lines.push(...v[i],0,0,1,1,1,1);
 if(triBuffer)gl.deleteBuffer(triBuffer);if(lineBuffer)gl.deleteBuffer(lineBuffer);
@@ -67,9 +67,9 @@ el("model").onchange=e=>load(e.target.value);document.querySelectorAll("[data-mo
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{const v=b.dataset.view;if(v==="iso"){reset();return}az=v==="side"?90:0;elev=v==="top"?90:0;draw()});
 function magnify(s){zoom=Math.min(8,Math.max(.25,zoom*s));draw()}
 el("plus").onclick=()=>magnify(1.2);el("minus").onclick=()=>magnify(1/1.2);el("reset").onclick=reset;
-let drag=null;canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)};
-canvas.onpointermove=e=>{if(!drag)return;az-=(e.clientX-drag[0])*.45;elev=Math.max(-89.9,Math.min(90,elev+(e.clientY-drag[1])*.45));drag=[e.clientX,e.clientY];draw()};
-canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};canvas.addEventListener("wheel",e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001))},{passive:false});
+let drag=null;canvas.onpointerdown=e=>{if(drag)return;drag=[e.clientX,e.clientY,e.pointerId];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{if(!drag||e.pointerId!==drag[2])return;az-=(e.clientX-drag[0])*.45;elev=Math.max(-89.9,Math.min(90,elev+(e.clientY-drag[1])*.45));drag=[e.clientX,e.clientY,e.pointerId];draw()};
+canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(drag&&e.pointerId===drag[2])drag=null};canvas.addEventListener("wheel",e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001))},{passive:false});
 el("capture").onclick=()=>{canvas.toBlob(blob=>{if(!blob)return;const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=key+"-"+mode+".png";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)},"image/png")};
 new ResizeObserver(()=>draw()).observe(canvas);load(key);setMode(mode);
 if(new URLSearchParams(location.search).has("test")){load("hair");setMode("xray");setMode("solid");setMode("wire");load("boots");if(gl.getError()!==gl.NO_ERROR)throw Error("WebGL error");document.body.dataset.viewerTest="passed"}

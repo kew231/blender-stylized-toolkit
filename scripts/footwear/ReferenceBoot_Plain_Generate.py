@@ -2,7 +2,7 @@
 """Reference Boot - custom geometry traced from the supplied turnaround.
 Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
 """
-bl_info={'name':'원화 부츠 기본 외형','author':'OpenAI','version':(2,4,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
+bl_info={'name':'원화 부츠 기본 외형','author':'OpenAI','version':(2,5,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
 def add(a,b): return tuple(x+y for x,y in zip(a,b))
 def mul(a,s): return tuple(x*s for x in a)
 def mix(a,b,t): return add(mul(a,1-t),mul(b,t))
@@ -51,7 +51,8 @@ def shellpart(name,mat,rings,capbottom=False,captop=False):
     n=len(rings[0]); v=[p for r in rings for p in r]; f=stripfaces(n,len(rings))
     if capbottom:f.append(tuple(reversed(range(n))))
     if captop:f.append(tuple(range((len(rings)-1)*n,len(rings)*n)))
-    return part(name,mat,v,f)
+    p=part(name,mat,v,f);p['grid']=(n,len(rings),True)
+    return p
 def make_upper(detail):
     stations=[ring(r,detail) for r in ROWS]
     n=len(stations[0]); rr=[]
@@ -103,6 +104,64 @@ def sole(detail):
     p['f']+=cap+[tuple(3*n+i for i in reversed(f)) for f in cap]
     return [p]
 
+def part_uv(p):
+    """Unwrap the generator's structured rows; return one UV tuple per face.
+    Closed strips split at a longitudinal seam. End caps get separate islands.
+    This is a starter atlas, not a production texel-density guarantee.
+    """
+    cols,rows,cyclic=p['grid']
+    verts=p['v']; result=[]
+    side_limit=(rows-1)*(cols if cyclic else cols-1)
+    has_caps=len(p['f'])>side_limit
+    # Put the seam at the back of the upper; hide it under the heel.
+    seam=cols//2 if p['mat']=='가죽' and cyclic else 0
+    side_height=.66 if has_caps else 1.
+    for fi,face in enumerate(p['f']):
+        if fi<side_limit:
+            ids=[(i%cols-seam)%cols for i in face]
+            if cyclic and min(ids)==0 and max(ids)==cols-1:
+                ids=[cols if u==0 else u for u in ids]
+            result.append(tuple((u/(cols if cyclic else cols-1),
+                                 side_height*(i//cols)/(rows-1))
+                                for i,u in zip(face,ids)))
+        else:
+            # Sole cap faces span a shared planar footprint. Tube end caps
+            # are mapped as small regular polygons in two separate islands.
+            row=face[0]//cols
+            left=.02 if row==0 else .52
+            if p['mat']=='밑창':
+                ring=verts[row*cols:(row+1)*cols]
+                lo=[min(v[k] for v in ring) for k in (0,1)]
+                hi=[max(v[k] for v in ring) for k in (0,1)]
+                result.append(tuple((left+.46*(verts[i][0]-lo[0])/max(hi[0]-lo[0],1e-12),
+                                     .70+.28*(verts[i][1]-lo[1])/max(hi[1]-lo[1],1e-12))
+                                    for i in face))
+            else:
+                result.append(tuple((left+.23+.22*cos(2*pi*(i%cols)/cols),
+                                     .84+.14*sin(2*pi*(i%cols)/cols))
+                                    for i in face))
+    return result
+
+def atlas_uv(parts):
+    """Give the upper most space, sole its own chart, and trim separate tiles."""
+    from math import ceil
+    result=[]
+    trim=max(0,len(parts)-2)
+    cols=max(1,ceil(sqrt(trim))) if trim else 1
+    rows=max(1,ceil(trim/cols))
+    for j,p in enumerate(parts):
+        if j==0: x,y,w,h=.015,.015,.55,.97
+        elif j==1: x,y,w,h=.585,.015,.40,.31
+        else:
+            i=j-2
+            cellw=.40/cols;cellh=.64/rows
+            x=.585+(i%cols)*cellw+.003
+            y=.345+(i//cols)*cellh+.003
+            w=cellw-.006;h=cellh-.006
+        result.append([tuple((x+w*u,y+h*v) for u,v in face) for face in part_uv(p)])
+    return result
+
+
 # Blender Text Editor -> Run Script. Change parameters here if necessary.
 DETAIL = 1 # 0 low, 1 standard, 2 high
 LENGTH = 0.28
@@ -115,19 +174,25 @@ def create():
     if bpy.context.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
     parts = [make_upper(DETAIL)[1]] + sole(DETAIL)
+    for p in parts:p['v']=[anatomic(v) for v in p['v']]
+    charts=atlas_uv(parts)
     coll = bpy.data.collections.new('Reference Boot Plain')
     bpy.context.scene.collection.children.link(coll)
     origin = bpy.context.scene.cursor.location.copy()
     result = []
     factor = LENGTH / .28
     for side in (1, -1) if PAIR else (1,):
-        for p, name in zip(parts, ('Upper', 'Sole')):
+        for p, name, chart in zip(parts, ('Upper', 'Sole'), charts):
             label = 'Boot_' + name + ('.L' if side==1 else '.R')
-            verts = [(x*factor*WIDTH*side,y*factor,z*factor*HEIGHT) for x,y,z in map(anatomic,p['v'])]
+            verts = [(x*factor*WIDTH*side,y*factor,z*factor*HEIGHT) for x,y,z in p['v']]
             faces = [f if side==1 else f[::-1] for f in p['f']]
             mesh = bpy.data.meshes.new(label)
             mesh.from_pydata(verts,[],faces)
             mesh.update()
+            uv=mesh.uv_layers.new(name='BootUV')
+            for poly,coords in zip(mesh.polygons,chart):
+                if side<0:coords=coords[::-1]
+                for li,coord in zip(poly.loop_indices,coords):uv.data[li].uv=coord
             obj = bpy.data.objects.new(label,mesh)
             coll.objects.link(obj)
             obj.location = origin

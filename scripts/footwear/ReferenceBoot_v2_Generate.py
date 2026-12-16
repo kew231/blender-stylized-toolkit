@@ -2,8 +2,8 @@
 """Reference Boot - custom geometry traced from the supplied turnaround.
 Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
 """
-from math import cos, pi, sin, sqrt
-bl_info={'name':'원화 맞춤 부츠 2.4','author':'OpenAI','version':(2,4,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
+from math import cos, pi, sin, sqrt, isfinite
+bl_info={'name':'원화 맞춤 부츠 2.5','author':'OpenAI','version':(2,5,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
 def add(a,b): return tuple(x+y for x,y in zip(a,b))
 def sub(a,b): return tuple(x-y for x,y in zip(a,b))
 def mul(a,s): return tuple(x*s for x in a)
@@ -57,7 +57,8 @@ def shellpart(name,mat,rings,capbottom=False,captop=False):
     n=len(rings[0]); v=[p for r in rings for p in r]; f=stripfaces(n,len(rings))
     if capbottom:f.append(tuple(reversed(range(n))))
     if captop:f.append(tuple(range((len(rings)-1)*n,len(rings)*n)))
-    return part(name,mat,v,f)
+    p=part(name,mat,v,f);p['grid']=(n,len(rings),True)
+    return p
 def make_upper(detail):
     stations=[ring(r,detail) for r in ROWS]
     n=len(stations[0]); rr=[]
@@ -108,6 +109,64 @@ def sole(detail):
     cap=[(0,n-1,1)]+[(i,n-i,n-i-1,i+1) for i in range(1,h-1)]+[(h-1,h+1,h)]
     p['f']+=cap+[tuple(3*n+i for i in reversed(f)) for f in cap]
     return [p]
+
+def part_uv(p):
+    """Unwrap the generator's structured rows; return one UV tuple per face.
+    Closed strips split at a longitudinal seam. End caps get separate islands.
+    This is a starter atlas, not a production texel-density guarantee.
+    """
+    cols,rows,cyclic=p['grid']
+    verts=p['v']; result=[]
+    side_limit=(rows-1)*(cols if cyclic else cols-1)
+    has_caps=len(p['f'])>side_limit
+    # Put the seam at the back of the upper; hide it under the heel.
+    seam=cols//2 if p['mat']=='가죽' and cyclic else 0
+    side_height=.66 if has_caps else 1.
+    for fi,face in enumerate(p['f']):
+        if fi<side_limit:
+            ids=[(i%cols-seam)%cols for i in face]
+            if cyclic and min(ids)==0 and max(ids)==cols-1:
+                ids=[cols if u==0 else u for u in ids]
+            result.append(tuple((u/(cols if cyclic else cols-1),
+                                 side_height*(i//cols)/(rows-1))
+                                for i,u in zip(face,ids)))
+        else:
+            # Sole cap faces span a shared planar footprint. Tube end caps
+            # are mapped as small regular polygons in two separate islands.
+            row=face[0]//cols
+            left=.02 if row==0 else .52
+            if p['mat']=='밑창':
+                ring=verts[row*cols:(row+1)*cols]
+                lo=[min(v[k] for v in ring) for k in (0,1)]
+                hi=[max(v[k] for v in ring) for k in (0,1)]
+                result.append(tuple((left+.46*(verts[i][0]-lo[0])/max(hi[0]-lo[0],1e-12),
+                                     .70+.28*(verts[i][1]-lo[1])/max(hi[1]-lo[1],1e-12))
+                                    for i in face))
+            else:
+                result.append(tuple((left+.23+.22*cos(2*pi*(i%cols)/cols),
+                                     .84+.14*sin(2*pi*(i%cols)/cols))
+                                    for i in face))
+    return result
+
+def atlas_uv(parts):
+    """Give the upper most space, sole its own chart, and trim separate tiles."""
+    from math import ceil
+    result=[]
+    trim=max(0,len(parts)-2)
+    cols=max(1,ceil(sqrt(trim))) if trim else 1
+    rows=max(1,ceil(trim/cols))
+    for j,p in enumerate(parts):
+        if j==0: x,y,w,h=.015,.015,.55,.97
+        elif j==1: x,y,w,h=.585,.015,.40,.31
+        else:
+            i=j-2
+            cellw=.40/cols;cellh=.64/rows
+            x=.585+(i%cols)*cellw+.003
+            y=.345+(i//cols)*cellh+.003
+            w=cellw-.006;h=cellh-.006
+        result.append([tuple((x+w*u,y+h*v) for u,v in face) for face in part_uv(p)])
+    return result
+
 # Surface sampler: use exact triangle interpolation of the loft grid.
 class Surface:
     def __init__(self,rr): self.rr=rr;self.n=len(rr[0]);self.vscale=(len(rr)-1)/(len(ROWS)-1)
@@ -145,7 +204,8 @@ def panel_strip(name,mat,s,sections,offset,across=2):
     faces=[(j*w+k,j*w+k+1,(j+1)*w+k+1,(j+1)*w+k) for j in range(len(sections)-1) for k in range(across)]
     # Normal points outward for increasing u then v; heel band reverses.
     if sections[0][0]==sections[0][2]:faces=[tuple(reversed(f)) for f in faces]
-    return part(name,mat,verts,faces)
+    p=part(name,mat,verts,faces);p['grid']=(w,len(sections),False)
+    return p
 def ribbon(name,mat,points,normals,width,section=4,thick=.0011):
     vv=[]; ff=[]
     for i,p in enumerate(points):
@@ -162,7 +222,8 @@ def ribbon(name,mat,points,normals,width,section=4,thick=.0011):
         for j in range(1 if section==2 else section):ff.append((i*section+j,i*section+(j+1)%section,(i+1)*section+(j+1)%section,(i+1)*section+j))
     if section>2:ff.extend([tuple(reversed(range(section))),tuple(range((len(points)-1)*section,len(points)*section))])
     else:ff=[tuple(reversed(f)) for f in ff]
-    return part(name,mat,vv,ff)
+    p=part(name,mat,vv,ff);p['grid']=(section,len(points),section>2)
+    return p
 def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=True,panels=True,
              toe_width=1., cuff_width=1., sole_height=1., lace_width=1.,
              lace_style='CROSS'):
@@ -237,7 +298,8 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=True,panels=Tru
                     # A small raised metal ring; open underside saves hidden faces.
                     for rad, lift in ((.0027,0),(.0025,.00065),(.0015,.00065),(.0014,0)):
                         vv.extend([add(add(p,mul(no,lift)),add(mul(a,rad*cos(2*pi*i/count)),mul(b,rad*sin(2*pi*i/count)))) for i in range(count)])
-                    parts.append(part('작은 아일렛','아일렛',vv,stripfaces(count,4)))
+                    eye=part('작은 아일렛','아일렛',vv,stripfaces(count,4));eye['grid']=(count,4,True)
+                    parts.append(eye)
     if seams:
         us=[-n*.17+n*.34*i/8 for i in range(9)];v=2.12
         samples = [s.sample(u, v+.12*abs(u)/(n*.17), .0007) for u in us]
@@ -278,40 +340,46 @@ if bpy:
         return m
     def build(context,detail=1,lace_rows=5,laces=True,eyelets=False,seams=True,panels=True,length=.28,width=1.,height=1.,spacing=.205,pair=True,combine=False,
               toe_width=1.,cuff_width=1.,sole_height=1.,lace_width=1.,lace_style='CROSS'):
-        if not (length>0 and width>0 and height>0 and spacing>=0):
+        if not all(map(isfinite,(length,width,height,spacing))) or not (length>0 and width>0 and height>0 and spacing>=0):
             raise ValueError('Invalid boot dimensions')
         geometry=generate(detail,lace_rows,laces,eyelets,seams,panels,
                           toe_width,cuff_width,sole_height,lace_width,lace_style)
+        charts=atlas_uv(geometry)
         factor=length/.28
         coll=bpy.data.collections.new('원화 맞춤 부츠');context.scene.collection.children.link(coll)
         cursor=context.scene.cursor.location.copy();created=[]
         for side in (1, -1) if pair else (1,):
-            vv, ff, keys = [], [], []
+            vv, ff, keys, uvs = [], [], [], []
             shift = spacing / 2 * side if pair else 0
             pivot = cursor.copy()
             pivot.x += shift
-            for p in geometry:
+            for p,chart in zip(geometry,charts):
                 xx = [(x * factor * width * side, y * factor,
                        z * factor * height) for x, y, z in p['v']]
                 fs = [tuple(reversed(f)) for f in p['f']] if side < 0 else p['f']
+                face_uv=[tuple(reversed(f)) for f in chart] if side<0 else chart
                 part_keys = [p['mat']] * len(fs)
                 if combine:
                     offset = len(vv)
                     vv.extend(xx)
                     ff.extend(tuple(i + offset for i in f) for f in fs)
                     keys.extend(part_keys)
+                    uvs.extend(face_uv)
                 else:
                     ob = mesh_object(coll, p['name'] + ('.L' if side > 0 else '.R'),
-                                     xx, fs, part_keys, pivot)
+                                     xx, fs, part_keys, pivot, face_uv)
                     created.append(ob)
-            if combine:created.append(mesh_object(coll,'부츠'+('.L' if side>0 else '.R'),vv,ff,keys,pivot))
+            if combine:created.append(mesh_object(coll,'부츠'+('.L' if side>0 else '.R'),vv,ff,keys,pivot,uvs))
         for ob in list(context.selected_objects):ob.select_set(False)
         for ob in created:ob.select_set(True)
         if created:context.view_layer.objects.active=created[0]
         return created
-    def mesh_object(coll,name,verts,faces,keys,cursor):
+    def mesh_object(coll,name,verts,faces,keys,cursor,uvs):
         mesh=bpy.data.meshes.new(name);mesh.from_pydata(verts,[],faces);mesh.update()
         ob=bpy.data.objects.new(name,mesh);coll.objects.link(ob);ob.location=cursor
+        layer=mesh.uv_layers.new(name='BootUV')
+        for poly,coords in zip(mesh.polygons,uvs):
+            for li,uv_coord in zip(poly.loop_indices,coords):layer.data[li].uv=uv_coord
         unique = list(dict.fromkeys(keys))
         material_indices = {key: index for index, key in enumerate(unique)}
         smooth_materials = {'가죽', '혀', '끈 덧댐', '뒤꿈치 패널', '끈'}
@@ -366,7 +434,7 @@ if bpy:
             obs=build(context,int(self.quality),self.rows,self.laces,self.eyelets,self.seams,self.panels,self.length,self.width,self.height,self.spacing,self.pair,self.combine,self.toe_width,self.cuff_width,self.sole_height,self.lace_width,self.lace_style)
             self.report({'INFO'},f'생성 완료: {len(obs)}개 오브젝트');return {'FINISHED'}
     class REFBOOT2_PT_panel(bpy.types.Panel):
-        bl_label='원화 맞춤 부츠 2.4';bl_idname='REFBOOT2_PT_panel';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='원화 부츠'
+        bl_label='원화 맞춤 부츠 2.5';bl_idname='REFBOOT2_PT_panel';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='원화 부츠'
         def draw(self,context):
             self.layout.label(text='삼면도 맞춤 전용 모델')
             self.layout.operator('mesh.reference_boot_v2_build',icon='MESH_CUBE')

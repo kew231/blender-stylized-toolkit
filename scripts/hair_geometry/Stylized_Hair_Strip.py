@@ -3,7 +3,7 @@
 from math import sqrt, isfinite, sin, cos, radians
 
 bl_info = {
-    'name': 'Stylized Hair Strip', 'author': 'OpenAI', 'version': (1, 3, 0),
+    'name': 'Stylized Hair Strip', 'author': 'OpenAI', 'version': (1, 4, 0),
     'blender': (3, 6, 0), 'location': 'View3D > N > Hair Strip',
     'category': 'Mesh', 'description': 'Build a tapered hair strip from selected guide edges',
 }
@@ -89,8 +89,15 @@ def generate(points, segments=16, across=4, root_width=.035, tip_width=.001,
         raise ValueError('Invalid width, roundness or thickness')
     if profile not in ('BLADE','ROUND'):
         raise ValueError('Invalid cross-section profile')
+    reference_normal=tuple(map(float,reference_normal))
+    if len(reference_normal)!=3 or not all(map(isfinite,reference_normal)):
+        raise ValueError('Reference normal must be a finite 3D direction')
     reference_normal=unit(reference_normal)
     path=resample(smooth_guide(points,smoothness),segments)
+    if any(length(sub(b,a))<1e-8 for a,b in zip(path,path[1:])):
+        raise ValueError('Guide doubles back or collapses at this resolution')
+    if any(dot(unit(sub(b,a)),unit(sub(c,b)))<-.9999 for a,b,c in zip(path,path[1:],path[2:])):
+        raise ValueError('Guide reverses direction; split it into separate strands')
     verts=[];normals=[];depths=[];uv=[];faces=[];side=None;rows=[]
     for i,p in enumerate(path):
         tangent=unit(sub(path[min(i+1,segments)],path[max(i-1,0)]))
@@ -169,8 +176,8 @@ except ImportError:
     bpy=None
 
 if bpy:
-    def build(context, points, matrix=None, **params):
-        verts,faces,uvs=generate(points,**params)
+    def build(context, points, matrix=None, *, _geometry=None, **params):
+        verts,faces,uvs=_geometry if _geometry is not None else generate(points,**params)
         mesh=bpy.data.meshes.new('Hair Strip')
         mesh.from_pydata(verts,[],faces)
         mesh.update()
@@ -224,12 +231,12 @@ if bpy:
                     tip_width=self.tip_width,roundness=self.roundness,thickness=self.thickness,
                     smoothness=self.smoothness,taper_power=self.taper_power,adaptive=self.adaptive,twist=self.twist,profile=self.profile,
                     reference_normal={'X':(1,0,0),'Y':(0,1,0),'Z':(0,0,1)}[self.axis])
-                generate(points,**params) # Validate before leaving edit mode.
+                geometry=generate(points,**params) # Validate before leaving edit mode.
             except ValueError as exc:
                 self.report({'ERROR'},str(exc));return {'CANCELLED'}
             matrix=source.matrix_world.copy()
             bpy.ops.object.mode_set(mode='OBJECT')
-            build(context,points,matrix,**params)
+            build(context,points,matrix,_geometry=geometry,**params)
             return {'FINISHED'}
 
     class HAIRSTRIP_PT_panel(bpy.types.Panel):

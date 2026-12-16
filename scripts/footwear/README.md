@@ -16,3 +16,7 @@ Open the desired script in Blender's Text Editor, save a backup of your project,
 ## v2.4 shape update
 
 Both generators now use the same low, elongated vamp, narrower waist/heel, slightly asymmetric forefoot, thinner outsole and toe spring. The detailed generator adds lower-profile fitted laces and restrained leather seams. The plain generator shares the shape but omits decorations. Use `boots-angles.png` for front, side and top inspection; `boots-fitted.blend` preserves the adjustable-fit sample. These are editable template meshes, not production-certified footwear.
+
+## v2.5 starter UV atlas
+
+Both generators produce `BootUV`. The upper unwraps at the rear, sole caps occupy separate planar islands, and details have individual tiles. Left/right UV layouts intentionally overlap across the two objects so a pair can share a texture. Chart packing is basic: review distortion and texel density before shipping.

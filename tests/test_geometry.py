@@ -93,6 +93,25 @@ class TestScripts(unittest.TestCase):
             self.assertEqual(env['make_upper'](detail),m['make_upper'](detail))
             self.assertEqual(env['sole'](detail),m['sole'](detail))
 
+    def test_boot_uv_atlas(self):
+        m=runpy.run_path(str(SCRIPTS/'footwear'/'ReferenceBoot_v2_Generate.py'))
+        for detail,eyelets,panels in itertools.product(range(3),(False,True),(False,True)):
+            parts=m['generate'](detail=detail,eyelets=eyelets,panels=panels)
+            charts=m['atlas_uv'](parts)
+            self.assertEqual(len(charts),len(parts))
+            bounds=[]
+            for p,chart in zip(parts,charts):
+                self.assertEqual(len(chart),len(p['f']))
+                pts=[uv for face in chart for uv in face]
+                bounds.append((min(u for u,v in pts),min(v for u,v in pts),max(u for u,v in pts),max(v for u,v in pts)))
+                for face,coords in zip(p['f'],chart):
+                    self.assertEqual(len(face),len(coords))
+                    self.assertTrue(all(0<=u<=1 and 0<=v<=1 for u,v in coords))
+                    area=abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(coords,coords[1:]+coords[:1])))
+                    self.assertGreater(area,1e-12,p['name'])
+            for a,b in itertools.combinations(bounds,2):
+                self.assertTrue(a[2]<=b[0] or b[2]<=a[0] or a[3]<=b[1] or b[3]<=a[1])
+
     def test_surface_sample(self):
         m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
         for detail in range(3):

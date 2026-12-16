@@ -76,6 +76,13 @@ class HairGeometry(unittest.TestCase):
         with self.assertRaises(ValueError):
             M['generate'](path,profile='invalid')
 
+    def test_invalid_reference_and_reversal(self):
+        for normal in ((0,0,0),(0,1),(float('nan'),0,1)):
+            with self.assertRaises(ValueError):
+                M['generate']([(0,0,0),(0,1,0)],reference_normal=normal)
+        with self.assertRaises(ValueError):
+            M['generate']([(0,0,0),(0,1,0),(0,0,0)],segments=12,smoothness=0)
+
     def test_invalid(self):
         for kwargs in ({'segments':0},{'across':1},{'tip_width':0},{'roundness':2},{'thickness':.1}):
             with self.assertRaises(ValueError): M['generate']([(0,0,0),(0,1,0)],**kwargs)

@@ -1,3 +1,6 @@
+# v0.9.0 RC — proportions, face profiles, explicit eyelid rim compensation
+Body length is exported as a standard relative Shape Key at value 0; confirmed upright ankle/knee/pelvis/neck/shoulder landmarks and two ARM_CHAIN shoulders are required. This is not a new skeletal rig; ordinary shape key and part tracking limitations apply. Face profiles combine eligible numeric actions transactionally. Eye rim compensation is opt-in, neutral registration of 6–256 selected rim points separate from socket anchors; bounded sphere-relative gap restoration, not true collision detection. Modifier/shape-key eyes are refused. Manual weights, protection, socket anchors and neutral geometry are retained. Correction is skipped with active ordinary shape keys or physical-volume mode. Repeated BVH queries cache two coordinate-identical results.
+
 Bust support: set the head-region fraction to exclude neck/shoulders before registering a head-only mesh (default 1.0 preserves legacy). Facial quality mode enables regional contact recovery and polishes after contact repair; it does not alter manual weights.
 
 # v0.8.0 RC — multi-model quality refinement

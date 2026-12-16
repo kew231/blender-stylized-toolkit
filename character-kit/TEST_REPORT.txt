@@ -1,3 +1,5 @@
+v0.9.0 RC: explicit eyelid rim compensation, longitudinal shape keys, numeric face profiles and BVH reuse. Current validation only in new CI logs; older reports below.
+
 v0.8.0 RC: new optional face boundary polish and head-only numeric reference; multi-model verification is separate. Older reports follow.
 
 v0.7.0 RC: numeric landmark controls and quintic transitions. Current verification is in CI; older history below is not this release's validation.

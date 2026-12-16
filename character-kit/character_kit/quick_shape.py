@@ -70,3 +70,20 @@ def targets(base,controls,currents,plane,front,action,value,area=False,head_only
         out[k]=m
     if mode=='PAIR' and np.prod([np.asarray(controls[k]['rest'])[0,3]-plane for k in ids])>=0:raise ValueError('pair must span centerline')
     return out
+
+# Deterministic landmark templates, not AI-generated anatomy. Values are
+# deliberately moderate, with explicit strength and per-channel semantics.
+PROFILES={
+ 'ANGULAR':('각진 인상',{'JAW_WIDTH':4,'CHIN_LENGTH':3,'CHEEK_WIDTH':3,'EYE_HEIGHT':-8,'BROW_HEIGHT':-2,'NOSE_PROJECTION':3}),
+ 'SOFT':('부드러운 인상',{'JAW_WIDTH':-4,'CHIN_LENGTH':-3,'CHEEK_WIDTH':1,'EYE_HEIGHT':10,'MOUTH_WIDTH':2,'NOSE_PROJECTION':-2}),
+ 'STYLIZED':('만화풍 인상',{'EYE_WIDTH':25,'EYE_HEIGHT':22,'EYE_SPACING':2,'JAW_WIDTH':-5,'CHIN_LENGTH':-3,'NOSE_PROJECTION':-3,'MOUTH_WIDTH':-2}),
+}
+def profile_targets(base,controls,currents,plane,front,profile,strength,head_only=False,bust_fraction=1.):
+    if profile not in PROFILES or not np.isfinite(strength) or not 0<=strength<=1.:raise ValueError('invalid profile')
+    result={};m=dict(currents);applied=[]
+    for action,value in PROFILES[profile][1].items():
+        if not eligible(controls,action):continue
+        patch=targets(base,controls,m,plane,front,action,value*strength,False,head_only,bust_fraction)
+        m.update(patch);result.update(patch);applied.append(action)
+    if len(applied)<3:raise ValueError('confirm at least three eligible facial controls')
+    return result,applied

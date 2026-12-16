@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Consolidate the bilingual repository documentation and keep the existing per-tool guides and regression tests.
+
 - Boot 2.5.0: structured starter UV atlas on both boot scripts; separate upper, sole caps, and trim charts, with matching left/right layouts. Validate UV areas and chart bounds, reject non-finite dimensions.
 - Hair 1.4.0: reject non-finite reference directions and collapsed/reversing guides; reuse validated geometry in the operator.
 - Viewer: avoid large spread-argument calls and handle pointer capture consistently. Add runtime UV checks.
@@ -39,4 +41,4 @@
 - Expand geometry tests to 144 detailed-boot configurations and add invalid-input and mocked hair-material regression checks.
 - Clarify setup behavior and validation limitations in both READMEs.
 
-Blender runtime and VRM export remain untested; the checks run in standalone Python.
+Historical entries above describe the verification available at the time. Current headless Blender results are reported by Actions; VRM export remains unverified.

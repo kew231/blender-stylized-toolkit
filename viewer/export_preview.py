@@ -103,8 +103,8 @@ def raster(model,az,el,wire,w=800,h=600):
 
 def main():
     for key,filename,label,az,el in (
-        ("boots","boots.blend","Boot generator v2.3.0",35,23),
-        ("hair","hair-strips.blend","Hair strips v1.2.0",25,70),
+        ("boots","boots.blend","Boot generator v2.4.0",35,23),
+        ("hair","hair-strips.blend","Hair strips v1.3.0",25,70),
     ):
         model=extract(filename,label,az,el)
         MODELS[key]=model
@@ -113,6 +113,10 @@ def main():
         wire=raster(model,az,el,True)
         divider=np.full((solid.shape[0],8,3),[74,77,83],dtype=np.uint8)
         png(OUT/(key+"-preview.png"),np.concatenate((solid,divider,wire),axis=1))
+        # Inspect the exact mesh from front, side and above, not just the
+        # flattering three-quarter angle. Keep the same light and scale.
+        angles=[raster(model,a,e,False,w=600,h=450) for a,e in ((0,0),(90,0),(0,90))]
+        png(OUT/(key+"-angles.png"),np.concatenate(angles,axis=1))
         # Exact source .blend is included; GLB is a convenient triangulated interchange.
         bpy.ops.object.select_all(action="DESELECT")
         for obj in bpy.context.scene.objects:

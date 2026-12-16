@@ -3,7 +3,7 @@
 Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
 """
 from math import cos, pi, sin, sqrt
-bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,1,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
+bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,2,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
 def add(a,b): return tuple(x+y for x,y in zip(a,b))
 def sub(a,b): return tuple(x-y for x,y in zip(a,b))
 def mul(a,s): return tuple(x*s for x in a)
@@ -26,6 +26,11 @@ ROWS=[BASE,
 [(0,.025,.163),(.016,.027,.162),(.027,.034,.160),(.033,.045,.158),(.035,.059,.157),(.035,.074,.157),(.034,.088,.156),(.032,.101,.155),(.027,.114,.154),(.016,.125,.154),(0,.131,.154)]
 ]
 PALETTE={'가죽':(.35,.38,.42),'밑창':(.18,.19,.21),'굽':(.18,.19,.21),'안감':(.19,.21,.24),'혀':(.29,.31,.34),'끈 덧댐':(.32,.35,.39),'뒤꿈치 패널':(.20,.22,.25),'끈':(.13,.14,.16),'아일렛':(.58,.59,.60),'절개선':(.23,.25,.28)}
+def cubic(a,b,c,d,t):
+    # Catmull-Rom midpoint / profile, retaining every original station.
+    return tuple(.5*((2*y)+(-x+z)*t+(2*x-5*y+4*z-w)*t*t+
+                     (-x+3*y-3*z+w)*t*t*t) for x,y,z,w in zip(a,b,c,d))
+
 def ring(row, detail):
     """Mirror a half-ring and resample at one of three mesh densities."""
     if detail not in (0, 1, 2):
@@ -35,8 +40,9 @@ def ring(row, detail):
         return full[::2]
     if detail == 1:
         return full
-    return [p for i, a in enumerate(full)
-            for p in (a, mix(a, full[(i + 1) % len(full)], .5))]
+    n=len(full)
+    return [p for i,a in enumerate(full)
+            for p in (a,cubic(full[(i-1)%n],a,full[(i+1)%n],full[(i+2)%n],.5))]
 def part(name,mat,v,f): return {'name':name,'mat':mat,'v':v,'f':f}
 def stripfaces(n,rows): return [(j*n+i,j*n+(i+1)%n,(j+1)*n+(i+1)%n,(j+1)*n+i) for j in range(rows-1) for i in range(n)]
 def shellpart(name,mat,rings,capbottom=False,captop=False):
@@ -45,10 +51,22 @@ def shellpart(name,mat,rings,capbottom=False,captop=False):
     if captop:f.append(tuple(range((len(rings)-1)*n,len(rings)*n)))
     return part(name,mat,v,f)
 def make_upper(detail):
-    rr=[ring(r,detail) for r in ROWS]; n=len(rr[0]); cuff=rr[-1]; cy=sum(p[1] for p in cuff)/n
+    stations=[ring(r,detail) for r in ROWS]
+    n=len(stations[0]); rr=[]
+    subdivisions=(1,2,3)[detail]
+    for i in range(len(stations)-1):
+        for step in range(subdivisions):
+            t=step/subdivisions
+            rr.append([cubic(stations[max(0,i-1)][j],stations[i][j],
+                             stations[i+1][j],stations[min(len(stations)-1,i+2)][j],t)
+                       for j in range(n)] if step else stations[i])
+    rr.append(stations[-1])
+    cuff=rr[-1];cy=sum(p[1] for p in cuff)/n
+    # Rounded cuff lip and inner wall, without a bulky extra collar.
+    lip=[(x*.96,cy+(y-cy)*.96,z+.0012) for x,y,z in cuff]
     inner=[(x*.88,cy+(y-cy)*.89,z-.0015) for x,y,z in cuff]
     low=[(x*.99,y,z-.024) for x,y,z in inner]
-    p=shellpart('외피 및 입구 안감','가죽',rr+[inner,low])
+    p=shellpart('외피 및 입구 안감','가죽',rr+[lip,inner,low])
     return rr,p
 def sole(detail):
     # Single connected outsole. Insert transverse stations around the arch
@@ -69,18 +87,19 @@ def sole(detail):
     top=[(x*1.045,y*1.012,z+.0005) for x,y,z in r]
     lower=[(x*1.052,y*1.014,arch(y)+.003) for x,y,z in r]
     bottom=[(x*1.028,y*1.008,arch(y)) for x,y,z in r]
-    p=shellpart('일체형 고무창 · 아치 홈','밑창',[bottom,lower,top])
+    shoulder=[(x*1.052,y*1.014,z-.002) for x,y,z in r]
+    p=shellpart('일체형 고무창 · 아치 홈','밑창',[bottom,lower,shoulder,top])
     # Pair the two sides longitudinally for quad caps. Only toe/heel tips
     # need triangles. Symmetry ensures the bottom cap follows the arch.
     h=n//2
     cap=[(0,n-1,1)]+[(i,n-i,n-i-1,i+1) for i in range(1,h-1)]+[(h-1,h+1,h)]
-    p['f']+=cap+[tuple(2*n+i for i in reversed(f)) for f in cap]
+    p['f']+=cap+[tuple(3*n+i for i in reversed(f)) for f in cap]
     return [p]
 # Surface sampler: use exact triangle interpolation of the loft grid.
 class Surface:
-    def __init__(self,rr): self.rr=rr;self.n=len(rr[0])
+    def __init__(self,rr): self.rr=rr;self.n=len(rr[0]);self.vscale=(len(rr)-1)/(len(ROWS)-1)
     def p(self,u,v):
-        n=self.n; u=u%n; i=int(u); a=u-i; v=max(0,min(len(self.rr)-1-1e-8,v)); j=int(v); b=v-j
+        n=self.n; u=u%n; i=int(u); a=u-i; v=max(0,min(len(self.rr)-1-1e-8,v*self.vscale)); j=int(v); b=v-j
         A=self.rr[j][i]; B=self.rr[j][(i+1)%n]; C=self.rr[j+1][(i+1)%n]; D=self.rr[j+1][i]
         if b<=a:return add(A,add(mul(sub(B,A),a-b),mul(sub(C,A),b)))
         return add(A,add(mul(sub(C,A),a),mul(sub(D,A),b-a)))
@@ -153,15 +172,15 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
     s = Surface(rr)
     parts = [upper] + sole(detail)
     vstart=3.08;vend=4.83
-    def halfwidth(v):return .0165-(v-vstart)/(vend-vstart)*.0015
+    def halfwidth(v):return .019-(v-vstart)/(vend-vstart)*.002
     if panels:
-        vs=[2.85,3.,3.25,3.5,3.75,4.,4.25,4.5,4.75,4.98]
+        vs=[2.85+(4.98-2.85)*i/([10,16,24][detail]) for i in range([10,16,24][detail]+1)]
         def front_panel(name,mat,lo,hi,offset):
             secs=[(s.front_u(lo*halfwidth(v),v),v,s.front_u(hi*halfwidth(v),v),v) for v in vs]
-            return panel_strip(name,mat,s,secs,offset,2 if lo<0<hi else 1)
-        parts.append(front_panel('혀','혀',-1,1,.0019))
-        parts.append(front_panel('끈 덧댐.L','끈 덧댐',.88,1.52,.0026))
-        parts.append(front_panel('끈 덧댐.R','끈 덧댐',-1.52,-.88,.0026))
+            return panel_strip(name,mat,s,secs,offset,([4,6,8][detail] if lo<0<hi else [2,3,4][detail]))
+        parts.append(front_panel('혀','혀',-1,1,.0030))
+        parts.append(front_panel('끈 덧댐.L','끈 덧댐',.88,1.52,.0040))
+        parts.append(front_panel('끈 덧댐.R','끈 덧댐',-1.52,-.88,.0040))
         # A fine U-shaped heel seam instead of a raised, bulky heel overlay.
         steps=n if detail>0 else 12
         us=[n*(.26+.48*i/steps) for i in range(steps+1)]
@@ -172,13 +191,13 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
     if laces:
         vs=[vstart+(vend-vstart)*i/(lace_rows-1) for i in range(lace_rows)]
         def lace(x0,v0,x1,v1,raised,label):
-            steps=[4,8,12][detail];ps=[];ns=[]
+            steps=[6,12,16][detail];ps=[];ns=[]
             for i in range(steps+1):
                 t=i/steps;v=v0+(v1-v0)*t;x=x0+(x1-x0)*t;u=s.front_u(x,v)
-                point, normal = s.sample(u, v, .0048 + raised * sin(pi*t)**2)
+                point, normal = s.sample(u, v, .0068 + raised * sin(pi*t)**2)
                 ps.append(point)
                 ns.append(normal)
-            parts.append(ribbon(label,'끈',ps,ns,.0032*lace_width,2 if detail<2 else 4,.0011))
+            parts.append(ribbon(label,'끈',ps,ns,.0038*lace_width,[2,4,6][detail],.0022))
         lace(-halfwidth(vs[0]),vs[0],halfwidth(vs[0]),vs[0],0,'하단 가로끈')
         if lace_style == 'CROSS':
             for i in range(lace_rows-1):
@@ -189,13 +208,13 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
         if eyelets:
             for v in vs:
                 for sign in [-1,1]:
-                    u = s.front_u(sign*halfwidth(v)*1.10, v)
-                    p, no = s.sample(u, v, .0031)
+                    u = s.front_u(sign*halfwidth(v), v)
+                    p, no = s.sample(u, v, .0058)
                     a = unit(cross(no, (0, 0, 1)))
                     b = unit(cross(no, a))
                     vv = []
-                    count = 6 if detail < 2 else 8
-                    for rad in [.0022,.00135]:vv.extend([add(p,add(mul(a,rad*cos(2*pi*i/count)),mul(b,rad*sin(2*pi*i/count)))) for i in range(count)])
+                    count = [6,8,12][detail]
+                    for rad in [.0028,.0015]:vv.extend([add(p,add(mul(a,rad*cos(2*pi*i/count)),mul(b,rad*sin(2*pi*i/count)))) for i in range(count)])
                     parts.append(part('작은 아일렛','아일렛',vv,[(i,(i+1)%count,count+(i+1)%count,count+i) for i in range(count)]))
     if seams:
         us=[-n*.17+n*.34*i/8 for i in range(9)];v=2.12
@@ -279,7 +298,7 @@ if bpy:
         return ob
     class REFBOOT2_OT_build(bpy.types.Operator):
         bl_idname='mesh.reference_boot_v2_build';bl_label='원화 부츠 생성';bl_options={'REGISTER','UNDO'}
-        quality:EnumProperty(name='폴리곤 밀도',items=[('0','저폴리','둘레 10점 / 쿼드 외피'),('1','성인 워커 기본','둘레 20점 / 쿼드 외피 / 평면 끈'),('2','정밀','둘레 40점 / 입체 끈')],default='1')
+        quality:EnumProperty(name='폴리곤 밀도',items=[('0','저폴리','둘레 10점 / 쿼드 외피'),('1','성인 워커 기본','둘레 20점 / 곡면 외피 / 입체 끈'),('2','정밀','둘레 40점 / 입체 끈')],default='1')
         length:FloatProperty(name='신발 길이 (m)',default=.28,min=.03,max=10,unit='NONE')
         width:FloatProperty(name='너비 배율',default=1,min=.4,max=2.5)
         height:FloatProperty(name='높이 배율',default=1,min=.4,max=2.5)

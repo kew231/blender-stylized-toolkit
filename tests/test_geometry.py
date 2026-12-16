@@ -44,6 +44,19 @@ class TestScripts(unittest.TestCase):
         for params in ({'toe_width':0},{'lace_style':'bad'},{'sole_height':2}):
             with self.assertRaises(ValueError):m['generate'](**params)
 
+    def test_refined_surface(self):
+        m=runpy.run_path(str(SCRIPTS/'footwear'/'ReferenceBoot_v2_Generate.py'))
+        for detail,steps in enumerate((1,2,3)):
+            rings,upper=m['make_upper'](detail)
+            self.assertEqual(len(rings),5*steps+1)
+            surface=m['Surface'](rings)
+            for i in range(5):
+                self.assertEqual(surface.p(0,i),rings[i*steps][0])
+            self.assertTrue(all(len(f)==4 for f in upper['f']))
+            parts=m['generate'](detail,eyelets=True,lace_style='BAR')
+            self.check_parts(parts)
+            self.assertEqual(sum(p['mat']=='아일렛' for p in parts),10)
+
     def test_surface_sample(self):
         m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
         for detail in range(3):

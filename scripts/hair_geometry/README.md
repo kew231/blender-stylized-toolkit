@@ -4,6 +4,6 @@ Install the Python file as a legacy add-on where supported, or run it once in Bl
 
 - Root: active endpoint if selected last, otherwise lowest vertex index; Reverse swaps ends.
 - Set longitudinal and width subdivisions independently, root/tip width, roundness and front reference axis. Use zero thickness to omit the rear; positive thickness closes the strip.
-- The guide is sampled by arc length, with exact root/tip center positions in the front surface when the width subdivision count is even. Guide corners are approximated by the sampled polyline. No automatic scalp fitting, collision detection, or multi-strand styling.
-- HairUV maps the front strip over 0–1. Rear UV overlaps the front; side UV is degenerate, so closed shells require additional UV work.
+- The guide is sampled by arc length, with exact root/tip center positions in the front surface when the width subdivision count is even. Guide corners can be rounded with Guide smoothness (0 keeps the polyline); Taper profile adjusts how quickly the strand narrows. No automatic scalp fitting, collision detection, or multi-strand styling.
+- HairUV maps the front strip over 0–1. Closed strips pack front, rear and perimeter into separate UV islands; texel density may still need manual adjustment.
 - Widths are source-local units; apply scale on a copy before creating a guide if needed. Extreme bends may self-intersect. MToon material assignment is a separate optional tool.

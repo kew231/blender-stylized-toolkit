@@ -96,7 +96,7 @@ try:
     assert strip.data.uv_layers.get("HairUV") is not None
     assert len(source.data.vertices)==3 and len(source.data.edges)==2
     closed=strand["build"](bpy.context,[(.08,0,0),(.08,.1,0),(.12,.2,0)],
-                          segments=16,across=6,thickness=.001)
+                          segments=16,across=6,thickness=.006)
     check_mesh(closed)
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT/"hair-strips.blend"))
 finally:

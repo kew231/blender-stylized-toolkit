@@ -30,6 +30,20 @@ class HairGeometry(unittest.TestCase):
         oriented=Counter((a,b) for face in f for a,b in zip(face,face[1:]+face[:1]))
         self.assertTrue(all(oriented[b,a]==n for (a,b),n in oriented.items()))
 
+    def test_smoothing_and_uv(self):
+        points=[(0,0,0),(0,.1,0),(.04,.2,0)]
+        v,f,uv=M['generate'](points,segments=16,across=6,thickness=.006)
+        front=16*6
+        self.assertEqual(v[3],points[0])
+        self.assertEqual(v[118-3],points[-1])
+        self.assertTrue(all(max(u for u,t in face)<.5 for face in uv[:front]))
+        self.assertTrue(all(min(u for u,t in face)>.5 for face in uv[front:2*front]))
+        for coords in uv:
+            a,b,c=coords[:3]
+            self.assertGreater(abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])),1e-10)
+        v0,_,_=M['generate'](points,segments=16,across=6,smoothness=0)
+        self.assertNotEqual(v[:119],v0)
+
     def test_invalid(self):
         for kwargs in ({'segments':0},{'across':1},{'tip_width':0},{'roundness':2},{'thickness':.1}):
             with self.assertRaises(ValueError): M['generate']([(0,0,0),(0,1,0)],**kwargs)

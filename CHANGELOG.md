@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Boot 2.2.0: rounded loft interpolation, cuff lip, sole shoulder, finer front panels, raised thicker laces and aligned eyelets.
+- Hair 1.1.0: adjustable guide interpolation and taper, width-relative closed-back thickness, separated front/rear/perimeter UV islands.
+- Preview renders the saved mesh corner normals and material-derived gray tones rather than flat monochrome triangles. Original edges still preserved.
+- Additional regression checks; consult Actions for real runtime status. Not a guarantee of intersection-free meshes or professional art quality.
+
 - Boot generator 2.1.0 adds independent toe/cuff fit, sole height, lace width and bar-lace pattern; each boot now has its own local pivot.
 - Add editable hair strips from open guide edge chains, with independent subdivisions, taper, roundness, optional closed back and UVs.
 - Extend standalone regression and headless Blender 5.3 checks; save separate boot and hair samples. See Actions for actual results.

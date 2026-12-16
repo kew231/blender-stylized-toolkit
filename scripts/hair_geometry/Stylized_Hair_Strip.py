@@ -3,7 +3,7 @@
 from math import sqrt, isfinite
 
 bl_info = {
-    'name': 'Stylized Hair Strip', 'author': 'OpenAI', 'version': (1, 0, 0),
+    'name': 'Stylized Hair Strip', 'author': 'OpenAI', 'version': (1, 1, 0),
     'blender': (3, 6, 0), 'location': 'View3D > N > Hair Strip',
     'category': 'Mesh', 'description': 'Build a tapered hair strip from selected guide edges',
 }
@@ -56,8 +56,26 @@ def resample(points, segments):
         out.append(mix(points[j],points[j+1],(target-distances[j])/(distances[j+1]-distances[j])))
     return out+[points[-1]]
 
+def smooth_guide(points, strength):
+    """Interpolate guide stations with bounded chord-aware Hermite tangents."""
+    if not strength or len(points)<3:return points
+    result=[points[0]]
+    for i,(a,b) in enumerate(zip(points,points[1:])):
+        chord=sub(b,a);d=length(chord)
+        if d<1e-8:raise ValueError('Consecutive coincident guide points')
+        prev=points[max(0,i-1)];nxt=points[min(len(points)-1,i+2)]
+        raw0=sub(b,prev);raw1=sub(nxt,a)
+        m0=mix(chord,mul(unit(raw0),d),strength) if length(raw0)>1e-8 else chord
+        m1=mix(chord,mul(unit(raw1),d),strength) if length(raw1)>1e-8 else chord
+        for j in range(1,17):
+            t=j/16;t2=t*t;t3=t2*t
+            result.append(b if j==16 else add(add(mul(a,2*t3-3*t2+1),mul(b,-2*t3+3*t2)),
+                                              add(mul(m0,t3-2*t2+t),mul(m1,t3-t2))))
+    return result
+
 def generate(points, segments=12, across=4, root_width=.035, tip_width=.003,
-             roundness=.35, thickness=0., reference_normal=(0,0,1)):
+             roundness=.35, thickness=0., reference_normal=(0,0,1),
+             smoothness=.85, taper_power=1.35):
     """Return vertices, faces and per-face UVs. Back is open at zero thickness.
     Guide coordinates and dimensions are in the same local units.
     """
@@ -66,12 +84,12 @@ def generate(points, segments=12, across=4, root_width=.035, tip_width=.003,
         raise ValueError('Need two or more finite 3D points')
     if not isinstance(segments,int) or not 1<=segments<=128 or not isinstance(across,int) or not 2<=across<=32:
         raise ValueError('Invalid subdivision count')
-    if not all(map(isfinite,(root_width,tip_width,roundness,thickness))) or not (
-        root_width>0 and tip_width>0 and 0<=roundness<=1 and 0<=thickness<=min(root_width,tip_width)*.5):
+    if not all(map(isfinite,(root_width,tip_width,roundness,thickness,smoothness,taper_power))) or not (
+        root_width>0 and tip_width>0 and 0<=roundness<=1 and 0<=thickness<=root_width*.5 and 0<=smoothness<=1 and .35<=taper_power<=3):
         raise ValueError('Invalid width, roundness or thickness')
     reference_normal=unit(reference_normal)
-    path=resample(points,segments)
-    verts=[];normals=[];uv=[];faces=[];side=None
+    path=resample(smooth_guide(points,smoothness),segments)
+    verts=[];normals=[];depths=[];uv=[];faces=[];side=None
     for i,p in enumerate(path):
         tangent=unit(sub(path[min(i+1,segments)],path[max(i-1,0)]))
         if side is None:
@@ -85,12 +103,13 @@ def generate(points, segments=12, across=4, root_width=.035, tip_width=.003,
         normal=unit(cross(tangent,side))
         t=i/segments
         # Smoothstep taper, no tip collapse; retain the centre guide exactly.
-        blend=t*t*(3-2*t)
+        blend=(t*t*(3-2*t))**taper_power
         width=root_width+(tip_width-root_width)*blend
         for j in range(across+1):
             u=2*j/across-1
             verts.append(add(p,add(mul(side,u*width*.5),mul(normal,-roundness*width*.5*u*u))))
             normals.append(normal)
+            depths.append(min(thickness*width/root_width,width*.48)*(1-.72*u*u))
             uv.append((j/across,t))
     stride=across+1
     for i in range(segments):
@@ -99,15 +118,24 @@ def generate(points, segments=12, across=4, root_width=.035, tip_width=.003,
             faces.append((a,a+stride,a+stride+1,a+1))
     # With positive thickness, close the rear, both sides, root and tip.
     # Thickness is explicit rather than duplicating hidden faces by default.
+    face_uv=[tuple(uv[k] for k in f) for f in faces]
     if thickness:
         count=len(verts);front=list(faces)
-        verts += [sub(p,mul(n,thickness)) for p,n in zip(verts,normals)]
-        uv += list(uv)
+        verts += [sub(p,mul(n,d)) for p,n,d in zip(verts,normals,depths)]
         faces += [tuple(count+k for k in reversed(f)) for f in front]
+        # Independent non-overlapping front/rear islands, plus a side strip.
+        face_uv=[tuple((.02+.44*u,.02+.80*t) for u,t in coords) for coords in face_uv]
+        face_uv.extend(tuple((.54+.44*(1-uv[k][0]),.02+.80*uv[k][1]) for k in reversed(f)) for f in front)
         boundary=list(range(stride))+[i*stride+across for i in range(1,segments+1)]+list(range(segments*stride+across-1,segments*stride-1,-1))+[i*stride for i in range(segments-1,0,-1)]
+        perimeter=[0.]
         for a,b in zip(boundary,boundary[1:]+boundary[:1]):
+            perimeter.append(perimeter[-1]+length(sub(verts[b],verts[a])))
+        for i,(a,b) in enumerate(zip(boundary,boundary[1:]+boundary[:1])):
             faces.append((a,b,b+count,a+count))
-    return verts,faces,[tuple(uv[k] for k in f) for f in faces]
+            u0=.02+.96*perimeter[i]/perimeter[-1]
+            u1=.02+.96*perimeter[i+1]/perimeter[-1]
+            face_uv.append(((u0,.86),(u1,.86),(u1,.98),(u0,.98)))
+    return verts,faces,face_uv
 
 try:
     import bpy
@@ -144,6 +172,8 @@ if bpy:
         tip_width:FloatProperty(name='Tip width',min=.0001,max=5,default=.003)
         roundness:FloatProperty(name='Roundness',min=0,max=1,default=.35)
         thickness:FloatProperty(name='Back thickness (0 = open)',min=0,max=1,default=0)
+        smoothness:FloatProperty(name='Guide smoothness',min=0,max=1,default=.85)
+        taper_power:FloatProperty(name='Taper profile',min=.35,max=3,default=1.35)
         reverse:BoolProperty(name='Reverse root / tip',default=False)
         axis:EnumProperty(name='Front reference',items=[('X','X',''),('Y','Y',''),('Z','Z','')],default='Z')
         @classmethod
@@ -165,6 +195,7 @@ if bpy:
                 points=[tuple(bm.verts[i].co) for i in order]
                 params=dict(segments=self.segments,across=self.across,root_width=self.root_width,
                     tip_width=self.tip_width,roundness=self.roundness,thickness=self.thickness,
+                    smoothness=self.smoothness,taper_power=self.taper_power,
                     reference_normal={'X':(1,0,0),'Y':(0,1,0),'Z':(0,0,1)}[self.axis])
                 generate(points,**params) # Validate before leaving edit mode.
             except ValueError as exc:

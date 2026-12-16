@@ -18,7 +18,7 @@ MODELS={}
 
 def extract(filename, label, az, el):
     bpy.ops.wm.open_mainfile(filepath=str(OUT/filename))
-    vertices=[];faces=[];triangles=[];edges=[];objects=[]
+    vertices=[];faces=[];triangles=[];edges=[];objects=[];triangle_normals=[];triangle_colors=[]
     for obj in sorted(bpy.context.scene.objects,key=lambda ob:ob.name):
         if obj.type!="MESH" or not len(obj.data.polygons):
             continue
@@ -27,14 +27,23 @@ def extract(filename, label, az, el):
         offset=len(vertices)
         vertices.extend([list(obj.matrix_world @ v.co) for v in mesh.vertices])
         faces.extend([[offset+i for i in p.vertices] for p in mesh.polygons])
-        triangles.extend([[offset+i for i in t.vertices] for t in mesh.loop_triangles])
+        normal_matrix=obj.matrix_world.to_3x3().inverted_safe().transposed()
+        for t in mesh.loop_triangles:
+            triangles.append([offset+i for i in t.vertices])
+            triangle_normals.append([list((normal_matrix @ mesh.corner_normals[i].vector).normalized()) for i in t.loops])
+            slot=mesh.polygons[t.polygon_index].material_index
+            mat=mesh.materials[slot] if slot<len(mesh.materials) else None
+            # Use actual material luminance with readable, neutral gray contrast.
+            luminance=sum(mat.diffuse_color[:3])/3 if mat else .38
+            gray=.34+.66*math.sqrt(max(0.,min(1.,luminance)))
+            triangle_colors.append([gray,gray,gray])
         edges.extend([[offset+i for i in e.vertices] for e in mesh.edges])
         objects.append(dict(name=obj.name,vertices=len(mesh.vertices),faces=len(mesh.polygons)))
     assert vertices and faces and triangles and edges, filename
     assert all(0<=i<len(vertices) for seq in (faces,triangles,edges) for f in seq for i in f)
     return dict(label=label,source=filename,blender=bpy.app.version_string,
                 vertices=vertices,faces=faces,triangles=triangles,edges=edges,objects=objects,
-                azimuth=az,elevation=el)
+                azimuth=az,elevation=el,triangle_normals=triangle_normals,triangle_colors=triangle_colors)
 
 def png(path, pixels):
     h,w,_=pixels.shape
@@ -56,7 +65,8 @@ def raster(model,az,el,wire,w=800,h=600):
     projected=np.column_stack((w*.5+scale*(v@right),h*.5-scale*(v@up),v@forward))
     depth=np.full((h,w),-np.inf)
     image=np.full((h,w,3),(48,51,57),dtype=np.uint8)
-    for tri in model["triangles"]:
+    light=.65*forward+.55*up-.35*right
+    for idx,tri in enumerate(model["triangles"]):
         p=projected[tri]
         x0=max(0,int(np.floor(p[:,0].min())));x1=min(w-1,int(np.ceil(p[:,0].max())))
         y0=max(0,int(np.floor(p[:,1].min())));y1=min(h-1,int(np.ceil(p[:,1].max())))
@@ -73,12 +83,12 @@ def raster(model,az,el,wire,w=800,h=600):
         dz=depth[y0:y1+1,x0:x1+1]
         mask=(u>=-1e-8)&(t>=-1e-8)&(q>=-1e-8)&(z>dz)
         dz[mask]=z[mask]
-        normal=np.cross(v[tri[1]]-v[tri[0]],v[tri[2]]-v[tri[0]])
-        normal/=max(np.linalg.norm(normal),1e-12)
-        light=.65*forward+.55*up-.35*right
-        shade=.48+.48*abs(float(normal@light))
-        rgb=np.clip(np.array([208,211,219])*shade,0,255).astype(np.uint8)
-        image[y0:y1+1,x0:x1+1][mask]=rgb
+        normals=np.asarray(model["triangle_normals"][idx])
+        interpolated=u[:,:,None]*normals[0]+t[:,:,None]*normals[1]+q[:,:,None]*normals[2]
+        interpolated/=np.maximum(np.linalg.norm(interpolated,axis=2,keepdims=True),1e-12)
+        shade=.48+.48*np.abs(interpolated@light)
+        rgb=np.clip(255*np.asarray(model["triangle_colors"][idx])*shade[:,:,None],0,255).astype(np.uint8)
+        image[y0:y1+1,x0:x1+1][mask]=rgb[mask]
     if wire:
         for i,j in model["edges"]:
             a,b=projected[[i,j]]
@@ -93,8 +103,8 @@ def raster(model,az,el,wire,w=800,h=600):
 
 def main():
     for key,filename,label,az,el in (
-        ("boots","boots.blend","Boot generator v2.1.0",35,23),
-        ("hair","hair-strips.blend","Hair strips v1.0.0",25,70),
+        ("boots","boots.blend","Boot generator v2.2.0",35,23),
+        ("hair","hair-strips.blend","Hair strips v1.1.0",25,70),
     ):
         model=extract(filename,label,az,el)
         MODELS[key]=model

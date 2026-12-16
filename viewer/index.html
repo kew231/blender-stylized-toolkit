@@ -15,7 +15,7 @@ img{max-width:100%;border-radius:6px}details{margin-top:16px}summary{cursor:poin
 <body><h1>Blender Stylized Toolkit · 모델 검증 뷰어</h1>
 <p>Blender CI가 저장한 실제 메시입니다. 원래 엣지만 표시합니다. 드래그 회전 · 휠/버튼 확대 · 터치 드래그.</p>
 <div class="controls">
-<label>모델 <select id="model"><option value="boots">부츠 v2.1.0</option><option value="hair">머리카락 v1.0.0</option></select></label>
+<label>모델 <select id="model"><option value="boots">부츠 v2.2.0</option><option value="hair">머리카락 v1.1.0</option></select></label>
 <button data-mode="solid">솔리드</button><button data-mode="wire">솔리드 + 와이어</button><button data-mode="xray">X-ray 와이어</button>
 <button data-view="front">정면</button><button data-view="side">측면</button><button data-view="top">상단</button><button data-view="iso">기본 사선</button>
 <button id="minus" aria-label="축소">−</button><button id="plus" aria-label="확대">+</button><button id="reset">초기화</button>
@@ -31,11 +31,11 @@ const canvas=document.getElementById("viewport"), status=document.getElementById
 const gl=canvas.getContext("webgl",{antialias:true,preserveDrawingBuffer:true});
 const el=id=>document.getElementById(id);
 if(!gl){status.textContent="WebGL을 사용할 수 없습니다. 아래 정적 미리보기 또는 .blend를 사용하세요.";el("preview").src="boots-preview.png";el("blend").href="boots.blend";el("glb").href="boots.glb";throw Error("WebGL unavailable")}
-const vs="attribute vec3 p;attribute vec3 n;uniform vec3 right,up,forward;uniform vec2 scale;uniform float lineMode;varying float shade;void main(){gl_Position=vec4(dot(p,right)*scale.x,dot(p,up)*scale.y,-dot(p,forward)*0.45,1.0);vec3 light=normalize(forward*0.7+up*0.6-right*0.35);shade=lineMode>0.5?1.0:0.48+0.48*abs(dot(n,light));}";
-const fs="precision mediump float;uniform vec3 color;varying float shade;void main(){gl_FragColor=vec4(color*shade,1.0);}";
+const vs="attribute vec3 p;attribute vec3 n;attribute vec3 c;uniform vec3 right,up,forward;uniform vec2 scale;uniform float lineMode;varying float shade;varying vec3 tint;void main(){tint=c;gl_Position=vec4(dot(p,right)*scale.x,dot(p,up)*scale.y,-dot(p,forward)*0.45,1.0);vec3 light=normalize(forward*0.7+up*0.6-right*0.35);shade=lineMode>0.5?1.0:0.48+0.48*abs(dot(n,light));}";
+const fs="precision mediump float;uniform vec3 color;varying float shade;varying vec3 tint;void main(){gl_FragColor=vec4(color*tint*shade,1.0);}";
 function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s}
 const prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,vs));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
-const attrs={p:gl.getAttribLocation(prog,"p"),n:gl.getAttribLocation(prog,"n")};
+const attrs={p:gl.getAttribLocation(prog,"p"),n:gl.getAttribLocation(prog,"n"),c:gl.getAttribLocation(prog,"c")};
 const u={};for(const k of ["right","up","forward","scale","color","lineMode"])u[k]=gl.getUniformLocation(prog,k);
 const sub=(a,b)=>a.map((v,i)=>v-b[i]),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],unit=a=>{const n=Math.hypot(...a)||1;return a.map(v=>v/n)};
 let key="boots",mode="wire",az=35,elev=23,zoom=1,triBuffer=null,lineBuffer=null,triCount=0,lineCount=0;
@@ -43,21 +43,21 @@ function buffer(data){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b)
 function load(k){key=k;const m=models[k],lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
 for(const p of m.vertices)for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],p[i]);hi[i]=Math.max(hi[i],p[i])}
 const center=lo.map((x,i)=>(x+hi[i])/2),raw=m.vertices.map(p=>sub(p,center)),radius=Math.max(...raw.map(p=>Math.hypot(...p)),1e-9),v=raw.map(p=>p.map(x=>x/radius)),tri=[],lines=[];
-for(const f of m.triangles){const [a,b,c]=f.map(i=>v[i]),n=unit(cross(sub(b,a),sub(c,a)));for(const p of [a,b,c])tri.push(...p,...n)}
-for(const edge of m.edges)for(const i of edge)lines.push(...v[i],0,0,1);
+for(let j=0;j<m.triangles.length;j++){const f=m.triangles[j],color=m.triangle_colors[j];for(let k=0;k<3;k++)tri.push(...v[f[k]],...m.triangle_normals[j][k],...color)}
+for(const edge of m.edges)for(const i of edge)lines.push(...v[i],0,0,1,1,1,1);
 if(triBuffer)gl.deleteBuffer(triBuffer);if(lineBuffer)gl.deleteBuffer(lineBuffer);
-triBuffer=buffer(tri);lineBuffer=buffer(lines);triCount=tri.length/6;lineCount=lines.length/6;
+triBuffer=buffer(tri);lineBuffer=buffer(lines);triCount=tri.length/9;lineCount=lines.length/9;
 const quads=m.faces.filter(f=>f.length===4).length;
 el("stats").textContent=m.blender+" · 오브젝트 "+m.objects.length+" · 버텍스 "+m.vertices.length.toLocaleString()+" · 엣지 "+m.edges.length.toLocaleString()+" · 면 "+m.faces.length.toLocaleString()+" (쿼드 "+quads.toLocaleString()+") · 삼각 환산 "+m.triangles.length.toLocaleString();
 el("blend").href=m.source;el("glb").href=k+".glb";el("preview").src=k+"-preview.png";reset()}
-function bind(b){gl.bindBuffer(gl.ARRAY_BUFFER,b);for(const [name,offset] of [["p",0],["n",12]]){gl.enableVertexAttribArray(attrs[name]);gl.vertexAttribPointer(attrs[name],3,gl.FLOAT,false,24,offset)}}
+function bind(b){gl.bindBuffer(gl.ARRAY_BUFFER,b);for(const [name,offset] of [["p",0],["n",12],["c",24]]){gl.enableVertexAttribArray(attrs[name]);gl.vertexAttribPointer(attrs[name],3,gl.FLOAT,false,36,offset)}}
 function draw(){
 const dpr=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,Math.round(canvas.clientWidth*dpr)),h=Math.max(1,Math.round(canvas.clientHeight*dpr));
 if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
 gl.viewport(0,0,w,h);gl.clearColor(.188,.2,.224,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
 const a=az*Math.PI/180,e=elev*Math.PI/180,r=[Math.cos(a),Math.sin(a),0],f=[Math.sin(a)*Math.cos(e),-Math.cos(a)*Math.cos(e),Math.sin(e)],up=cross(f,r);
 gl.uniform3fv(u.right,r);gl.uniform3fv(u.up,up);gl.uniform3fv(u.forward,f);const s=.86*zoom;gl.uniform2f(u.scale,s*Math.min(1,h/w),s*Math.min(1,w/h));
-if(mode!=="xray"){gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);gl.uniform1f(u.lineMode,0);gl.uniform3f(u.color,.82,.83,.86);bind(triBuffer);gl.drawArrays(gl.TRIANGLES,0,triCount);gl.disable(gl.POLYGON_OFFSET_FILL)}
+if(mode!=="xray"){gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);gl.uniform1f(u.lineMode,0);gl.uniform3f(u.color,1,1,1);bind(triBuffer);gl.drawArrays(gl.TRIANGLES,0,triCount);gl.disable(gl.POLYGON_OFFSET_FILL)}
 if(mode!=="solid"){if(mode==="xray")gl.disable(gl.DEPTH_TEST);gl.uniform1f(u.lineMode,1);gl.uniform3f(u.color,mode==="xray"?.76:.06,mode==="xray"?.8:.07,mode==="xray"?.86:.09);bind(lineBuffer);gl.drawArrays(gl.LINES,0,lineCount)}
 status.textContent="실제 메시 표시 중 · "+Math.round(zoom*100)+"%";document.body.dataset.viewerReady="true";
 }

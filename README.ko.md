@@ -19,7 +19,7 @@
 
 - `scripts/footwear/ReferenceBoot_v2_Generate.py`: 신발 크기·밀도·앞코/발목 폭·밑창 높이·끈 너비 및 패턴·패널을 조절하는 부츠 생성기. 텍스트 편집기에서 실행하면 기본 한 켤레가 생성됩니다. 지원되는 블렌더 환경에서는 레거시 애드온 설치도 가능합니다.
 - `scripts/footwear/ReferenceBoot_Plain_Generate.py`: 장식 없는 부츠 외피·밑창 생성 스크립트. 파일 하단의 상수로 설정을 변경합니다.
-- `scripts/hair_geometry/Stylized_Hair_Strip.py`: 편집 모드에서 선택한 열린 엣지 체인으로 길이/가로 분할, 뿌리/끝 너비, 둥글기, 뒤면 유무를 조절하는 머리카락 메시를 생성합니다. 원본 가이드는 유지합니다. 앞면 UV를 생성하며 닫힌 메시의 뒤면과 옆면은 UV 보정이 필요합니다.
+- `scripts/hair_geometry/Stylized_Hair_Strip.py`: 편집 모드에서 선택한 열린 엣지 체인으로 길이/가로 분할, 뿌리/끝 너비, 둥글기, 뒤면 유무를 조절하는 머리카락 메시를 생성합니다. 원본 가이드는 유지합니다. 가이드 곡률과 테이퍼를 조절하고, 닫힌 메시의 앞/뒤/옆 UV를 분리합니다. 텍셀 밀도 보정은 필요할 수 있습니다.
 - `scripts/hair_materials/VTuber_Hair_MToon.py`: VRM 애드온을 활성화한 뒤 머리카락 메시의 MToon 재질을 설정하고 선택 면에 색을 할당합니다. 머리카락 메시를 생성하는 도구는 아닙니다.
 
 **실행 전 작업 파일을 백업하세요.** MToon 초기 설정은 기존 재질을 기본적으로 보호하고, 재질이 없는 메시에는 기본 머리카락 재질을 할당합니다. 처음 실행할 때 기존 배정을 의도적으로 바꾸려면 `REPLACE_EXISTING_ON_FIRST_SETUP = True`로 설정하세요. 재실행 시에는 면 배정을 유지합니다. Blender 5.3 실기동은 [GitHub Actions](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)에서 확인할 수 있습니다. VRM 내보내기와 시각 품질은 별도 검증이 필요합니다. 부츠 형상은 UV·리깅·후처리가 필요할 수 있습니다.

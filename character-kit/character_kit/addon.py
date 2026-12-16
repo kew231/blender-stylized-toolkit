@@ -12,12 +12,12 @@ from mathutils.kdtree import KDTree
 import json, os, uuid, time, traceback
 from pathlib import Path
 import numpy as np
-from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver
+from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
 FOLLOW_ROT='ck_detail_follow_rotation'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.5.1'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.6.0'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -348,6 +348,10 @@ def part_transforms(c,result):
 
 def legacy_deform_geometry(c,currents):
     d=c['d']
+    structural=c['base']; active=[]
+    if d.get('structure_scale',False):
+        if 'structure_plans' not in c:c['structure_plans']=structure.prepare(c['base'],d['controls'],d['plane'],c['protect'])
+        structural,currents,active=structure.separate(c['base'],d['controls'],currents,c['structure_plans'])
     result=core.deform_prepared(c['base'],currents,c['prepared'],d.get('blend_mode','BALANCED'))
     raw=result
     if d.get('smooth',0)>0 and not np.array_equal(result,c['base']):
@@ -363,6 +367,7 @@ def legacy_deform_geometry(c,currents):
         result=landmark_weights.synchronize_displacement_batched(c['base'],raw,result,c['seam_batches'],c['protect'],c['diag']*1e-6)
     if d.get('quality_guard',True) and d.get('smooth',0)>0 and not np.array_equal(raw,c['base']):
         result=face.select_regularized_cached(c['base'],raw,result,inf,c['quality_reference'])
+    if active:result=result+(structural-c['base'])
     return result
 
 def guard_distortion(c,result):
@@ -461,6 +466,7 @@ def detail_follow_positions(b,c,currents,result):
 
 def apply_detail_follow(b,c,offsets):
     field=c.get('adaptive_field');frames=field[5] if field is not None and len(field)>5 and c['d'].get('detail_follow',True) else {}
+    frames=c.pop('display_frames',frames)
     for cid,o in c['handles'].items():
         if cid not in offsets:
             clear_detail_offset(o);continue
@@ -498,7 +504,7 @@ def overlap_query(c):
     return lambda a:overlaps(a)-ref['baseline_overlap_pairs']
 
 def final_constraints(c,currents,result):
-    d=c['d'];ref=c['geometry_ref'];a=c['base'];c['final_status']=''
+    d=c['d'];ref=c['geometry_ref'];a=c['base'];c['final_status']='';c['collision_target_rms']=0.
     if not (d.get('physical_volume',False) or d.get('collision_repair',False)):return result
     if np.array_equal(a,result):return result
     weight_seams(c);tri=np.asarray(c['triangles'],dtype=np.intp).reshape(-1,3)
@@ -526,7 +532,9 @@ def final_constraints(c,currents,result):
         try:
             query=overlap_query(c);pairs=query(result)
             if pairs:
-                result,left,factor=final_solver.resolve_collisions(a,result,tri,pairs,query,c['smooth_graph'],c['protect'],c['seam_batches'],valid)
+                solver=final_solver.resolve_collisions_regional if d.get('structure_scale',False) else final_solver.resolve_collisions
+                desired=result.copy();result,left,factor=solver(a,result,tri,pairs,query,c['smooth_graph'],c['protect'],c['seam_batches'],valid)
+                c['collision_target_rms']=float(np.sqrt(np.mean(np.sum((result-desired)**2,axis=1))))
                 notes.append(f'신규 겹침 {len(pairs)}→{left} / 전체 배율 {factor:.0%}')
                 if left:notes.append('미해결: 변형량을 줄이세요')
             else:notes.append('신규 비인접 겹침 없음')
@@ -569,7 +577,13 @@ def evaluate(b,context,force=False,mirror=True):
         plans=part_transforms(c,visible)
         curve_plans=curve_transforms(b,c,visible)
         offsets=detail_follow_positions(b,c,currents,raw_result)
-        if c.get('residual_strain_factor',1.)<1.:
+        if d.get('structure_scale',False) and offsets and c.get('adaptive') and c.get('adaptive_field'):
+            primary=c['adaptive_field'][1]; corrected=primary+(result-raw_result)
+            bindings=c['adaptive']['bindings']
+            offsets={i:adaptive_engine.follow(c['base'],corrected,bindings[i]) if i in bindings else v for i,v in offsets.items()}
+            if d.get('surface_frame',False):
+                c['display_frames']={i:final_solver.surface_rotation(c['base'],corrected,binding) for i,binding in bindings.items()}
+        elif c.get('residual_strain_factor',1.)<1.:
             offsets={i:v*c['residual_strain_factor'] for i,v in offsets.items()}
         k=setup_key(b); k.data.foreach_set('co',np.asarray(result,dtype=np.float32).ravel()); b.data.update()
         for obj,matrix in plans: set_local(obj,b,matrix)
@@ -2954,13 +2968,14 @@ def status_box(l,s):
 
 class CK_OT_final_solver(SafeOp,Operator):
     bl_idname='ck.final_solver';bl_label='정밀 솔버 설정';bl_options={'REGISTER','UNDO'}
-    feature:EnumProperty(items=[('FRAME','표면 국소 축',''),('VOLUME','닫힌 셸 체적 보존',''),('COLLISION','신규 겹침 자동 복구','')],default='FRAME')
+    feature:EnumProperty(items=[('FRAME','표면 국소 축',''),('VOLUME','닫힌 셸 체적 보존',''),('COLLISION','신규 겹침 자동 복구',''),('STRUCTURE','인체 단면 크기 변형','')],default='FRAME')
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=meta(b);neutral_controls(b,d,c['handles'])
-        key={'FRAME':'surface_frame','VOLUME':'physical_volume','COLLISION':'collision_repair'}[self.feature]
+        key={'FRAME':'surface_frame','VOLUME':'physical_volume','COLLISION':'collision_repair','STRUCTURE':'structure_scale'}[self.feature]
         enable=not d.get(key,False)
         if self.feature=='FRAME' and enable and d.get('morph_engine')!='ADAPTIVE':raise ValueError('먼저 2단계 정밀 엔진을 적용하세요.')
         if self.feature=='COLLISION' and enable:overlap_query(c)
+        if self.feature=='STRUCTURE' and enable and not structure.prepare(c['base'],d['controls'],d['plane'],c['protect']):raise ValueError('전신 HEAD / WAIST / PELVIS_VOLUME 기준점을 먼저 확인하세요.')
         previous=meta(b);d[key]=enable;put(b,d)
         try:evaluate(b,ctx,True,False)
         except Exception:
@@ -2998,7 +3013,7 @@ def draw_advanced_morph(l,s,b):
     box=l.box();box.label(text='변형 설정');box.prop(s,'plane');box.prop(s,'mirror_tol');box.prop(s,'strength');box.prop(s,'enabled');box.prop(s,'smooth');box.prop(s,'iterations');box.prop(s,'blend_mode');box.prop(s,'quality_guard');box.prop(s,'reject_extreme');box.prop(s,'follow_shape_keys');box.operator('ck.read_settings');box.operator('ck.settings')
     box.operator('ck.validate',icon='CHECKMARK');box.operator('ck.inspect_intersections',icon='VIEWZOOM')
     d=meta(b);box=l.box();box.label(text='정밀 솔버 / 중립 상태에서 전환')
-    for feature,key,label in [('FRAME','surface_frame','표면 회전축 추종'),('VOLUME','physical_volume','닫힌 셸 체적 보존'),('COLLISION','collision_repair','신규 겹침 자동 복구')]:
+    for feature,key,label in [('FRAME','surface_frame','표면 회전축 추종'),('VOLUME','physical_volume','닫힌 셸 체적 보존'),('COLLISION','collision_repair','신규 겹침 자동 복구'),('STRUCTURE','structure_scale','인체 단면 크기 변형')]:
         box.operator('ck.final_solver',text=label+(' 끄기' if d.get(key,False) else ' 켜기')).feature=feature
     box.label(text='체적·겹침 복구는 계산량 증가 가능')
 
@@ -3098,6 +3113,7 @@ def draw_morph(l,s,b,d,ctx):
     if cid:
         h=objects_for(b,CID).get(cid);info=d['controls'][cid];box=l.box();box.label(text=info['label'],icon='EMPTY_AXIS')
         box.label(text='뷰포트 G 이동 · S 크기 · R 회전 (유형별)')
+        if d.get('structure_scale',False) and h and info.get('kind') in {'SCALE','VOLUME','FREE'} and region_of(info) in {'HEAD','WAIST','PELVIS_VOLUME','NECK','RIBCAGE','ABDOMEN'}:box.prop(h,'scale',text='크기 X/Y/Z')
         row=box.row(align=True);row.operator('ck.paint',text='영향 브러시',icon='BRUSH_DATA');row.operator('ck.reset',text='선택 초기화').all=False
         extra=fold(box,s,'ui_pivot','추가 피벗·웨이트')
         if extra:

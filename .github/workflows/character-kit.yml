@@ -1,7 +1,7 @@
 name: Character Kit verification and build
 on:
   push:
-    branches: [main, release/character-kit-v0.5.1-rc]
+    branches: [main, release/character-kit-v0.5.1-rc, release/character-kit-v0.6.0-rc]
     paths:
       - 'character-kit/**'
       - 'tools/privacy_check.py'
@@ -72,7 +72,7 @@ jobs:
         run: python character-kit/build_zip.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Character-Kit-0.5.1-RC
-          path: character-kit/Character_Kit_0.5.1_RC.zip
+          name: Character-Kit-0.6.0-RC
+          path: character-kit/Character_Kit_0.6.0_RC.zip
           if-no-files-found: error
           retention-days: 30

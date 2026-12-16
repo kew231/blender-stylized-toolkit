@@ -237,3 +237,46 @@ def resolve_collisions(base,raw,triangles,pairs,query,graph,protect,seams,valid=
         if len(contacts)<len(best_pairs):consider(cand,contacts,f)
         if not best_pairs:break
     return best,len(best_pairs),factor
+
+
+def resolve_collisions_regional(base,raw,triangles,pairs,query,graph,protect,seams,valid=lambda x:True):
+    """Smooth graph-distance rollback, followed by the verified legacy fallback.
+    Optimize squared target error among collision-free candidates; no topology edits.
+    BVH contact candidates are discrete, not continuous collision guarantees.
+    """
+    a=np.asarray(base,float);raw=np.asarray(raw,float);t=np.asarray(triangles,int)
+    if not pairs:return raw,0,1.
+    freedom=np.any(raw!=a,axis=1)&(np.asarray(protect)<=1e-8)
+    if not freedom.any():return raw,len(pairs),1.
+    src,dst=graph[:2];delta=raw-a
+    best=raw;best_pairs=set(pairs);best_error=0.;factor=1.
+    def consider(candidate,contacts,f=1.):
+        nonlocal best,best_pairs,best_error,factor
+        err=float(np.sum((candidate-raw)**2))
+        if (len(contacts),err)<(len(best_pairs),best_error) and valid(candidate):
+            best=candidate.copy();best_pairs=set(contacts);best_error=err;factor=f
+    seeds=np.zeros(len(a),bool);seeds[t[np.asarray(sorted(pairs),int).ravel()].ravel()]=True
+    for iteration in range(3):
+        distance=np.full(len(a),10000,np.int32);distance[seeds]=0;front=seeds.copy()
+        for k in range(1,33):
+            nxt=np.zeros(len(a),bool);nxt[src[front[dst]]]=True;nxt&=distance==10000
+            if not nxt.any():break
+            distance[nxt]=k;front=nxt
+        all_new=set()
+        for width in (4,8,16,32):
+            u=np.clip(distance/width,0,1);ramp=u*u*(3-2*u)
+            for minimum in (0.,.125,.25):
+                alpha=minimum+(1-minimum)*ramp
+                candidate=share_correction(raw,a+delta*alpha[:,None],freedom,seams)
+                if not valid(candidate):continue
+                contacts=query(candidate);consider(candidate,contacts);all_new.update(contacts)
+            if not best_pairs:break
+        if not best_pairs:break
+        expanded=seeds.copy()
+        if all_new:expanded[t[np.asarray(sorted(all_new),int).ravel()].ravel()]=True
+        if np.array_equal(expanded,seeds):break
+        seeds=expanded
+    if best_pairs:
+        old,left,f=resolve_collisions(a,raw,t,pairs,query,graph,protect,seams,valid)
+        consider(old,query(old),f)
+    return best,len(best_pairs),factor

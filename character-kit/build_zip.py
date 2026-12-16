@@ -4,7 +4,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 root = Path(__file__).resolve().parent
 package = root / "character_kit"
-output = root / "Character_Kit_0.5.1_RC.zip"
+output = root / "Character_Kit_0.6.0_RC.zip"
 with ZipFile(output, "w", ZIP_DEFLATED) as archive:
     for path in sorted(package.glob("*.py")):
         archive.write(path, path.relative_to(root).as_posix())

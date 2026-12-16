@@ -39,9 +39,26 @@ while s.wizard_index>=0:
         print('AUTO_REGISTER_REJECT',r,str(exc),flush=True)
         if s.wizard_index<0:break
         assert bpy.ops.ck.wizard_next(skip=True)=={'FINISHED'};skipped.append(r)
-d=ck.meta(b);d.update(morph_engine='ADAPTIVE',strain_guard=True,detail_follow=True,surface_frame=True,physical_volume=False,collision_repair=True);ck.put(b,d);ck.invalidate(b)
+d=ck.meta(b);d.update(morph_engine='ADAPTIVE',strain_guard=True,detail_follow=True,surface_frame=True,physical_volume=False,collision_repair=False,structure_scale=True);ck.put(b,d);ck.invalidate(b)
 c=ck.get_cache(b);a=c['base'].copy();handles=c['handles'];controls=c['d']['controls'];orig={i:Matrix(v['rest']) for i,v in controls.items()}
 assert len(controls)>=6
+plans=ck.structure.prepare(a,controls,c['d']['plane'],c['protect'])
+regions={controls[k]['region']:k for k in plans}
+assert {'HEAD','WAIST','PELVIS_VOLUME'}<=regions.keys(), regions
+isolated={}
+for region,requested in [('HEAD',1.10),('WAIST',.83),('PELVIS_VOLUME',1.08)]:
+    i=regions[region];h=handles[i];h.scale.x=requested;ctx.view_layer.update()
+    actual=ck.arr(ck.local_matrix(h,b))@np.linalg.inv(np.asarray(controls[i]['rest']))
+    print('CK_ACTUAL_CONTROL',region,actual.diagonal().tolist(),flush=True)
+    r=ck.evaluate(b,ctx,True,False);band=plans[i][2]
+    ratio=float(np.ptp(r[band,0])/np.ptp(a[band,0]))
+    achieved=(ratio-1)/(requested-1)
+    isolated[region]={'requested':requested,'actual':ratio,'achievement':achieved}
+    print('CK_ISOLATED_SECTION',region,json.dumps(isolated[region]),flush=True)
+    assert abs(achieved-1)<.05,(region,achieved)
+    ck.set_local(h,b,orig[i]);ctx.view_layer.update()
+    assert np.max(np.abs(ck.evaluate(b,ctx,True,False)-a))<1e-6
+
 def set_profile(name):
     for i,v in controls.items():
         m=orig[i].copy();p=m.translation.copy();region=v['region'];side=1 if p.x>=0 else -1
@@ -59,17 +76,17 @@ def set_profile(name):
     disp=np.linalg.norm(r-a,axis=1)
     print('PROFILE_METRICS',name,'max_mm',float(disp.max()*1000),'guard',ck.get_cache(b).get('strain_factor'),'status',ck.get_cache(b).get('final_status'),flush=True)
     ca=ck.get_cache(b)
-    return r.copy(),{'affected':int((disp>1e-5).sum()),'max_mm':float(disp.max()*1000),'rms_mm':float(np.sqrt(np.mean(disp**2))*1000),'strain_factor':float(ca.get('strain_factor',1)),'quality':{k:int(v) for k,v in ck.face.severe_quality_cached(a,r,ca['quality_reference']).items()}}
+    return r.copy(),{'affected':int((disp>1e-5).sum()),'max_mm':float(disp.max()*1000),'rms_mm':float(np.sqrt(np.mean(disp**2))*1000),'strain_factor':float(ca.get('strain_factor',1)),'collision_status':ca.get('final_status',''),'collision_target_rms_mm':1000*ca.get('collision_target_rms',0.),'section_widths':{region:float(np.ptp(r[plans[i][2],0])/np.ptp(a[plans[i][2],0])) for region,i in regions.items()},'quality':{k:int(v) for k,v in ck.face.severe_quality_cached(a,r,ca['quality_reference']).items()}}
 results={'original':a};metrics={}
 for name in ('stylized','broad'):
+    for i in orig:ck.set_local(handles[i],b,orig[i])
+    ctx.view_layer.update()
+    dd=ck.meta(b);dd['collision_repair']=True;ck.put(b,dd)
+    c=ck.get_cache(b);handles=c['handles']
     results[name],metrics[name]=set_profile(name)
-    if metrics[name]['max_mm']<5:
-        print('DIAGNOSTIC: retry with optional collision recovery off, strain guard still on',flush=True)
-        dd=ck.meta(b);dd['collision_repair']=False;ck.put(b,dd);ck.invalidate(b)
-        c=ck.get_cache(b);handles=c['handles']
-        results[name],metrics[name]=set_profile(name)
-        metrics[name]['collision_repair']=False
-    else:metrics[name]['collision_repair']=True
+    metrics[name]['collision_repair']=bool(ck.meta(b).get('collision_repair'))
+    metrics[name]['remaining_new_pairs']=len(ck.overlap_query(ck.get_cache(b))(results[name]))
+    assert metrics[name]['max_mm']>5
 for i in orig:ck.set_local(handles[i],b,orig[i])
 ctx.view_layer.update()
 reset=ck.evaluate(b,ctx,True,False);assert np.max(np.abs(reset-a))<1e-6
@@ -106,6 +123,6 @@ for name,coords in results.items():
         f.write('# MakeHuman HM08 CC0; Character Kit evaluated geometry; Blender Z-up\n')
         for x,y,z in coords:f.write(f'v {x:.8f} {y:.8f} {z:.8f}\n')
         for face in faces:f.write('f '+' '.join(str(i+1) for i in face)+'\n')
-report={'blender':bpy.app.version_string,'source_url':'https://github.com/makehumancommunity/makehuman/blob/master/makehuman/data/3dobjs/base.obj','source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'license':'CC0-1.0 (base mesh only)','vertices':len(a),'faces':len(faces),'registered_regions':registered,'skipped_regions':skipped,'controls':len(controls),'metrics':metrics,'reset_max_error':float(np.max(np.abs(reset-a)))}
+report={'blender':bpy.app.version_string,'source_url':'https://github.com/makehumancommunity/makehuman/blob/master/makehuman/data/3dobjs/base.obj','source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'license':'CC0-1.0 (base mesh only)','vertices':len(a),'faces':len(faces),'registered_regions':registered,'skipped_regions':skipped,'controls':len(controls),'isolated':isolated,'metrics':metrics,'reset_max_error':float(np.max(np.abs(reset-a)))}
 (out/'report.json').write_text(json.dumps(report,indent=2))
 print('CK_PUBLIC_MODEL_RENDER_PASS '+json.dumps(report),flush=True)

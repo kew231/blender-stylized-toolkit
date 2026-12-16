@@ -1,3 +1,5 @@
+v0.6.0 RC: new structural and regional contact mode; current results must be read from the v0.6.0 CI logs. Older test history below is not current validation.
+
 Character Kit v0.5.1 RC — actual validation record
 
 Local Python 3.13.5 / NumPy: 294/294 tests passed (281 baseline + 13 solver tests).

@@ -1,3 +1,6 @@
+# v0.6.0 RC — structure scale
+Opt-in in Advanced Morph > precise solver > structural section scaling; confirm HEAD/WAIST/PELVIS_VOLUME on an upright body. Broad X/Y/Z scale consumes only eligible AUTO controls, leaving manual masks and old masters unchanged unless enabled. Regional contact rollback remains discrete; no continuous collision guarantee.
+
 # Character Kit v0.5.1 RC — native Blender solver revalidation
 
 294/294 Python tests passed. Exact final_solver.py (SHA-256 verified) passed four native solver checks in Blender 4.5.0 and 5.3.1 on GitHub Actions. The 5.3.1 synthetic 61,316-vertex / 121,498-triangle stress check also passed: old global multiplier 0.01995849609375, new 1.0; unrelated-region RMS target error 0.0; local RMS error 0.0164701991. Extreme case total compute time about 2.45 seconds. Partial collision repairs are retained when protected contacts cannot be fully removed. This is an RC: complete add-on registration, UI, Windows and original character model regression were not executed this run. The full source was not uploaded to the public main branch; CI ran only the exact solver and test fixtures. See TEST_REPORT.txt for scope and logs. The three optional constraint features remain disabled by default.

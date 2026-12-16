@@ -57,9 +57,17 @@ def solve(base,raw,knots,arm,protect,seams,ref,graph,query,triangles):
         if not valid(x):raise ValueError(f'길이 국소 왜곡 보정 실패: {counts}')
     contacts=query(x)
     if contacts:
-        initial=x.copy();x,left=final_solver.separate_contact_candidates(initial,triangles,contacts,query,graph,mask,seams,valid,limit=h*.004)
+        initial=x.copy();t=np.asarray(triangles,int)
+        for i,j in sorted(contacts)[:4]:
+            ids=np.unique(t[[i,j]])
+            print('CK_LENGTH_INPUT_CONTACT',{'pairs':[int(i),int(j)],'base':a[ids].tolist(),'delta':(initial-a)[ids].tolist(),'pinned':pinned[ids].tolist(),'arm':np.asarray(arm)[ids].tolist()},flush=True)
+        x,left=final_solver.coherent_contact_repair(a,initial,triangles,contacts,query,graph,mask,seams,valid,limit=h*.008)
+        method='coherent'
         if left:
-            x,left,f=final_solver.resolve_collisions_regional(a,x,triangles,query(x),query,graph,mask,seams,valid)
+            x,left=final_solver.separate_contact_candidates(x,triangles,query(x),query,graph,mask,seams,valid,limit=h*.004);method='axis'
+        if left:
+            x,left,f=final_solver.resolve_collisions_regional(a,x,triangles,query(x),query,graph,mask,seams,valid);method='rollback'
+        stats['contact_method']=method
         if left or query(x) or not valid(x):
             t=np.asarray(triangles,int);diagnostic=[]
             for i,j in sorted(query(x))[:4]:
@@ -70,5 +78,8 @@ def solve(base,raw,knots,arm,protect,seams,ref,graph,query,triangles):
     rms=float(np.sqrt(np.mean(np.sum((x-raw)**2,axis=1))))
     requested=float(np.sqrt(np.mean(np.sum((raw-a)**2,axis=1))))
     stats.update(rms_mm=rms*1000,remaining_pairs=len(query(x)))
-    if not valid(x) or stats['remaining_pairs'] or rms>max(requested*.12,1e-7):raise ValueError('길이 보정의 목표 좌표 오차가 허용 범위를 초과합니다.')
+    stats['requested_rms_mm']=requested*1000
+    if not valid(x) or stats['remaining_pairs'] or rms>max(requested*.12,1e-7):
+        print('CK_LENGTH_ERROR_STATS',stats,flush=True)
+        raise ValueError('길이 보정의 목표 좌표 오차가 허용 범위를 초과합니다.')
     return x,stats

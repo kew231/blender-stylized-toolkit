@@ -585,7 +585,10 @@ def correct_eye_rims(c,result):
             def valid(x):return np.isfinite(x).all() and not any(adaptive_engine.distortion_counts(x,ref['distortion_reference'])) and query(x)<=contacts
             rest_surface=eye_surface_query(c,pid,rest_eye) if p.get('lid_surface',False) else None
             current_surface=eye_surface_query(c,pid,current_eye) if p.get('lid_surface',False) else None
-            result,used,before,after=eye.correct_rim(a,result,rest_eye,current_eye,ids,c['smooth_graph'],c['protect'],locked,c['seam_batches'],valid,rest_surface,current_surface)
+            local_locked=locked.copy()
+            for other,node in d['parts'].items():
+                if other!=pid and node.get('lid_rim'):local_locked[np.asarray(node['lid_rim'],int)]=True
+            result,used,before,after=eye.correct_rim(a,result,rest_eye,current_eye,ids,c['smooth_graph'],c['protect'],local_locked,c['seam_batches'],valid,rest_surface,current_surface)
             c['rim_metrics'][pid]=(used,before,after)
             notes.append(f"안구 {'표면' if p.get('lid_surface',False) else '구형 근사'} 간격 {p['label']}: {before*1000:.3f}→{after*1000:.3f} mm"+(' / 기존 유지' if not used else ''))
         except ValueError as exc:notes.append('안구 간격 보정 생략: '+str(exc))
@@ -1488,7 +1491,7 @@ class CK_OT_refit_eye(SafeOp,Operator):
         if not 6<=len(ids)<=256: raise ValueError('안와 주변 정점 6~256개를 선택하세요.')
         o=objects_for(b,PID)[pid]; current=arr(local_matrix(o,b)); result=evaluate(b,ctx,True,False)
         c=get_cache(b); frame=eye.fit_socket(c['base'][ids],c.get('visible',result)[ids],mode)
-        old=dict(p); p.pop('socket',None); p.update(indices=ids,mode=mode,lengths=[],fit='MULTI',offset=(np.linalg.inv(frame) @ current).tolist())
+        old=dict(p); p.pop('socket',None);p.pop('lid_rim',None);p.pop('lid_surface',None); p.update(indices=ids,mode=mode,lengths=[],fit='MULTI',offset=(np.linalg.inv(frame) @ current).tolist())
         try:
             put(b,d); evaluate(b,ctx,True,False); activate(ctx,o)
         except Exception:

@@ -116,6 +116,7 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                 k,sh=ck.proportion.landmarks(a,ck.meta(b)['controls'],ck.meta(b)['plane'])
                 row['proportion']={'max_mm':float(np.max(np.linalg.norm(x-a,axis=1))*1000),'height_before':float(np.ptp(a[:,2])),'height_after':float(np.ptp(x[:,2])),'expected_height_delta':float(np.dot(np.diff(k),[.06,.08,-.05])),'key_value':key.value,'pairs':len(ck.overlap_query(ck.get_cache(b),True)(x)),'repair':ck.get_cache(b).get('proportion_metrics')}
                 assert row['proportion']['max_mm']>1 and not row['proportion']['pairs'] and key.value==0
+                assert abs(row['proportion']['height_after']-row['proportion']['height_before']-row['proportion']['expected_height_delta'])<.0001
                 render(a,faces,name+'_body_original',head,front,full=True);render(x,faces,name+'_body_length',head,front,full=True)
             except Exception as ex:row['proportion']={'error':repr(ex)}
         # Public eye meshes: heuristic rim candidates only; no hand-annotated eyelid ground truth.

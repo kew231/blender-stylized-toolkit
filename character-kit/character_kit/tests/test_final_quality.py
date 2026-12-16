@@ -37,6 +37,14 @@ class FinalQuality(unittest.TestCase):
         self.assertGreater(np.max(np.abs(x-a)),.01)
         np.testing.assert_array_equal(x[0],a[0])
         np.testing.assert_array_equal(sh.deform(a,c,0,-1,[0,0,0,0],p,()),a)
+    def test_coherent_contact_repair(self):
+        fs=importlib.import_module(pkg.__name__+'.final_solver')
+        a=np.array([[0.,0,0],[1,0,0],[0,1,0],[.25,.25,.01],[.5,.25,.01],[.25,.25,.03]])
+        raw=a.copy();raw[:3,2]+=.10;raw[3:,2]+=.08
+        t=np.array([[0,1,2],[3,4,5]]);e=np.array([[0,1],[1,2],[2,0],[3,4],[4,5],[5,3]])
+        def query(x):return {(0,1)} if x[3:,2].min()<=x[0,2]<=x[3:,2].max() else set()
+        x,left=fs.coherent_contact_repair(a,raw,t,query(raw),query,ss.prepare(a,e),np.zeros(6),(),limit=.05)
+        self.assertEqual(left,0);self.assertGreater(np.mean(x[:,2]-a[:,2]),.07)
     def test_contact_separation(self):
         fs=importlib.import_module(pkg.__name__+'.final_solver')
         a=np.array([[0.,0,0],[1,0,0],[0,1,0],[.25,.25,-.01],[.5,.25,-.01],[.25,.25,.01]])

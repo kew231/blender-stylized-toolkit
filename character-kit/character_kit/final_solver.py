@@ -332,3 +332,52 @@ def separate_contact_candidates(raw,triangles,pairs,query,graph,protect,seams,va
         if len(best_contacts)>=len(contacts):break
         x,contacts=best,set(best_contacts)
     return x,len(contacts)
+
+
+def coherent_contact_repair(base,raw,triangles,pairs,query,graph,protect,seams,valid=lambda x:True,limit=None):
+    """Try a common local displacement before reducing the global morph.
+    The original geometry of a newly intersecting pair is nonintersecting in
+    the baseline audit. A shared translation preserves that local relation.
+    Nearby vertices receive a bounded graph-diffused correction.
+    """
+    a=np.asarray(base,float);r=np.asarray(raw,float);t=np.asarray(triangles,int)
+    fixed=np.asarray(protect)>1e-8;limit=float(np.linalg.norm(np.ptp(a,axis=0))*.008 if limit is None else limit)
+    x=r.copy();contacts=set(pairs)
+    from . import surface_smooth
+    for _ in range(min(8,max(2,len(contacts)*2))):
+        if not contacts:return x,0
+        best=x;best_contacts=contacts;best_err=float(np.sum((x-r)**2))
+        for i,j in sorted(contacts)[:8]:
+            ids=np.unique(t[[i,j]]);free=ids[~fixed[ids]]
+            if not len(free):continue
+            delta=x-a
+            centers=[delta[ids].mean(axis=0),delta[t[i]].mean(axis=0),delta[t[j]].mean(axis=0)]
+            if fixed[ids].any():centers.insert(0,delta[ids[fixed[ids]]].mean(axis=0))
+            # A local affine map can retain the intended axial stretch when
+            # a common rigid offset would change the shape more than needed.
+            ref=a[ids]-a[ids].mean(axis=0);dst=x[ids]-x[ids].mean(axis=0)
+            mat=np.eye(3)+np.linalg.lstsq(ref,dst-ref,rcond=1e-5)[0]
+            if np.isfinite(mat).all() and .5<np.linalg.det(mat)<2 and np.linalg.norm(mat-np.eye(3))<.5:
+                affine=ref @ mat+x[ids].mean(axis=0)
+            else:affine=None
+            targets=[a[ids]+center for center in centers]
+            if affine is not None:targets.append(affine)
+            for target in targets:
+                corr=np.zeros_like(x);corr[free]=target[~fixed[ids]]-x[free]
+                if np.max(np.linalg.norm(corr,axis=1))>limit:continue
+                seeds=np.zeros(len(a),bool);seeds[free]=True;stop=np.zeros(len(a),bool);stop[ids]=True
+                for rings in (1,3,6):
+                    freedom=grow(seeds,graph,rings)&~fixed
+                    current=corr.copy()
+                    for __ in range(rings+1):
+                        avg=surface_smooth.average(current,graph);sel=freedom&~stop
+                        current[sel]=.65*avg[sel];current[stop]=corr[stop];current[~freedom]=0
+                    cand=share_correction(x,x+current,freedom,seams)
+                    if np.max(np.linalg.norm(cand-r,axis=1))>limit or not valid(cand):continue
+                    hit=query(cand);err=float(np.sum((cand-r)**2))
+                    if (len(hit),err)<(len(best_contacts),best_err):
+                        best,best_contacts,best_err=cand,hit,err
+            if not best_contacts:break
+        if len(best_contacts)>=len(contacts):break
+        x,contacts=best,set(best_contacts)
+    return x,len(contacts)

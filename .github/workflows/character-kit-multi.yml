@@ -22,11 +22,14 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           archive=blender-5.3.1-linux-x64.tar.xz
-          curl -fL --retry 2 "https://download.blender.org/release/Blender5.3/blender-5.3.1.sha256" -o checksums.txt
-          curl -fL --retry 2 "https://download.blender.org/release/Blender5.3/$archive" -o "$archive"
-          grep -F "$archive" checksums.txt | sha256sum --check --strict
-          mkdir -p blender
-          tar -xJf "$archive" -C blender --strip-components=1
+          for base in https://mirror.blender.org/release/Blender5.3 https://download.blender.org/release/Blender5.3; do
+            if curl -fL --retry 1 "$base/blender-5.3.1.sha256" -o checksums.txt && curl -fL --retry 1 "$base/$archive" -o "$archive" && grep -F "$archive" checksums.txt | sha256sum --check --strict; then
+              mkdir -p blender
+              tar -xJf "$archive" -C blender --strip-components=1
+              exit 0
+            fi
+          done
+          exit 1
       - name: Inventory native assets
         run: |
           file=$(find /tmp/human -name 'human_base_meshes_bundle.blend' -print -quit)

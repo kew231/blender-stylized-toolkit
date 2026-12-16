@@ -72,7 +72,7 @@ def render(region, size=256):
     im=np.zeros((size,size,3),dtype=float)+np.array([32,39,49])
     outline=(163,180,198); detail=(105,126,146); center=(68,87,108)
     def paint(dist, width, color):
-        alpha=np.clip((width/2+.65-dist)*size/200,0,1)[...,None]
+        alpha=np.clip((width/2-dist)*size/200+.5,0,1)[...,None]
         im[:]=im*(1-alpha)+np.array(color)*alpha
     def line(a,b,width=1.4,color=outline):
         x,y=a;u,w=b;dx=u-x;dy=w-y
@@ -135,10 +135,10 @@ def render(region, size=256):
     for i,(x,y) in enumerate(points(region)):
         # dark halo + amber primary dot, second dot outlines the mirrored site.
         r=4.5 if region in FACE else 4.0
-        paint(np.maximum(np.hypot(xx-x,yy-y)-(r+2.2),0),1.2,(25,31,39))
+        paint(np.hypot(xx-x,yy-y)-(r+2.2),1.2,(25,31,39))
         circle(x,y,r+4.2,1.4,(255,189,80))
         if i==0:
-            paint(np.maximum(np.hypot(xx-x,yy-y)-r,0),.7,(255,189,80))
+            paint(np.hypot(xx-x,yy-y)-r,.7,(255,189,80))
         else:
             circle(x,y,r,2.2,(255,189,80))
         for a,b in [((x-r-8,y),(x-r-5,y)),((x+r+5,y),(x+r+8,y)),((x,y-r-8),(x,y-r-5)),((x,y+r+5),(x,y+r+8))]:

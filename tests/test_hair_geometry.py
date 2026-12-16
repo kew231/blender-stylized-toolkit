@@ -60,6 +60,22 @@ class HairGeometry(unittest.TestCase):
         self.assertEqual(M['generate'](path,segments=16,across=5,adaptive=True)[0],
                          M['generate'](path,segments=16,across=5)[0])
 
+    def test_blade_profile_and_taper(self):
+        path=[(0,0,0),(0,.2,0)]
+        args=dict(segments=16,across=4)
+        blade,f,uv=M['generate'](path,**args)
+        rounded,rf,ruv=M['generate'](path,profile='ROUND',**args)
+        self.assertEqual((f,uv),(rf,ruv))
+        self.assertEqual(blade[2],path[0])
+        self.assertEqual(blade[-3],path[-1])
+        width=lambda row: M['length'](M['sub'](blade[5*row],blade[5*row+4]))
+        self.assertAlmostEqual(width(0),.035)
+        self.assertAlmostEqual(width(16),.001)
+        self.assertLess(width(8),width(0)*.55)
+        self.assertNotEqual(blade[1],rounded[1])
+        with self.assertRaises(ValueError):
+            M['generate'](path,profile='invalid')
+
     def test_invalid(self):
         for kwargs in ({'segments':0},{'across':1},{'tip_width':0},{'roundness':2},{'thickness':.1}):
             with self.assertRaises(ValueError): M['generate']([(0,0,0),(0,1,0)],**kwargs)

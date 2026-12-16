@@ -81,7 +81,7 @@ def change(p):
         assert bpy.ops.ck.detail_link(mode='ADAPTIVE')=={'FINISHED'}
         s.detail_display='ALL'
     elif p=='numeric':s.ui_auto_detail=False;s.ui_quick_shape=True
-        elif p=='pivot':s.detail_display='ALL';s.ui_auto_detail=False;s.ui_quick_shape=False;s.ui_pivot=True
+    elif p=='pivot':s.detail_display='ALL';s.ui_auto_detail=False;s.ui_quick_shape=False;s.ui_pivot=True
     elif p=='performance':s.ui_performance=True;s.ui_pivot=False
     elif p=='surface':s.ui_performance=False;s.ui_surface=True;s.ui_pivot=False
     elif p=='shape':s.ui_surface=False;s.ui_shape=True

@@ -1,3 +1,5 @@
+v0.7.0 RC: numeric landmark controls and quintic transitions. Current verification is in CI; older history below is not this release's validation.
+
 v0.6.0 RC: new structural and regional contact mode; current results must be read from the v0.6.0 CI logs. Older test history below is not current validation.
 
 Character Kit v0.5.1 RC — actual validation record

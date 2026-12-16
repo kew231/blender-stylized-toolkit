@@ -12,12 +12,12 @@ from mathutils.kdtree import KDTree
 import json, os, uuid, time, traceback
 from pathlib import Path
 import numpy as np
-from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure
+from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure, quick_shape
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
 FOLLOW_ROT='ck_detail_follow_rotation'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.6.0'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.7.0'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -751,6 +751,7 @@ class CK_Settings(PropertyGroup):
     body_chain_enabled:BoolProperty(name='목·하체 연결 웨이트',default=True)
     adaptive_weights:BoolProperty(name='자동 국소 웨이트',default=True)
     ui_maintenance:BoolProperty(name='마스터 편집·복구',default=False)
+    ui_quick_shape:BoolProperty(name='수치 형태 조절',default=False)
     ui_auto_detail:BoolProperty(name='자동 세밀 피벗 생성',default=False)
     detail_density:EnumProperty(name='세밀화 수준',items=[('LIGHT','가볍게 (최대 24개)',''),('NORMAL','균형 (최대 48개)',''),('HIGH','상세 (최대 80개)','')],default='NORMAL')
     detail_scope:EnumProperty(name='생성 범위',items=[('ALL','전체',''),('FACE','얼굴',''),('CONTOUR','얼굴 윤곽·볼·턱선',''),('JAW_DETAIL','턱선·하악부 집중',''),('CHEEK_DETAIL','볼살·광대·관자놀이 집중',''),('BODY','몸체','')],default='ALL')
@@ -2983,6 +2984,36 @@ class CK_OT_final_solver(SafeOp,Operator):
             raise
         self.report({'INFO'},'정밀 솔버 기능 '+('켜짐' if enable else '꺼짐'))
 
+
+class CK_OT_quick_shape(SafeOp,Operator):
+    bl_idname='ck.quick_shape';bl_label='수치 형태 조절';bl_options={'REGISTER','UNDO'}
+    action:EnumProperty(name='형태',items=[(k,v[-1],'') for k,v in quick_shape.SPECS.items()],default='HEAD_WIDTH')
+    value:FloatProperty(name='기준 대비 변화 (%)',min=-40,max=40,default=0,precision=2)
+    area:BoolProperty(name='X/Y 단면 면적 비율 유지',default=False)
+    def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=380)
+    def draw(self,ctx):
+        l=self.layout;l.prop(self,'action');l.prop(self,'value',slider=True);spec=quick_shape.SPECS[self.action]
+        if spec[1]=='S' and spec[2] in (0,1) and spec[0] in {'WAIST','PELVIS_VOLUME','RIBCAGE','NECK'}:l.prop(self,'area')
+        l.label(text='크기: 기준 대비 % / 이동: 기준 길이 대비 %')
+        l.label(text='0은 해당 축만 기준값으로 복귀')
+        if spec[1]!='S':l.label(text='얼굴 이동 ±15%, 몸체 이동 ±8% 이내')
+    def run(self,ctx):
+        b=require_body(ctx);c=get_cache(b);d=c['d'];h=c['handles']
+        if b.mode!='OBJECT' or PAINT:raise ValueError('Object 모드에서 실행하세요.')
+        previous={i:arr(local_matrix(o,b)) for i,o in h.items()};spec=quick_shape.SPECS[self.action]
+        area=self.area and spec[1]=='S' and spec[2] in (0,1) and spec[0] in {'WAIST','PELVIS_VOLUME','RIBCAGE','NECK'}
+        target=quick_shape.targets(c['base'],d['controls'],previous,d['plane'],-1 if ctx.scene.ck.wizard_front=='NEG' else 1,self.action,self.value,area)
+        if any(h[i].parent!=b for i in target):raise ValueError('독립 조작점만 수치 조절 가능합니다.')
+        if area and (not d.get('structure_scale',False) or not set(target)<=structure.prepare(c['base'],d['controls'],d['plane'],c['protect']).keys()):raise ValueError('인체 단면 변형 및 AUTO 단면 등록 필요')
+        try:
+            for i,m in target.items():set_local(h[i],b,Matrix(m.tolist()))
+            ctx.view_layer.update();result=evaluate(b,ctx,True,False)
+            if result is None:raise ValueError('형태 계산 실패')
+        except Exception:
+            for i in target:set_local(h[i],b,Matrix(previous[i].tolist()))
+            ctx.view_layer.update();evaluate(b,ctx,True,False);raise
+        self.report({'INFO'},'수치 조절 완료 / 제한 적용 여부는 정밀 솔버 상태 확인')
+
 class CK_OT_inspect_intersections(SafeOp,Operator):
     bl_idname='ck.inspect_intersections';bl_label='메시 겹침 후보 검사';bl_options={'REGISTER'}
     def run(self,ctx):
@@ -3098,6 +3129,12 @@ def draw_morph(l,s,b,d,ctx):
     if not d['controls']:
         l.label(text='먼저 등록 탭에서 기준점을 만드세요.',icon='INFO');return
     draw_auto_detail(l,s,b,d)
+    numeric=fold(l,s,'ui_quick_shape','수치 형태 조절 · 얼굴/몸체')
+    if numeric:
+        available=[(k,v) for k,v in quick_shape.SPECS.items() if quick_shape.eligible(d['controls'],k)]
+        if not available:numeric.label(text='독립 기준점을 먼저 등록하세요.')
+        for action,spec in available:numeric.operator('ck.quick_shape',text=spec[-1]).action=action
+        numeric.label(text='단면 크기는 정밀 솔버의 인체 단면 기능 권장')
     l.prop(s,'control_filter',text='작업 부위')
     if any(v.get('detail_key') for v in d['controls'].values()):l.prop(s,'detail_display',text='세밀점 표시')
     sub=fold(l,s,'ui_display','표시·검색')
@@ -3214,7 +3251,7 @@ class CK_PT_main(Panel):
         else:draw_library(l,s)
         status_box(l,s)
 
-CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
 
 def draw_centerline():
     global CENTER_DRAW_COUNT,CENTER_DRAW_ERROR,CENTER_SHADER,CENTER_BATCH,CENTER_BATCH_KEY

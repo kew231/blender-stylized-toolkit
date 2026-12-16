@@ -1,7 +1,7 @@
 name: Character Kit public model render
 on:
   push:
-    branches: [ci/character-kit-public-model-render, release/character-kit-v0.6.0-rc]
+    branches: [ci/character-kit-public-model-render, release/character-kit-v0.7.0-rc]
 permissions:
   contents: read
 jobs:
@@ -48,12 +48,12 @@ jobs:
                   im=Image.open(p/(name+'_'+view+'.png')).convert('RGB').resize((w,h),Image.Resampling.LANCZOS)
                   canvas.paste(im,(w*i,48))
                   d.text((w*i+20,12),label,font=font,fill='white')
-              d.text((20,h+60),'Character Kit v0.6.0 RC | Blender 5.3.1 | MakeHuman HM08 CC0 | Identical camera / geometry only',font=small,fill=(180,190,200))
+              d.text((20,h+60),'Character Kit v0.7.0 RC | Blender 5.3.1 | MakeHuman HM08 CC0 | Identical camera / geometry only',font=small,fill=(180,190,200))
               canvas.save(p/('comparison_'+view+'.png'))
           PY
           cp /tmp/mh-license.md public-model-results/SOURCE_LICENSE.md
       - uses: actions/upload-artifact@v4
         with:
-          name: Character-Kit-0.6.0-HM08-results
+          name: Character-Kit-0.7.0-HM08-results
           path: public-model-results/
           if-no-files-found: error

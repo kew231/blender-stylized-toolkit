@@ -1,3 +1,6 @@
+# v0.7.0 RC — numeric shape controls
+23 registered-landmark actions; absolute relative-to-rest axis adjustments, not cumulative. Face moves use estimated face span; body moves use model height. Optional torso X/Y reciprocal scaling preserves core width×depth product, not physical volume. Quintic structural transitions. No weight writes. Confirm front direction. Apply-on-confirm dialog, not live dragging.
+
 # v0.6.0 RC — structure scale
 Opt-in in Advanced Morph > precise solver > structural section scaling; confirm HEAD/WAIST/PELVIS_VOLUME on an upright body. Broad X/Y/Z scale consumes only eligible AUTO controls, leaving manual masks and old masters unchanged unless enabled. Simultaneous torso scales interpolate across core sections instead of adding overlapping masks. Regional contact rollback remains discrete; no continuous collision guarantee.
 

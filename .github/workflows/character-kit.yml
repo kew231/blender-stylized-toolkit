@@ -1,7 +1,7 @@
 name: Character Kit verification and build
 on:
   push:
-    branches: [main, release/character-kit-v0.5.1-rc, release/character-kit-v0.6.0-rc]
+    branches: [main, release/character-kit-v0.5.1-rc, release/character-kit-v0.7.0-rc]
     paths:
       - 'character-kit/**'
       - 'tools/privacy_check.py'
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in wizard_smoke smoothing_smoke smoke face_smoke volume_smoke release_smoke failure_smoke maintenance_smoke edit_recovery_smoke clean_copy_keys_smoke weight_seam_smoke a_pose_smoke performance_smoke eye_pivot_smoke body_chain_042_smoke final_solver_smoke solver_kernel_smoke dense_solver_smoke auto_detail_smoke contour_detail_smoke detail_link_smoke adaptive_engine_smoke; do
+          for name in wizard_smoke smoothing_smoke smoke face_smoke volume_smoke release_smoke failure_smoke maintenance_smoke edit_recovery_smoke clean_copy_keys_smoke weight_seam_smoke a_pose_smoke performance_smoke eye_pivot_smoke body_chain_042_smoke final_solver_smoke solver_kernel_smoke dense_solver_smoke auto_detail_smoke contour_detail_smoke detail_link_smoke adaptive_engine_smoke quick_shape_smoke; do
             echo "Testing blender_$name.py"
             "$RUNNER_TEMP/blender/blender" --background --factory-startup --python-exit-code 1 --python "character-kit/character_kit/tests/blender_$name.py"
           done
@@ -72,13 +72,13 @@ jobs:
         run: python character-kit/build_zip.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Character-Kit-0.6.0-RC
-          path: character-kit/Character_Kit_0.6.0_RC.zip
+          name: Character-Kit-0.7.0-RC
+          path: character-kit/Character_Kit_0.7.0_RC.zip
           if-no-files-found: error
           retention-days: 30
 
   windows:
-    if: github.ref == 'refs/heads/release/character-kit-v0.6.0-rc'
+    if: github.ref == 'refs/heads/release/character-kit-v0.7.0-rc'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -112,7 +112,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($name in @('smoke','wizard_smoke','body_chain_042_smoke','final_solver_smoke','adaptive_engine_smoke')) {
+          foreach ($name in @('smoke','wizard_smoke','body_chain_042_smoke','final_solver_smoke','adaptive_engine_smoke','quick_shape_smoke')) {
             & $env:CK_BLENDER_EXE --background --factory-startup --python-exit-code 1 --python "character-kit/character_kit/tests/blender_$name.py"
             if ($LASTEXITCODE -ne 0) { throw "Failed $name" }
           }

@@ -6,7 +6,7 @@ import numpy as np
 REGIONS={'HEAD','WAIST','PELVIS_VOLUME','RIBCAGE','ABDOMEN','NECK'}
 
 def smooth(x):
-    t=np.clip(x,0.,1.);return t*t*(3.-2.*t)
+    t=np.clip(x,0.,1.);return t*t*t*(t*(6.*t-15.)+10.)
 
 def prepare(base,controls,plane,protect):
     a=np.asarray(base,float); h=float(np.ptp(a[:,2])); plans={}

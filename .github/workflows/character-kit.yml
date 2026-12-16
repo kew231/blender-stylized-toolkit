@@ -69,7 +69,7 @@ jobs:
         run: python character-kit/build_zip.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Character-Kit-0.2.1
-          path: character-kit/Character_Kit_0.2.1.zip
+          name: Character-Kit-0.2.2
+          path: character-kit/Character_Kit_0.2.2.zip
           if-no-files-found: error
           retention-days: 30

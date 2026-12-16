@@ -2,6 +2,13 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## Character Kit 0.2.2
+
+- Validate each preview against its owner and logical region; invalidate stale previews on recommendation failure without discarding the previous confirmed landmark.
+- Keep the active point larger than confirmed points; disable confirmation and focus until a valid preview exists.
+- Improve schematic fallback and single/paired registration hints.
+- Test injected recommendation failures and recovery in Blender.
+
 ## Character Kit 0.2.1
 
 - Keep confirmed landmarks visible and temporarily non-selectable during guided registration; restore prior selection restrictions on exit.

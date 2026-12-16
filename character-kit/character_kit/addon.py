@@ -15,7 +15,7 @@ import numpy as np
 from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.2.1'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.2.2'; GUIDE='ck_socket_guide'
 CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 I4=Matrix.Identity(4)
 REGIONS=[('CUSTOM','직접 이름 지정',''),('CHIN','턱 중심',''),('JAW','턱 옆',''),('JAW_HINGE','턱관절 회전 중심',''),('CHEEK','광대',''),('CHEEK_PAD','볼살',''),('NASOLABIAL','팔자/입 주변',''),('TEMPLE','관자놀이',''),('FOREHEAD','이마',''),('EYE_BAG','눈 밑',''),('ORBIT','안와 중심',''),('EYE_IN','눈 안쪽',''),('EYE_OUT','눈꼬리',''),('EYE_UP','위 눈꺼풀',''),('EYE_LOW','아래 눈꺼풀',''),('BROW','눈썹 중심',''),('BROW_IN','눈썹 안쪽',''),('BROW_OUT','눈썹 꼬리',''),('BROW_ARCH','눈썹 굴곡',''),('NOSE_ROOT','미간/코 시작',''),('NOSE_BRIDGE','콧대',''),('NOSE','코끝',''),('NOSTRIL','콧방울',''),('NOSE_WING','콧볼',''),('COLUMELLA','비주',''),('PHILTRUM','인중',''),('MOUTH_CENTER','입 중심',''),('MOUTH','입꼬리',''),('LIP','입술 중앙',''),('LIP_UP','윗입술 중심',''),('LIP_LOW','아랫입술 중심',''),('LIP_BOW','입술 산',''),('LIP_EDGE','입술 외곽',''),('CHIN_CREASE','턱 아래 입술 경계',''),('EAR','귀',''),('HEAD','두상',''),('NECK','목',''),('SHOULDER','어깨',''),('ELBOW','팔꿈치',''),('WRIST','손목',''),('HAND','손',''),('FINGER','손가락',''),('CHEST','가슴',''),('WAIST','허리',''),('HIP','골반',''),('KNEE','무릎',''),('ANKLE','발목',''),('FOOT','발','')]
@@ -1511,6 +1511,7 @@ class CK_OT_capture_shape(SafeOp,Operator):
 REGION_LABELS={v[1]:v[0] for v in REGIONS}
 WIZ_MARK='ck_wizard_preview'
 WIZ_SELECT='ck_wizard_prior_hide_select'
+WIZ_REGION='ck_wizard_region'
 
 def wizard_body(ctx):
     s=ctx.scene.ck; b=s.wizard_owner
@@ -1541,8 +1542,15 @@ def wizard_step(s):
 
 def clear_marker(ctx):
     s=ctx.scene.ck; o=s.wizard_marker
-    if o and o.get(WIZ_MARK):bpy.data.objects.remove(o,do_unlink=True)
     s.wizard_marker=None
+    if o and o.get(WIZ_MARK):bpy.data.objects.remove(o,do_unlink=True)
+
+def wizard_marker_ready(s,step):
+    try:
+        o=s.wizard_marker;b=s.wizard_owner
+        return bool(step and b and o and o.get(WIZ_MARK) and o.parent==b and
+                    o.get(OWNER)==b.get(OWNER) and o.get(WIZ_REGION)==step[0])
+    except (ReferenceError,RuntimeError,AttributeError):return False
 
 def restore_wizard_selection(scene):
     # Restore only controls that were temporarily locked by this wizard.
@@ -1575,7 +1583,9 @@ def apply_visibility(ctx,b,select=None):
         o.show_name=bool(s.show_labels and show and not in_wizard)
         region=region_of(d['controls'][key]); group=wizard.group(region)
         size=(.0045 if group in {'FACE','EYES','NOSE','MOUTH'} else .006) if in_wizard else (.0035 if group in {'FACE','EYES','NOSE','MOUTH'} else .006)
-        o.empty_display_size=max(diag*size*s.handle_size,.0001)
+        scaled=size*s.handle_size
+        if in_wizard:scaled=min(scaled,.0055)
+        o.empty_display_size=max(diag*scaled,.0001)
     if previous in h.values() and (previous.hide_get() or in_wizard):activate(ctx,b)
 
 def wizard_end(ctx,b=None):
@@ -1603,6 +1613,19 @@ def wizard_end(ctx,b=None):
     return warnings
 
 def wizard_preview(ctx,b):
+    # Never leave an old marker eligible for the next region after an error.
+    s=ctx.scene.ck
+    try:
+        if s.wizard_marker and s.wizard_marker.get(WIZ_MARK):s.wizard_marker[WIZ_REGION]=''
+        _wizard_preview(ctx,b)
+    except Exception:
+        try:clear_marker(ctx)
+        except Exception as exc:print('[Character Kit] Preview cleanup:',exc)
+        try:apply_visibility(ctx,b);activate(ctx,b)
+        except Exception as exc:print('[Character Kit] Preview recovery:',exc)
+        raise
+
+def _wizard_preview(ctx,b):
     s=ctx.scene.ck;d=meta(b); steps=wizard.steps(s.wizard_profile)
     existing={region_of(v) for v in d['controls'].values()}
     # Resume existing masters without duplicating registered logical regions.
@@ -1619,6 +1642,7 @@ def wizard_preview(ctx,b):
     o.name='CK • 다음: '+label;o.empty_display_type='SPHERE';o.empty_display_size=max(g['diag']*.008,.0001);o.show_in_front=True;o.show_name=True;o.hide_render=True;o.color=(1.,.65,.12,1.)
     parent_local(o,b,b,Matrix.Translation(Vector(point)));o.lock_location=(not paired,False,False);o.lock_rotation=(True,)*3;o.lock_scale=(True,)*3
     apply_visibility(ctx,b);activate(ctx,o)
+    o[WIZ_REGION]=region
     if s.wizard_auto_focus and (s.wizard_index==0 or previous_group!=group):
         ctx.view_layer.update();wizard_frame(ctx,b)
 
@@ -1659,7 +1683,7 @@ class CK_OT_wizard_next(WizardOp,Operator):
         if b.mode!='OBJECT':raise ValueError('Object Mode에서 확정하세요.')
         if not self.skip:
             o=s.wizard_marker
-            if not o or not o.get(WIZ_MARK) or o.parent!=b:raise ValueError('미리보기를 다시 추천하세요.')
+            if not wizard_marker_ready(s,step):raise ValueError('현재 단계의 점을 다시 추천하세요.')
             g=wizard_geometry(b);p=np.array(local_matrix(o,b).translation,dtype=float,copy=True);a=g['base'];d=meta(b)
             region,label,group,paired,_,_,_,_=step;s.region=region
             if not paired:p[0]=d['plane'];s.make_pair=False
@@ -1673,7 +1697,12 @@ class CK_OT_wizard_next(WizardOp,Operator):
             seed=int(np.argmin(np.linalg.norm(a-p,axis=1)))
             # All confirmed controls are neutral. Build their weights without evaluating the entire kit at every click.
             register_point(ctx,b,p,[seed],geometry=g,defer=True)
-        s.wizard_index+=1;wizard_preview(ctx,b)
+        s.wizard_index+=1
+        try:wizard_preview(ctx,b)
+        except Exception as exc:
+            # The preceding registration has succeeded. Return FINISHED so it
+            # remains undoable; the next point requires an explicit retry.
+            self.report({'WARNING'},'이전 단계 처리 완료. 다음 점 다시 추천 필요: '+str(exc))
 
 class CK_OT_wizard_stop(WizardOp,Operator):
     bl_idname='ck.wizard_stop';bl_label='등록 종료 (확정한 점 유지)';bl_options={'REGISTER','UNDO'}
@@ -1690,7 +1719,7 @@ class CK_OT_wizard_focus(WizardOp,Operator):
     bl_idname='ck.wizard_focus';bl_label='현재 부위 확대'
     def run(self,ctx):
         b=wizard_body(ctx);o=ctx.scene.ck.wizard_marker
-        if not o:raise ValueError('미리보기 점이 없습니다.')
+        if not wizard_marker_ready(ctx.scene.ck,wizard_step(ctx.scene.ck)):raise ValueError('현재 단계의 점을 다시 추천하세요.')
         activate(ctx,o);wizard_frame(ctx,b)
 
 class CK_OT_filter_controls(SafeOp,Operator):
@@ -1794,18 +1823,24 @@ def draw_wizard(l,s):
         box.label(text=step[1]+' · '+('좌우' if step[3] else '중앙'),icon='EMPTY_AXIS')
         box.label(text='G로 현재 점 이동 → 확정')
         box.label(text='큰 점: 현재 / 작은 점: 확정 완료')
-        if not s.wizard_marker:box.label(text='추천점 없음: 다시 추천',icon='ERROR')
-        row=box.row(align=True);row.scale_y=1.6;row.operator('ck.wizard_next',text='확정 · 다음',icon='CHECKMARK');row.operator('ck.wizard_next',text='건너뛰기').skip=True
-        row=box.row(align=True);row.operator('ck.wizard_focus',text='점 선택');row.operator('ck.wizard_resuggest',text='다시 추천')
+        ready=wizard_marker_ready(s,step)
+        if not ready:box.label(text='현재 추천점 없음: 다시 추천',icon='ERROR')
+        row=box.row(align=True);row.scale_y=1.6
+        sub=row.row(align=True);sub.enabled=ready;sub.operator('ck.wizard_next',text='확정 · 다음',icon='CHECKMARK')
+        row.operator('ck.wizard_next',text='건너뛰기').skip=True
+        row=box.row(align=True)
+        sub=row.row(align=True);sub.enabled=ready;sub.operator('ck.wizard_focus',text='점 선택')
+        row.operator('ck.wizard_resuggest',text='다시 추천')
         box.prop(s,'wizard_show_confirmed')
         box.prop(s,'wizard_show_guide')
         if s.wizard_show_guide:
             guide=box.box();guide.label(text='기준점 위치 예시',icon='IMAGE_DATA')
             value=landmark_guide.icon(step[0])
             if value:guide.template_icon(icon_value=value,scale=7)
+            else:guide.label(text='그림 없음 · 아래 위치 설명 참고',icon='INFO')
             guide.label(text=landmark_guide.hint(step[0]))
             if step[0]=='GLUTE':guide.label(text='후면 기준')
-            elif step[3]:guide.label(text='양쪽 위치 중 한쪽을 지정')
+            elif step[3]:guide.label(text='한쪽 지정 → 양쪽 등록' if s.make_pair else '한쪽만 등록')
             guide.label(text='예시는 모델에 맞게 조정하세요.')
         box.prop(s,'radius',text='영향 반경 (%)')
         if step[3]:box.prop(s,'make_pair',text='좌우 함께 등록')
@@ -1888,7 +1923,7 @@ def draw_library(l,s):
     if sub:sub.prop(s,'library');sub.operator('ck.open_library');sub.operator('ck.save_preset');sub.operator('ck.load_preset')
 
 class CK_PT_main(Panel):
-    bl_label='Character Kit 0.2.1'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
+    bl_label='Character Kit 0.2.2'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
     def draw(self,ctx):
         l=self.layout;s=ctx.scene.ck
         if s.wizard_index>=0:draw_wizard(l,s);return

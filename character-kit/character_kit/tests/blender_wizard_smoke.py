@@ -14,9 +14,27 @@ b=s.body;s.wizard_profile='QUICK_FACE';s.wizard_head_only=True;s.wizard_auto_foc
 assert bpy.ops.ck.wizard_start()=={'FINISHED'}
 assert s.region=='CHIN' and s.wizard_marker.show_in_front and s.wizard_marker.lock_location[0]
 assert not s.make_pair
+assert ck.wizard_marker_ready(s,ck.wizard_step(s))
 s.wizard_marker.location.x=.01 # deliberate off-axis data; central policy overrides it
 s.make_pair=True # deliberately wrong setting
-assert bpy.ops.ck.wizard_next()=={'FINISHED'}
+# Fail only the next recommendation after the Chin has been committed.
+original_suggest=ck.wizard.suggest
+def fail_suggest(*args,**kwargs):raise RuntimeError('INJECTED_NEXT_RECOMMENDATION_FAILURE')
+ck.wizard.suggest=fail_suggest
+try:
+    assert bpy.ops.ck.wizard_next()=={'FINISHED'}
+    assert s.wizard_index==1 and s.wizard_marker is None
+    assert not ck.wizard_marker_ready(s,ck.wizard_step(s))
+    assert len(ck.meta(b)['controls'])==1
+    try:
+        rejected=bpy.ops.ck.wizard_next()
+        assert rejected=={'CANCELLED'}
+    except RuntimeError as exc:assert '다시 추천' in str(exc)
+    assert len(ck.meta(b)['controls'])==1
+    assert s.wizard_index==1
+finally:ck.wizard.suggest=original_suggest
+assert bpy.ops.ck.wizard_resuggest()=={'FINISHED'}
+assert ck.wizard_marker_ready(s,ck.wizard_step(s))
 d=ck.meta(b);assert len(d['controls'])==1
 cid=next(iter(d['controls']));assert d['controls'][cid]['pair'] is None and d['controls'][cid]['rest'][0][3]==0
 chin=ck.objects_for(b,ck.CID)[cid]
@@ -28,6 +46,11 @@ assert chin.hide_get() and chin.hide_select and not s.wizard_marker.hide_get()
 s.wizard_show_confirmed=True
 assert not chin.hide_get()
 assert s.region=='JAW'
+# The current preview must be larger even when normal controls are enlarged.
+s.handle_size=3
+ck.apply_visibility(ctx,b)
+assert chin.empty_display_size<s.wizard_marker.empty_display_size
+s.handle_size=1
 assert bpy.ops.ck.wizard_next()=={'FINISHED'}
 d=ck.meta(b);assert len(d['controls'])==3
 assert sum(v.get('pair') is not None for v in d['controls'].values())==2

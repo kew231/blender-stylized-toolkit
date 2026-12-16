@@ -7,7 +7,7 @@ if not defined BLENDER for /f "delims=" %%I in ('where blender.exe 2^>nul') do i
 if not defined BLENDER set /p "BLENDER=Enter full path to blender.exe (without quotes): "
 set "BLENDER=%BLENDER:"=%"
 if not exist "%BLENDER%" (echo Blender executable not found.& pause & exit /b 1)
-set "LOG=%TEMP%\CharacterKit_0.2.1_%RANDOM%_%RANDOM%.log"
+set "LOG=%TEMP%\CharacterKit_0.2.2_%RANDOM%_%RANDOM%.log"
 >"%LOG%" echo Character Kit actual Blender integration tests
 "%BLENDER%" --version >>"%LOG%" 2>&1
 for %%T in (blender_wizard_smoke.py blender_smoothing_smoke.py blender_smoke.py blender_face_smoke.py blender_volume_smoke.py blender_release_smoke.py blender_failure_smoke.py) do (

@@ -1,4 +1,4 @@
-# Character Kit | Morph Rig v0.2.1
+# Character Kit | Morph Rig v0.2.2
 
 [한국어 사용법](README.ko.md) · [Testing](TESTING.md) · [Toolkit](../README.md)
 
@@ -35,3 +35,5 @@ Pure Python regression tests need NumPy. Run `python -m unittest discover -s cha
 Geometry-based landmark recommendations require manual confirmation. Keep the master topology fixed after registration. Windows manual UI interaction, extreme deformation, multi-object master registration, clothing collision, and artistic quality are not guaranteed.
 
 GPL-3.0-or-later; see [LICENSE](../LICENSE). No private character models, artwork, project assets, credentials, generated logs or Blender binaries are included.
+
+If the next recommendation fails after a successful confirmation, the previous point is preserved and the old preview cannot be confirmed for another region. Choose Recommend Again to resume.

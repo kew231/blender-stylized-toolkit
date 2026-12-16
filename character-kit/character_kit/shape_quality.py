@@ -34,8 +34,12 @@ def polish(base,raw,ref,graph,weights,locked,protect,seams,valid=lambda x:True):
         if i not in (1,3,5,9):continue
         correction=cur-orig;n=np.linalg.norm(correction,axis=1)
         correction*=np.minimum(1.,limit/np.maximum(n,1e-30))[:,None]
-        cand=final_solver.share_correction(r,r+correction,freedom,seams)
-        m=metrics(a,cand,ref,graph,w)
-        if m[0]<best_m[0]-1e-15 and all(y<=x+max(.002,.02*x) for x,y in zip(initial[1:],m[1:])) and not any(adaptive_engine.distortion_counts(cand,ref)) and valid(cand):
-            best=cand;best_m=m
+        # Line-search the correction rather than accepting only a full step.
+        # Tiny safe steps can improve a transition without shifting the core.
+        for f in (1.,.5,.25,.125,.0625):
+            cand=final_solver.share_correction(r,r+correction*f,freedom,seams)
+            m=metrics(a,cand,ref,graph,w)
+            if m[0]<best_m[0]-1e-15 and all(y<=x+max(.003,.03*x) for x,y in zip(initial[1:],m[1:])) and not any(adaptive_engine.distortion_counts(cand,ref)) and valid(cand):
+                best=cand;best_m=m
+                break
     return best,best is not r,initial[0],best_m[0]

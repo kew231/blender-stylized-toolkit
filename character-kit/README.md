@@ -1,3 +1,5 @@
+Bust support: set the head-region fraction to exclude neck/shoulders before registering a head-only mesh (default 1.0 preserves legacy). Facial quality mode enables regional contact recovery and polishes after contact repair; it does not alter manual weights.
+
 # v0.8.0 RC — multi-model quality refinement
 Optional Advanced Morph > Face boundary polish. Restricted to facial-only AUTO controls; pins strong influence, manual masks, stationary points and protection. Accepts bounded displacement smoothing only when roughness improves, strain limits pass, and no new BVH candidates arise relative to the input. Head-only numeric movement now uses an explicit head-scale reference. See multi-model CI for results; not a guarantee of anatomical correctness.
 

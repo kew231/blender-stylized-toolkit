@@ -1,10 +1,10 @@
 """Adaptive local surface masks and safe neutral-pivot relocation."""
 import numpy as np
 
-def face_radius_percent(base,diag,radius,head_only,head_fraction):
-    if head_only:return float(radius)
+def face_radius_percent(base,diag,radius,head_only,head_fraction,bust_fraction=1.):
+    if head_only and bust_fraction>=1.:return float(radius)
     a=np.asarray(base,float);span=np.ptp(a[:,2])
-    head=a[a[:,2]>=a[:,2].max()-span*float(np.clip(head_fraction,.1,.55))]
+    head=a[a[:,2]>=a[:,2].max()-span*float(np.clip(bust_fraction,.4,1.) if head_only else np.clip(head_fraction,.1,.55))]
     if not len(head):return float(radius)
     scale=float(np.clip(np.linalg.norm(np.ptp(head,axis=0))/max(diag,1e-12),.12,1.))
     return max(.1,float(radius)*scale)
@@ -45,9 +45,9 @@ FACE_RADIUS_MULTIPLIER={
     'NOSE_WING':1.25,'PHILTRUM':1.2,'MOUTH_CENTER':1.45,
     'MOUTH':1.25,'LIP_UP':1.15,'LIP_LOW':1.15,'EAR':1.5,
 }
-def wizard_radius(base,diag,region,radius,head_only,head_fraction):
+def wizard_radius(base,diag,region,radius,head_only,head_fraction,bust_fraction=1.):
     if region not in FACE_RADIUS_MULTIPLIER:return float(radius)
-    return face_radius_percent(base,diag,radius*FACE_RADIUS_MULTIPLIER[region],head_only,head_fraction)
+    return face_radius_percent(base,diag,radius*FACE_RADIUS_MULTIPLIER[region],head_only,head_fraction,bust_fraction)
 
 
 def seam_pairs(base,faces,tolerance):

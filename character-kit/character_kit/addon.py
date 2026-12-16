@@ -532,7 +532,7 @@ def final_constraints(c,currents,result):
         try:
             query=overlap_query(c);pairs=query(result)
             if pairs:
-                solver=final_solver.resolve_collisions_regional if d.get('structure_scale',False) else final_solver.resolve_collisions
+                solver=final_solver.resolve_collisions_regional if d.get('structure_scale',False) or d.get('face_polish',False) else final_solver.resolve_collisions
                 desired=result.copy();result,left,factor=solver(a,result,tri,pairs,query,c['smooth_graph'],c['protect'],c['seam_batches'],valid)
                 c['collision_target_rms']=float(np.sqrt(np.mean(np.sum((result-desired)**2,axis=1))))
                 notes.append(f'신규 겹침 {len(pairs)}→{left} / 전체 배율 {factor:.0%}')
@@ -569,6 +569,7 @@ def evaluate(b,context,force=False,mirror=True):
                 result,factor,local=guard_distortion(c,result)
                 c['strain_factor']=min(main_factor,factor)
                 c['residual_strain_factor']=factor;c['strain_local']=main_local or local
+        result=final_constraints(c,currents,result)
         c['polish_status']='';c['polish_metrics']=None
         if d.get('face_polish',False) and not d.get('physical_volume',False) and not np.array_equal(result,c['base']):
             masks=shape_quality.influence(d['controls'],currents,c['weights'],c['base'])
@@ -581,7 +582,6 @@ def evaluate(b,context,force=False,mirror=True):
                     result=candidate;c['polish_metrics']=(used,before,after)
                     c['polish_status']='얼굴 경계 보정 적용' if used else '얼굴 경계: 기존 결과 유지'
                 except ValueError as exc:c['polish_status']='경계 보정 생략: '+str(exc)
-        result=final_constraints(c,currents,result)
         if c['polish_status']:c['final_status']=(c.get('final_status','')+' | '+c['polish_status']).strip(' |')
         if d.get('reject_extreme',True) and not np.array_equal(result,c['base']):
             q=face.severe_quality_cached(c['base'],result,c['quality_reference'])
@@ -745,6 +745,7 @@ class CK_Settings(PropertyGroup):
     wizard_profile:EnumProperty(name='등록 범위',items=[('ESSENTIAL','핵심 전체 (14단계)',''),('QUICK','빠른 전체 (25단계)',''),('QUICK_FACE','빠른 얼굴',''),('QUICK_BODY','빠른 몸체',''),('FACE','얼굴 상세',''),('BODY','몸체 상세',''),('FULL','전체 상세','')],default='ESSENTIAL')
     wizard_head_only:BoolProperty(name='머리만 있는 메시',default=False)
     wizard_front:EnumProperty(name='모델 앞 방향',items=[('NEG','-Y',''),('POS','+Y','')],default='NEG')
+    wizard_bust_fraction:FloatProperty(name='두상 영역 비율 (목·어깨 제외)',min=.4,max=1.,default=1.,subtype='FACTOR')
     wizard_head_fraction:FloatProperty(name='머리 높이 비율',min=.1,max=.55,default=.20,subtype='FACTOR')
     wizard_index:IntProperty(default=-1,min=-1)
     wizard_marker:PointerProperty(type=bpy.types.Object)
@@ -2274,7 +2275,7 @@ class CK_OT_rebuild_weights(SafeOp,Operator):
             row=wizard.SPECS.get(region)
             radius=float(info.get('weight_radius_pct',row[6] if row else s.radius))
             if 'weight_radius_pct' not in info and row and row[2] in {'FACE','EYES','NOSE','MOUTH'} and s.adaptive_weights:
-                radius=landmark_weights.wizard_radius(c['base'],c['diag'],region,radius,s.wizard_head_only,s.wizard_head_fraction)
+                radius=landmark_weights.wizard_radius(c['base'],c['diag'],region,radius,s.wizard_head_only,s.wizard_head_fraction,s.wizard_bust_fraction)
             hardness=float(info.get('weight_hardness',.15))
             point=np.asarray(info['rest'],float)[:3,3]
             plans[cid]=regenerate_control_weights(b,c,cid,point,radius,hardness,s.adaptive_weights,s.arm_support_enabled,s.body_chain_enabled,methods)
@@ -2768,12 +2769,12 @@ def _wizard_preview(ctx,b):
         wizard_end(ctx,b);s.section='MORPH';return
     region,label,group,paired,_,_,radius,kind=steps[s.wizard_index]
     previous_group=s.control_filter
-    g=wizard_geometry(b);point=wizard.suggest(g['base'],d['plane'],region,s.wizard_head_only,-1 if s.wizard_front=='NEG' else 1,s.wizard_head_fraction)
+    g=wizard_geometry(b);point=wizard.suggest(g['base'],d['plane'],region,s.wizard_head_only,-1 if s.wizard_front=='NEG' else 1,s.wizard_head_fraction,s.wizard_bust_fraction)
     if s.adaptive_weights and s.arm_support_enabled and region in arm_support.REGIONS:
         profile=arm_profile(g,d['plane'],1)
         if profile is not None:point=arm_support.pivot(profile,region)
     if s.adaptive_weights and group in {'FACE','EYES','NOSE','MOUTH'}:
-        radius=landmark_weights.wizard_radius(g['base'],g['diag'],region,radius,s.wizard_head_only,s.wizard_head_fraction)
+        radius=landmark_weights.wizard_radius(g['base'],g['diag'],region,radius,s.wizard_head_only,s.wizard_head_fraction,s.wizard_bust_fraction)
     s.region=region;s.radius=radius;s.kind=kind;s.make_pair=paired;s.hardness=.15;s.control_filter=group
     o=s.wizard_marker
     if not o or not o.get(WIZ_MARK):
@@ -3015,7 +3016,7 @@ class CK_OT_quick_shape(SafeOp,Operator):
         if b.mode!='OBJECT' or PAINT:raise ValueError('Object 모드에서 실행하세요.')
         previous={i:arr(local_matrix(o,b)) for i,o in h.items()};spec=quick_shape.SPECS[self.action]
         area=self.area and spec[1]=='S' and spec[2] in (0,1) and spec[0] in {'WAIST','PELVIS_VOLUME','RIBCAGE','NECK'}
-        target=quick_shape.targets(c['base'],d['controls'],previous,d['plane'],-1 if ctx.scene.ck.wizard_front=='NEG' else 1,self.action,self.value,area,ctx.scene.ck.wizard_head_only)
+        target=quick_shape.targets(c['base'],d['controls'],previous,d['plane'],-1 if ctx.scene.ck.wizard_front=='NEG' else 1,self.action,self.value,area,ctx.scene.ck.wizard_head_only,ctx.scene.ck.wizard_bust_fraction)
         if any(h[i].parent!=b for i in target):raise ValueError('독립 조작점만 수치 조절 가능합니다.')
         if area and (not d.get('structure_scale',False) or not set(target)<=structure.prepare(c['base'],d['controls'],d['plane'],c['protect']).keys()):raise ValueError('인체 단면 변형 및 AUTO 단면 등록 필요')
         try:
@@ -3107,7 +3108,7 @@ def draw_wizard(l,s):
             if s.wizard_marker:sub.prop(s.wizard_marker,'location',text='위치')
             if step[0]!='ORBIT':sub.prop(s,'wizard_snap')
             else:sub.label(text='눈 중심은 표면에 붙이지 않음')
-            sub.prop(s,'kind');sub.prop(s,'hardness');sub.prop(s,'wizard_front');sub.prop(s,'wizard_head_fraction')
+            sub.prop(s,'kind');sub.prop(s,'hardness');sub.prop(s,'wizard_front');sub.prop(s,'wizard_bust_fraction' if s.wizard_head_only else 'wizard_head_fraction')
     manage=fold(box,s,'wizard_manage','확정점 관리·삭제')
     if manage and s.wizard_owner:
         d=meta(s.wizard_owner);items=list(d['controls'].items())
@@ -3134,7 +3135,7 @@ def draw_setup(l,s,b,d):
     sub=fold(box,s,'ui_registration','추천 상세')
     if sub:
         sub.prop(s,'wizard_front');sub.prop(s,'wizard_auto_focus')
-        if not s.wizard_head_only:sub.prop(s,'wizard_head_fraction')
+        sub.prop(s,'wizard_bust_fraction' if s.wizard_head_only else 'wizard_head_fraction')
     sub=fold(l,s,'advanced','수동 등록 · 고급 설정')
     if sub:draw_advanced_morph(sub,s,b)
 

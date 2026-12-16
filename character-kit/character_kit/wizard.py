@@ -84,7 +84,7 @@ def classify(info,labels):
     label=info.get('label','').removesuffix('.L').removesuffix('.R')
     return group(labels.get(label,''))
 
-def suggest(base,plane,region,head_only=False,front=-1,head_fraction=.23):
+def suggest(base,plane,region,head_only=False,front=-1,head_fraction=.23,bust_fraction=1.):
     a=np.asarray(base,float)
     if a.ndim!=2 or a.shape[1]!=3 or not len(a) or not np.isfinite(a).all():raise ValueError('invalid base')
     if front not in (-1,1):raise ValueError('invalid front')
@@ -92,8 +92,8 @@ def suggest(base,plane,region,head_only=False,front=-1,head_fraction=.23):
     lo=a.min(0);hi=a.max(0);height=hi[2]-lo[2]
     if height<=1e-10:raise ValueError('mesh has no vertical height')
     is_face=region in {r[0] for r in FACE}
-    span=height if head_only or not is_face else height*float(np.clip(head_fraction,.10,.55))
-    bottom=lo[2] if head_only or not is_face else hi[2]-span
+    span=height*(float(np.clip(bust_fraction,.4,1.)) if head_only else float(np.clip(head_fraction,.10,.55))) if is_face else height
+    bottom=hi[2]-span if is_face else lo[2]
     z=bottom+span*zf
     band=np.abs(a[:,2]-z)<=max(span*.09,height*.008)
     if band.sum()<5:band=np.abs(a[:,2]-z)<=np.partition(np.abs(a[:,2]-z),min(19,len(a)-1))[min(19,len(a)-1)]+1e-12

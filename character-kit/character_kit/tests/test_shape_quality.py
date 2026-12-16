@@ -13,6 +13,14 @@ class Quality(unittest.TestCase):
         fixed=(w==0)|(w>=.9)|locked|(p>0)
         np.testing.assert_array_equal(out[fixed],raw[fixed]);self.assertLessEqual(after,before);self.assertLessEqual(np.max(np.linalg.norm(out-raw,axis=1)),.15*np.max(np.linalg.norm(raw-a,axis=1))+1e-12)
         np.testing.assert_array_equal(q.polish(a,raw,ae.distortion_reference(a,e,t),ss.prepare(a,e),w,locked,p,(),lambda x:False)[0],raw)
+    def test_bust_region(self):
+        wiz=importlib.import_module(pkg.__name__+'.wizard')
+        lw=importlib.import_module(pkg.__name__+'.landmark_weights')
+        a=np.array([(x,y,z) for z in np.linspace(0,1,101) for x in (-.08,0,.08) for y in (-.05,.05)])
+        old=wiz.suggest(a,0,'CHIN',True,-1,.2)
+        new=wiz.suggest(a,0,'CHIN',True,-1,.2,.65)
+        self.assertGreater(new[2],old[2]+.2)
+        self.assertLess(lw.wizard_radius(a,1.,'CHIN',3,True,.2,.65),lw.wizard_radius(a,1.,'CHIN',3,True,.2))
     def test_head_only_span(self):
         quick=importlib.import_module(pkg.__name__+'.quick_shape')
         a=np.array([[0,0,0],[0,0,.35]]);self.assertAlmostEqual(quick.face_span(a,{},True),.2275);self.assertAlmostEqual(quick.face_span(a,{}),.07)

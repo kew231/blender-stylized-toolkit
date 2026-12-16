@@ -12,9 +12,9 @@ for name in names:
     o=bpy.data.objects[name];a=np.array([tuple(o.matrix_world @ v.co) for v in o.data.vertices])
     faces=[tuple(p.vertices) for p in o.data.polygons];head=name.startswith('GEO-head')
     eyes=[obj for obj in bpy.data.objects if obj.type=='MESH' and obj.name.startswith(name+'.') and ('eye.' in obj.name or 'sclera.' in obj.name)]
-    ey=np.mean([tuple(obj.matrix_world @ obj.data.vertices[0].co) for obj in eyes],axis=0) if eyes else None
+    ey=np.mean([np.mean([tuple(obj.matrix_world @ v.co) for v in obj.data.vertices],axis=0) for obj in eyes],axis=0) if eyes else None
     front=1 if ey is not None and ey[1]>np.median(a[a[:,2]>a[:,2].max()-.18*np.ptp(a[:,2]),1]) else -1
-    h=np.ptp(a[:,2]);frac=.20 if ey is None else float(np.clip((a[:,2].max()-ey[2])/(.42*h),.14,.32))
+    h=np.ptp(a[:,2]);frac=(.8 if head else .20) if ey is None else float(np.clip((a[:,2].max()-ey[2])/(.42*h),.45 if head else .14,1. if head else .32))
     a[:,2]-=a[:,2].min();a[:,0]-=.5*(a[:,0].min()+a[:,0].max());a[:,1]-=.5*(a[:,1].min()+a[:,1].max());a*= (.35 if head else 1.75)/h
     fixtures.append((name,a,faces,head,front,frac))
 bpy.ops.wm.read_factory_settings(use_empty=True);character_kit.register()
@@ -37,7 +37,7 @@ for name,a,faces,head,front,frac in fixtures:
     row={'name':name,'vertices':len(a),'faces':len(faces),'head_only':head,'front':front,'head_fraction':frac}
     try:
         for obj in list(bpy.data.objects):bpy.data.objects.remove(obj,do_unlink=True)
-        ck.invalidate();ctx=bpy.context;s=ctx.scene.ck;s.body=None;s.wizard_index=-1;s.live=False;s.hide_source=False;s.wizard_auto_focus=False;s.mirror_move=False;s.wizard_head_only=head;s.wizard_front='NEG' if front==-1 else 'POS';s.wizard_head_fraction=frac
+        ck.invalidate();ctx=bpy.context;s=ctx.scene.ck;s.body=None;s.wizard_index=-1;s.live=False;s.hide_source=False;s.wizard_auto_focus=False;s.mirror_move=False;s.wizard_head_only=head;s.wizard_front='NEG' if front==-1 else 'POS';s.wizard_head_fraction=.20 if head else frac;s.wizard_bust_fraction=frac if head else 1.
         m=bpy.data.meshes.new(name);m.from_pydata(a.tolist(),[],faces);m.update()
         ob=bpy.data.objects.new(name,m);ctx.scene.collection.objects.link(ob);ck.activate(ctx,ob)
         assert bpy.ops.ck.register_model()=={'FINISHED'};b=s.body
@@ -62,6 +62,9 @@ for name,a,faces,head,front,frac in fixtures:
         assert len(actions)>=3,actions
         before=ck.evaluate(b,ctx,True,False).copy();c=ck.get_cache(b)
         base_contacts=ck.overlap_query(c)(before)
+        dd=ck.meta(b);dd['collision_repair']=False;ck.put(b,dd)
+        raw=ck.evaluate(b,ctx,True,False).copy();raw_pairs=len(ck.overlap_query(ck.get_cache(b))(raw))
+        dd=ck.meta(b);dd['collision_repair']=True;ck.put(b,dd)
         dd=ck.meta(b);dd['face_polish']=True;ck.put(b,dd)
         start=time.perf_counter();after=ck.evaluate(b,ctx,True,False).copy();elapsed=(time.perf_counter()-start)*1000
         c=ck.get_cache(b);contacts=ck.overlap_query(c)(after)
@@ -69,11 +72,12 @@ for name,a,faces,head,front,frac in fixtures:
         assert np.isfinite(after).all()
         assert len(contacts)<=len(base_contacts),(len(base_contacts),len(contacts))
         quality=ck.face.severe_quality_cached(a,after,c['quality_reference']);assert not sum(quality.values())
-        row.update(actions=actions,rejected=rejected,controls=len(orig),before_pairs=len(base_contacts),after_pairs=len(contacts),polish=c.get('polish_metrics'),max_change_mm=float(np.max(np.linalg.norm(after-before,axis=1))*1000),max_morph_mm=float(np.max(np.linalg.norm(after-a,axis=1))*1000),evaluate_ms=elapsed)
+        row.update(raw_pairs=raw_pairs,baseline_morph_mm=float(np.max(np.linalg.norm(before-a,axis=1))*1000),baseline_target_rms_mm=float(np.sqrt(np.mean(np.sum((before-raw)**2,axis=1)))*1000),target_rms_mm=float(np.sqrt(np.mean(np.sum((after-raw)**2,axis=1)))*1000),actions=actions,rejected=rejected,controls=len(orig),before_pairs=len(base_contacts),after_pairs=len(contacts),polish=c.get('polish_metrics'),max_change_mm=float(np.max(np.linalg.norm(after-before,axis=1))*1000),max_morph_mm=float(np.max(np.linalg.norm(after-a,axis=1))*1000),evaluate_ms=elapsed)
         for k,h in c['handles'].items():ck.set_local(h,b,orig[k])
         ctx.view_layer.update();reset=ck.evaluate(b,ctx,True,False);row['reset_error']=float(np.max(np.abs(reset-a)));assert row['reset_error']<1e-6
         for label,x in [('original',a),('baseline',before),('polished',after)]:render(x,faces,name+'_'+label,head,front)
-        row['pass']=True
+        row['pass']=row['max_morph_mm']>.1
+        if not row['pass']:row['error']='all effective morph lost (below 0.1 mm)'
     except Exception as ex:
         row['pass']=False;row['error']=repr(ex);traceback.print_exc()
     report.append(row);print('CK_MULTI_ROW '+json.dumps(row),flush=True)

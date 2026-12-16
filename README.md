@@ -11,18 +11,20 @@ A small collection of experimental Python convenience tools for stylized charact
 ```text
 scripts/
   footwear/        # Procedural boot mesh tools
+  hair_geometry/   # Editable hair strips from selected guide edges
   hair_materials/  # VRM MToon hair material helpers
 tests/            # Standalone Python checks
 ```
 
-Each tool folder contains a short usage guide. Only implemented tools are listed; no AI model or hair geometry generator is included.
+Each tool folder contains a short usage guide. Only implemented tools are listed; no AI model is included.
 
 ## Tools
 
 | Script | Purpose | Requirements |
 | --- | --- | --- |
-| [ReferenceBoot_v2_Generate.py](scripts/footwear/ReferenceBoot_v2_Generate.py) | Generate editable stylized boots with adjustable dimensions, mesh density, laces and panels | Blender 3.6+ target; version compatibility not runtime-tested |
+| [ReferenceBoot_v2_Generate.py](scripts/footwear/ReferenceBoot_v2_Generate.py) | Generate editable stylized boots with adjustable dimensions, mesh density, toe/cuff fit, sole height, lace patterns and panels | Blender 3.6+ target; CI uses 5.3 |
 | [ReferenceBoot_Plain_Generate.py](scripts/footwear/ReferenceBoot_Plain_Generate.py) | Generate simple boot upper and sole meshes without decorative details | Blender with Python scripting |
+| [Stylized_Hair_Strip.py](scripts/hair_geometry/Stylized_Hair_Strip.py) | Create tapered quad hair strips from selected open edge guides, with UVs and optional closed back | Blender 3.6+ target |
 | [VTuber_Hair_MToon.py](scripts/hair_materials/VTuber_Hair_MToon.py) | Configure base, accent and highlight hair materials, and assign them to selected faces | Blender 5.x target and compatible VRM Add-on for Blender |
 
 ## Usage
@@ -30,14 +32,15 @@ Each tool folder contains a short usage guide. Only implemented tools are listed
 1. Save a backup of your Blender project, particularly before applying the hair material script.
 2. Download the desired Python script. Open it in Blender's Scripting workspace / Text Editor.
 3. Boot scripts: run in Object Mode; the generated meshes appear at the 3D cursor. For the plain script, change the constants near the end to adjust dimensions and density. For the v2 script, running directly generates a default pair. Alternatively install the v2 Python file as a legacy add-on (where supported) to access its sidebar panel and parameter dialog. The original panel is labeled `원화 부츠`.
-4. Hair materials: install and enable a compatible [VRM Add-on for Blender](https://vrm-addon-for-blender.info/). Select only the intended hair mesh objects in Object Mode, set `MODE = 'SETUP'`, and run. To assign colors, select faces in Edit Mode and run with `MODE = 'RED_SELECTED'`, `'HIGHLIGHT_SELECTED'`, or `'BASE_SELECTED'`. Customize the HEX color constants as desired.
+4. Hair geometry: see [guide](scripts/hair_geometry/README.md). Use a selected open edge chain in Edit Mode; the tool preserves the guide and creates a new mesh.
+5. Hair materials: install and enable a compatible [VRM Add-on for Blender](https://vrm-addon-for-blender.info/). Select only the intended hair mesh objects in Object Mode, set `MODE = 'SETUP'`, and run. To assign colors, select faces in Edit Mode and run with `MODE = 'RED_SELECTED'`, `'HIGHLIGHT_SELECTED'`, or `'BASE_SELECTED'`. Customize the HEX color constants as desired.
 
 ## Limitations
 
 - Original Korean UI labels are retained. These are scripts and a legacy add-on, not a packaged Blender Extensions distribution.
 - Hair setup preserves existing face material assignments by default, including on the first run. On an unassigned mesh, it automatically assigns the base material. Set `REPLACE_EXISTING_ON_FIRST_SETUP = True` only if you intentionally want to replace existing assignments on first setup; subsequent runs preserve assignments. Use a copy of your mesh or project. Shared/linked meshes are rejected by the script. It does not create hair geometry.
 - Boot meshes may need cleanup, fitting, UV mapping and rigging before use in a game. Open cuff/shell boundaries are expected; the models are not certified for 3D printing.
-- No Blender runtime was available during preparation of this package. The included tests check Python syntax, geometry index validity, input validation and hair material logic with mocked objects outside Blender, not visual appearance, topology quality, VRM export, or compatibility with every Blender release.
+- [Blender runtime CI](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml) runs standalone tests and headless Blender mesh checks and saves sample .blend files. Visual quality, VRM export and compatibility with every Blender release are not established. Hair strips require manual guide placement; closed-strip rear and side UVs need cleanup.
 - No original character art, game project assets, videos, models or credentials are included. Boot scripts retain their existing geometric template coordinates.
 
 ## Local checks

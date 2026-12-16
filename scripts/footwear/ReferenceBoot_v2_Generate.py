@@ -3,7 +3,7 @@
 Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
 """
 from math import cos, pi, sin, sqrt
-bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,0,2),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
+bl_info={'name':'원화 맞춤 부츠 2.0','author':'OpenAI','version':(2,1,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
 def add(a,b): return tuple(x+y for x,y in zip(a,b))
 def sub(a,b): return tuple(x-y for x,y in zip(a,b))
 def mul(a,s): return tuple(x*s for x in a)
@@ -131,7 +131,19 @@ def ribbon(name,mat,points,normals,width,section=4,thick=.0011):
     if section>2:ff.extend([tuple(reversed(range(section))),tuple(range((len(points)-1)*section,len(points)*section))])
     else:ff=[tuple(reversed(f)) for f in ff]
     return part(name,mat,vv,ff)
-def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True):
+def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True,
+             toe_width=1., cuff_width=1., sole_height=1., lace_width=1.,
+             lace_style='CROSS'):
+    for name, value, lo, hi in (
+        ('toe_width', toe_width, .65, 1.45),
+        ('cuff_width', cuff_width, .65, 1.6),
+        ('sole_height', sole_height, .6, 1.6),
+        ('lace_width', lace_width, .5, 1.5),
+    ):
+        if not lo <= value <= hi:
+            raise ValueError(f'{name} must be between {lo} and {hi}')
+    if lace_style not in ('CROSS', 'BAR'):
+        raise ValueError('invalid lace_style')
     if detail not in (0, 1, 2):
         raise ValueError('detail must be 0, 1 or 2')
     if laces and (not isinstance(lace_rows, int) or not 2 <= lace_rows <= 8):
@@ -166,10 +178,14 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
                 point, normal = s.sample(u, v, .0048 + raised * sin(pi*t)**2)
                 ps.append(point)
                 ns.append(normal)
-            parts.append(ribbon(label,'끈',ps,ns,.0032,2 if detail<2 else 4,.0011))
+            parts.append(ribbon(label,'끈',ps,ns,.0032*lace_width,2 if detail<2 else 4,.0011))
         lace(-halfwidth(vs[0]),vs[0],halfwidth(vs[0]),vs[0],0,'하단 가로끈')
-        for i in range(lace_rows-1):
-            a,b=vs[i:i+2];lace(-halfwidth(a),a,halfwidth(b),b,.0002,'교차끈 A%d'%i);lace(halfwidth(a),a,-halfwidth(b),b,.0015,'교차끈 B%d'%i)
+        if lace_style == 'CROSS':
+            for i in range(lace_rows-1):
+                a,b=vs[i:i+2];lace(-halfwidth(a),a,halfwidth(b),b,.0002,'교차끈 A%d'%i);lace(halfwidth(a),a,-halfwidth(b),b,.0015,'교차끈 B%d'%i)
+        else:
+            for i,v in enumerate(vs[1:], 1):
+                lace(-halfwidth(v),v,halfwidth(v),v,.0003,'가로끈 %d'%i)
         if eyelets:
             for v in vs:
                 for sign in [-1,1]:
@@ -183,7 +199,22 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
                     parts.append(part('작은 아일렛','아일렛',vv,[(i,(i+1)%count,count+(i+1)%count,count+i) for i in range(count)]))
     if seams:
         us=[-n*.17+n*.34*i/8 for i in range(9)];v=2.12
-        parts.append(ribbon('앞코 절개선','절개선',[s.at(u,v+.12*abs(u)/(n*.17),.0018) for u in us],[s.normal(u,v) for u in us],.0008,2))
+        samples = [s.sample(u, v+.12*abs(u)/(n*.17), .0018) for u in us]
+        points, normals = zip(*samples)
+        parts.append(ribbon('앞코 절개선','절개선',points,normals,.0008,2))
+    # Deform every component together so laces, panels and sole follow the fit.
+    if (toe_width, cuff_width, sole_height) != (1., 1., 1.):
+        def smooth(t):
+            t=max(0.,min(1.,t))
+            return t*t*(3-2*t)
+        def fit(p):
+            x,y,z=p
+            toe=smooth((-.015-y)/.10)
+            cuff=smooth((z-.085)/.065)
+            dz=.024*(sole_height-1)*min(max(z/.024,0.),1.)
+            return (x*(1+(toe_width-1)*toe)*(1+(cuff_width-1)*cuff),y,z+dz)
+        for p in parts:
+            p['v']=[fit(v) for v in p['v']]
     return parts
 
 def triangles(parts):return sum(len(f)-2 for p in parts for f in p['f'])
@@ -201,15 +232,22 @@ if bpy:
             m=bpy.data.materials.new(name);m.diffuse_color=(*PALETTE[key],1);m.use_nodes=True
             bs=m.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=(*PALETTE[key],1);bs.inputs['Roughness'].default_value=.75 if key!='아일렛' else .38;bs.inputs['Metallic'].default_value=.65 if key=='아일렛' else 0
         return m
-    def build(context,detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True,length=.28,width=1.,height=1.,spacing=.205,pair=True,combine=False):
-        geometry=generate(detail,lace_rows,laces,eyelets,seams,panels);factor=length/.28
+    def build(context,detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True,length=.28,width=1.,height=1.,spacing=.205,pair=True,combine=False,
+              toe_width=1.,cuff_width=1.,sole_height=1.,lace_width=1.,lace_style='CROSS'):
+        if not (length>0 and width>0 and height>0 and spacing>=0):
+            raise ValueError('Invalid boot dimensions')
+        geometry=generate(detail,lace_rows,laces,eyelets,seams,panels,
+                          toe_width,cuff_width,sole_height,lace_width,lace_style)
+        factor=length/.28
         coll=bpy.data.collections.new('원화 맞춤 부츠');context.scene.collection.children.link(coll)
         cursor=context.scene.cursor.location.copy();created=[]
         for side in (1, -1) if pair else (1,):
             vv, ff, keys = [], [], []
             shift = spacing / 2 * side if pair else 0
+            pivot = cursor.copy()
+            pivot.x += shift
             for p in geometry:
-                xx = [(x * factor * width * side + shift, y * factor,
+                xx = [(x * factor * width * side, y * factor,
                        z * factor * height) for x, y, z in p['v']]
                 fs = [tuple(reversed(f)) for f in p['f']] if side < 0 else p['f']
                 part_keys = [p['mat']] * len(fs)
@@ -220,9 +258,9 @@ if bpy:
                     keys.extend(part_keys)
                 else:
                     ob = mesh_object(coll, p['name'] + ('.L' if side > 0 else '.R'),
-                                     xx, fs, part_keys, cursor)
+                                     xx, fs, part_keys, pivot)
                     created.append(ob)
-            if combine:created.append(mesh_object(coll,'부츠'+('.L' if side>0 else '.R'),vv,ff,keys,cursor))
+            if combine:created.append(mesh_object(coll,'부츠'+('.L' if side>0 else '.R'),vv,ff,keys,pivot))
         for ob in list(context.selected_objects):ob.select_set(False)
         for ob in created:ob.select_set(True)
         if created:context.view_layer.objects.active=created[0]
@@ -253,15 +291,24 @@ if bpy:
         seams:BoolProperty(name='앞코 절개선',default=False)
         panels:BoolProperty(name='혀 및 가죽 패널',default=True)
         rows:IntProperty(name='끈 줄 수',default=5,min=2,max=8)
-        def invoke(self,context,event):return context.window_manager.invoke_props_dialog(self,width=340)
+        toe_width:FloatProperty(name='앞코 너비',default=1,min=.65,max=1.45)
+        cuff_width:FloatProperty(name='발목 입구 너비',default=1,min=.65,max=1.6)
+        sole_height:FloatProperty(name='밑창 높이',default=1,min=.6,max=1.6)
+        lace_width:FloatProperty(name='끈 너비',default=1,min=.5,max=1.5)
+        lace_style:EnumProperty(name='끈 패턴',items=[('CROSS','교차','X자 끈'),('BAR','가로','평행 끈')],default='CROSS')
+        def invoke(self,context,event):return context.window_manager.invoke_props_dialog(self,width=380)
         def draw(self,context):
             l=self.layout
-            for prop in ['quality','length','width','height','pair','spacing','combine','laces','rows','eyelets','panels','seams']:l.prop(self,prop)
+            for prop in ['quality','length','width','height','toe_width','cuff_width','sole_height','pair','combine','panels','seams','laces']:
+                l.prop(self,prop)
+            if self.pair:l.prop(self,'spacing')
+            if self.laces:
+                for prop in ['rows','lace_style','lace_width','eyelets']:l.prop(self,prop)
             l.label(text='발끝 -Y / 바닥 Z=0 / 커서 기준 생성')
         def execute(self,context):
             if context.mode!='OBJECT':self.report({'ERROR'},'오브젝트 모드에서 실행하세요.');return {'CANCELLED'}
-            if self.pair and self.spacing<self.length/.28*.113*self.width:self.report({'WARNING'},'좌우 신발이 겹칠 수 있습니다.')
-            obs=build(context,int(self.quality),self.rows,self.laces,self.eyelets,self.seams,self.panels,self.length,self.width,self.height,self.spacing,self.pair,self.combine)
+            if self.pair and self.spacing<self.length/.28*.113*self.width*max(1.,self.toe_width,self.cuff_width):self.report({'WARNING'},'좌우 신발이 겹칠 수 있습니다.')
+            obs=build(context,int(self.quality),self.rows,self.laces,self.eyelets,self.seams,self.panels,self.length,self.width,self.height,self.spacing,self.pair,self.combine,self.toe_width,self.cuff_width,self.sole_height,self.lace_width,self.lace_style)
             self.report({'INFO'},f'생성 완료: {len(obs)}개 오브젝트');return {'FINISHED'}
     class REFBOOT2_PT_panel(bpy.types.Panel):
         bl_label='원화 맞춤 부츠 2.0';bl_idname='REFBOOT2_PT_panel';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='원화 부츠'

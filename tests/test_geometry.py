@@ -30,6 +30,20 @@ class TestScripts(unittest.TestCase):
             with self.subTest(detail=detail, lace_rows=lace_rows, laces=laces, eyelets=eyelets, seams=seams, panels=panels):
                 self.check_parts(m['generate'](detail, lace_rows, laces, eyelets, seams, panels))
 
+    def test_boot_fit_and_bar_laces(self):
+        m=runpy.run_path(str(SCRIPTS/'footwear'/'ReferenceBoot_v2_Generate.py'))
+        normal=m['generate'](lace_rows=5)
+        fit=m['generate'](lace_rows=5,toe_width=1.3,cuff_width=1.4,sole_height=1.5)
+        self.assertEqual([p['f'] for p in normal],[p['f'] for p in fit])
+        self.assertGreater(max(v[2] for p in fit for v in p['v']),max(v[2] for p in normal for v in p['v']))
+        bars=m['generate'](lace_rows=5,lace_style='BAR')
+        self.assertEqual(sum(p['mat']=='끈' for p in bars),5)
+        self.assertEqual(sum(p['mat']=='끈' for p in normal),9)
+        self.check_parts(fit)
+        self.check_parts(bars)
+        for params in ({'toe_width':0},{'lace_style':'bad'},{'sole_height':2}):
+            with self.assertRaises(ValueError):m['generate'](**params)
+
     def test_surface_sample(self):
         m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
         for detail in range(3):

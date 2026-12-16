@@ -54,3 +54,7 @@ Bug reports and improvements are welcome. Include your Blender version, steps to
 ## License
 
 GPL-3.0-or-later (see LICENSE). Existing source attribution is retained. External Blender/VRM software is not bundled and remains subject to its own license.
+
+## Shape-quality revision
+
+Boot v2.4 and Hair v1.3 prioritize a slim silhouette, restrained seams, close-fitting laces and sharper hair tips. The plain boot uses the same last as the detailed boot. CI artifacts include default and fitted boot samples and multi-angle PNGs (`boots-angles.png`, `hair-angles.png`) in addition to the topology viewer. Geometry tests are not a substitute for artistic review.

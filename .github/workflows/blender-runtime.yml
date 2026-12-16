@@ -6,6 +6,7 @@ on:
       - 'scripts/**'
       - 'tests/**'
       - 'viewer/**'
+      - 'tools/**'
       - '.github/workflows/blender-runtime.yml'
   workflow_dispatch:
 permissions:
@@ -19,6 +20,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Privacy gate before build and artifact upload
+        run: python3 tools/privacy_check.py
       - name: Standalone regression
         run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Install Blender 5.3.1
@@ -92,5 +97,17 @@ jobs:
         if: success()
         with:
           name: blender-runtime-results
-          path: ci-results/
+          path: |
+            ci-results/boots.blend
+            ci-results/boots-fitted.blend
+            ci-results/hair-strips.blend
+            ci-results/boots.glb
+            ci-results/hair.glb
+            ci-results/boots-preview.png
+            ci-results/hair-preview.png
+            ci-results/boots-angles.png
+            ci-results/hair-angles.png
+            ci-results/index.html
+            ci-results/mesh-data.json
+          if-no-files-found: error
           retention-days: 7

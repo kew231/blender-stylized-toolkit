@@ -68,7 +68,7 @@ def set_profile(name):
         else:
             scale={'HEAD':(.95,.97,.97),'WAIST':(1.13,1.07,1.),'PELVIS_VOLUME':(1.06,1.05,1.)}.get(region)
             delta={'SHOULDER':(.045*side,0,.008),'NECK':(0,0,-.012),'JAW':(.008*side,0,0),'CHIN':(0,0,.004)}.get(region)
-        if scale:m=m@Matrix.Diagonal((*scale,1.))
+        if scale:m=m @ Matrix.Diagonal((*scale,1.))
         if delta:m.translation=p+Vector(delta)
         ck.set_local(handles[i],b,m)
     ctx.view_layer.update();r=ck.evaluate(b,ctx,True,False)

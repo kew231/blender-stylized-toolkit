@@ -49,7 +49,7 @@ def separate(base,controls,currents,plans):
         if k not in controls or k not in currents:continue
         v=controls[k];rest=np.asarray(v['rest'],float);m=np.asarray(currents[k],float)
         if not v.get('enabled',True) or not v.get('strength',1.):continue
-        t=m@np.linalg.inv(rest);linear=t[:3,:3];diag=np.diag(linear)
+        t=m @ np.linalg.inv(rest);linear=t[:3,:3];diag=np.diag(linear)
         if not np.allclose(linear,np.diag(diag),atol=1e-7,rtol=0) or np.any(diag<=0) or np.allclose(diag,1.,atol=1e-8,rtol=0):continue
         plain=m.copy();plain[:3,:3]=rest[:3,:3];legacy[k]=plain
         delta=(a-p)*(diag-1.)*w[:,None]*float(np.clip(v.get('strength',1.),0,1))

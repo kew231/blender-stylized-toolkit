@@ -45,7 +45,7 @@ try:
     clear_scene()
     fitted=boot["build"](bpy.context, detail=2, pair=True, combine=True,
                          toe_width=1.3,cuff_width=1.35,sole_height=1.25,
-                         lace_style="BAR",lace_width=1.2,eyelets=True)
+                         lace_style="BAR",lace_width=1.2,eyelets=True,seams=True)
     assert len(fitted)==2
     assert abs(fitted[0].location.x-fitted[1].location.x-.205)<1e-5
     for obj in fitted:check_mesh(obj)
@@ -89,15 +89,23 @@ try:
     bpy.context.view_layer.objects.active=source
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
-    assert bpy.ops.mesh.stylized_hair_strip(segments=16,across=6)=={"FINISHED"}
+    assert bpy.ops.mesh.stylized_hair_strip(segments=16,across=6,adaptive=False)=={"FINISHED"}
     strip=bpy.context.object
     check_mesh(strip)
     assert len(strip.data.polygons)==96 and len(strip.data.vertices)==119
     assert strip.data.uv_layers.get("HairUV") is not None
     assert len(source.data.vertices)==3 and len(source.data.edges)==2
+    # Save a directly comparable open strip and a reduced-loop closed strip.
     closed=strand["build"](bpy.context,[(.08,0,0),(.08,.1,0),(.12,.2,0)],
-                          segments=16,across=6,thickness=.006)
+                          segments=16,across=6,thickness=.006,adaptive=True,twist=12)
     check_mesh(closed)
+    assert len(closed.data.vertices)<238
+    assert any(len(p.vertices)==3 for p in closed.data.polygons)
+    import bmesh
+    bm=bmesh.new()
+    bm.from_mesh(closed.data)
+    assert all(e.is_manifold and e.is_contiguous for e in bm.edges)
+    bm.free()
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT/"hair-strips.blend"))
 finally:
     strand["unregister"]()

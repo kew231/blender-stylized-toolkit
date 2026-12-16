@@ -57,6 +57,18 @@ class TestScripts(unittest.TestCase):
             self.check_parts(parts)
             self.assertEqual(sum(p['mat']=='아일렛' for p in parts),10)
 
+    def test_sole_and_lace_geometry(self):
+        m=runpy.run_path(str(SCRIPTS/'footwear'/'ReferenceBoot_v2_Generate.py'))
+        from collections import Counter
+        for detail in range(3):
+            parts=m['generate'](detail,eyelets=True)
+            sole=parts[1]
+            edges=Counter(tuple(sorted((a,b))) for face in sole['f'] for a,b in zip(face,face[1:]+face[:1]))
+            self.assertEqual(set(edges.values()),{2})
+            rings=[p for p in parts if p['mat']=='아일렛']
+            self.assertEqual(len(rings),10)
+            self.assertTrue(all(len(p['v'])==4*[6,8,10][detail] for p in rings))
+            self.assertGreater(max(abs(v[0]) for v in sole['v']),max(abs(v[0]) for v in parts[0]['v']))
     def test_surface_sample(self):
         m = runpy.run_path(str(SCRIPTS / 'footwear' / 'ReferenceBoot_v2_Generate.py'))
         for detail in range(3):

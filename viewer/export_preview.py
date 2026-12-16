@@ -103,8 +103,8 @@ def raster(model,az,el,wire,w=800,h=600):
 
 def main():
     for key,filename,label,az,el in (
-        ("boots","boots.blend","Boot generator v2.2.0",35,23),
-        ("hair","hair-strips.blend","Hair strips v1.1.0",25,70),
+        ("boots","boots.blend","Boot generator v2.3.0",35,23),
+        ("hair","hair-strips.blend","Hair strips v1.2.0",25,70),
     ):
         model=extract(filename,label,az,el)
         MODELS[key]=model

@@ -44,6 +44,22 @@ class HairGeometry(unittest.TestCase):
         v0,_,_=M['generate'](points,segments=16,across=6,smoothness=0)
         self.assertNotEqual(v[:119],v0)
 
+    def test_adaptive_tip_and_twist(self):
+        path=[(0,0,0),(0,.1,0),(.04,.2,0)]
+        for thickness in (0,.006):
+            v,f,uv=M['generate'](path,segments=16,across=8,adaptive=True,twist=25,thickness=thickness)
+            full,_,_=M['generate'](path,segments=16,across=8,thickness=thickness)
+            self.assertLess(len(v),len(full))
+            self.assertIn(path[0],v);self.assertIn(path[-1],v)
+            self.assertTrue(any(len(face)==3 for face in f))
+            edges=Counter(tuple(sorted((a,b))) for face in f for a,b in zip(face,face[1:]+face[:1]))
+            self.assertEqual(set(edges.values()),{2} if thickness else {1,2})
+            for coords in uv:
+                a,b,c=coords[:3]
+                self.assertGreater(abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])),1e-10)
+        self.assertEqual(M['generate'](path,segments=16,across=5,adaptive=True)[0],
+                         M['generate'](path,segments=16,across=5)[0])
+
     def test_invalid(self):
         for kwargs in ({'segments':0},{'across':1},{'tip_width':0},{'roundness':2},{'thickness':.1}):
             with self.assertRaises(ValueError): M['generate']([(0,0,0),(0,1,0)],**kwargs)

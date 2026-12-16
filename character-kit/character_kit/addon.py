@@ -12,12 +12,12 @@ from mathutils.kdtree import KDTree
 import json, os, uuid, time, traceback
 from pathlib import Path
 import numpy as np
-from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure, quick_shape
+from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure, quick_shape, shape_quality
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
 FOLLOW_ROT='ck_detail_follow_rotation'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.7.0'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.8.0'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -569,7 +569,20 @@ def evaluate(b,context,force=False,mirror=True):
                 result,factor,local=guard_distortion(c,result)
                 c['strain_factor']=min(main_factor,factor)
                 c['residual_strain_factor']=factor;c['strain_local']=main_local or local
+        c['polish_status']='';c['polish_metrics']=None
+        if d.get('face_polish',False) and not d.get('physical_volume',False) and not np.array_equal(result,c['base']):
+            masks=shape_quality.influence(d['controls'],currents,c['weights'],c['base'])
+            if masks is not None:
+                ref=c['geometry_ref']
+                if 'distortion_reference' not in ref:ref['distortion_reference']=adaptive_engine.distortion_reference(c['base'],c['edges'],c['triangles'])
+                try:
+                    query=overlap_query(c);contacts=query(result)
+                    candidate,used,before,after=shape_quality.polish(c['base'],result,ref['distortion_reference'],c['smooth_graph'],*masks,c['protect'],c['seam_batches'],lambda x:query(x)<=contacts)
+                    result=candidate;c['polish_metrics']=(used,before,after)
+                    c['polish_status']='얼굴 경계 보정 적용' if used else '얼굴 경계: 기존 결과 유지'
+                except ValueError as exc:c['polish_status']='경계 보정 생략: '+str(exc)
         result=final_constraints(c,currents,result)
+        if c['polish_status']:c['final_status']=(c.get('final_status','')+' | '+c['polish_status']).strip(' |')
         if d.get('reject_extreme',True) and not np.array_equal(result,c['base']):
             q=face.severe_quality_cached(c['base'],result,c['quality_reference'])
             if sum(q.values()): raise ValueError(f"극단적 변형 차단: 단축 {q['short']} / 신장 {q['long']} / 붕괴 {q['collapsed']}. 조작량을 줄이거나 정밀 설정에서 제한을 해제하세요.")
@@ -2969,10 +2982,10 @@ def status_box(l,s):
 
 class CK_OT_final_solver(SafeOp,Operator):
     bl_idname='ck.final_solver';bl_label='정밀 솔버 설정';bl_options={'REGISTER','UNDO'}
-    feature:EnumProperty(items=[('FRAME','표면 국소 축',''),('VOLUME','닫힌 셸 체적 보존',''),('COLLISION','신규 겹침 자동 복구',''),('STRUCTURE','인체 단면 크기 변형','')],default='FRAME')
+    feature:EnumProperty(items=[('FRAME','표면 국소 축',''),('VOLUME','닫힌 셸 체적 보존',''),('COLLISION','신규 겹침 자동 복구',''),('STRUCTURE','인체 단면 크기 변형',''),('POLISH','얼굴 경계 품질 보정','')],default='FRAME')
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=meta(b);neutral_controls(b,d,c['handles'])
-        key={'FRAME':'surface_frame','VOLUME':'physical_volume','COLLISION':'collision_repair','STRUCTURE':'structure_scale'}[self.feature]
+        key={'FRAME':'surface_frame','VOLUME':'physical_volume','COLLISION':'collision_repair','STRUCTURE':'structure_scale','POLISH':'face_polish'}[self.feature]
         enable=not d.get(key,False)
         if self.feature=='FRAME' and enable and d.get('morph_engine')!='ADAPTIVE':raise ValueError('먼저 2단계 정밀 엔진을 적용하세요.')
         if self.feature=='COLLISION' and enable:overlap_query(c)
@@ -3002,7 +3015,7 @@ class CK_OT_quick_shape(SafeOp,Operator):
         if b.mode!='OBJECT' or PAINT:raise ValueError('Object 모드에서 실행하세요.')
         previous={i:arr(local_matrix(o,b)) for i,o in h.items()};spec=quick_shape.SPECS[self.action]
         area=self.area and spec[1]=='S' and spec[2] in (0,1) and spec[0] in {'WAIST','PELVIS_VOLUME','RIBCAGE','NECK'}
-        target=quick_shape.targets(c['base'],d['controls'],previous,d['plane'],-1 if ctx.scene.ck.wizard_front=='NEG' else 1,self.action,self.value,area)
+        target=quick_shape.targets(c['base'],d['controls'],previous,d['plane'],-1 if ctx.scene.ck.wizard_front=='NEG' else 1,self.action,self.value,area,ctx.scene.ck.wizard_head_only)
         if any(h[i].parent!=b for i in target):raise ValueError('독립 조작점만 수치 조절 가능합니다.')
         if area and (not d.get('structure_scale',False) or not set(target)<=structure.prepare(c['base'],d['controls'],d['plane'],c['protect']).keys()):raise ValueError('인체 단면 변형 및 AUTO 단면 등록 필요')
         try:
@@ -3044,7 +3057,7 @@ def draw_advanced_morph(l,s,b):
     box=l.box();box.label(text='변형 설정');box.prop(s,'plane');box.prop(s,'mirror_tol');box.prop(s,'strength');box.prop(s,'enabled');box.prop(s,'smooth');box.prop(s,'iterations');box.prop(s,'blend_mode');box.prop(s,'quality_guard');box.prop(s,'reject_extreme');box.prop(s,'follow_shape_keys');box.operator('ck.read_settings');box.operator('ck.settings')
     box.operator('ck.validate',icon='CHECKMARK');box.operator('ck.inspect_intersections',icon='VIEWZOOM')
     d=meta(b);box=l.box();box.label(text='정밀 솔버 / 중립 상태에서 전환')
-    for feature,key,label in [('FRAME','surface_frame','표면 회전축 추종'),('VOLUME','physical_volume','닫힌 셸 체적 보존'),('COLLISION','collision_repair','신규 겹침 자동 복구'),('STRUCTURE','structure_scale','인체 단면 크기 변형')]:
+    for feature,key,label in [('FRAME','surface_frame','표면 회전축 추종'),('VOLUME','physical_volume','닫힌 셸 체적 보존'),('COLLISION','collision_repair','신규 겹침 자동 복구'),('STRUCTURE','structure_scale','인체 단면 크기 변형'),('POLISH','face_polish','얼굴 경계 품질 보정')]:
         box.operator('ck.final_solver',text=label+(' 끄기' if d.get(key,False) else ' 켜기')).feature=feature
     box.label(text='체적·겹침 복구는 계산량 증가 가능')
 

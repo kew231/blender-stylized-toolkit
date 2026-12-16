@@ -1,3 +1,6 @@
+# v0.8.0 RC — multi-model quality refinement
+Optional Advanced Morph > Face boundary polish. Restricted to facial-only AUTO controls; pins strong influence, manual masks, stationary points and protection. Accepts bounded displacement smoothing only when roughness improves, strain limits pass, and no new BVH candidates arise relative to the input. Head-only numeric movement now uses an explicit head-scale reference. See multi-model CI for results; not a guarantee of anatomical correctness.
+
 # v0.7.0 RC — numeric shape controls
 23 registered-landmark actions; absolute relative-to-rest axis adjustments, not cumulative. Face moves use estimated face span; body moves use model height. Optional torso X/Y reciprocal scaling preserves core width×depth product, not physical volume. Quintic structural transitions. No weight writes. Confirm front direction. Apply-on-confirm dialog, not live dragging.
 

@@ -33,17 +33,18 @@ def eligible(controls,action):
     if len(ids)==2 and any(controls[k].get('pair') not in ids or controls[k].get('pair')==k for k in ids):return ()
     if len(ids)==1 and controls[ids[0]].get('pair'):return ()
     return tuple(ids)
-def face_span(base,controls):
+def face_span(base,controls,head_only=False):
     h=float(np.ptp(np.asarray(base)[:,2]))
     z=[np.asarray(v['rest'],float)[2,3] for v in controls.values() if v.get('region') in {'CHIN','FOREHEAD','ORBIT','NOSE','BROW','MOUTH_CENTER'} and not v.get('detail_key')]
-    return float(np.clip(max(z)-min(z),h*.12,h)) if len(z)>=2 and max(z)>min(z) else h*.20
-def targets(base,controls,currents,plane,front,action,value,area=False):
+    lo=h*(.55 if head_only else .12)
+    return float(np.clip(max(z)-min(z),lo,h)) if len(z)>=2 and max(z)>min(z) else h*(.65 if head_only else .20)
+def targets(base,controls,currents,plane,front,action,value,area=False,head_only=False):
     region,mode,axis,direction,is_face,_=SPECS[action];ids=eligible(controls,action)
     if not ids:raise ValueError('confirmed independent controls required')
     if front not in (-1,1) or not np.isfinite(value):raise ValueError('invalid input')
     limit=40 if mode=='S' else (15 if is_face else 8)
     if abs(value)>limit:raise ValueError('numeric range exceeded')
-    span=face_span(base,controls) if is_face else float(np.ptp(np.asarray(base)[:,2]))
+    span=face_span(base,controls,head_only) if is_face else float(np.ptp(np.asarray(base)[:,2]))
     if span<=1e-9:raise ValueError('invalid model height')
     out={}
     for k in ids:

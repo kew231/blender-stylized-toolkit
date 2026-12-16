@@ -1,8 +1,8 @@
-name: Character Kit CC0 mesh inventory
+name: Character Kit multi-asset quality regression
 on:
   push:
     branches: [release/character-kit-v0.8.0-rc]
-    paths: ['ci-multi/**','.github/workflows/character-kit-multi.yml']
+    paths: ['ci-multi/**','character-kit/**','.github/workflows/character-kit-multi.yml']
 permissions:
   contents: read
 jobs:
@@ -30,8 +30,14 @@ jobs:
             fi
           done
           exit 1
-      - name: Inventory native assets
+      - name: Multi-model native tests and renders
         run: |
           file=$(find /tmp/human -name 'human_base_meshes_bundle.blend' -print -quit)
           test -n "$file"
-          "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-multi/inventory.py -- "$file"
+          xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-multi/quality_test.py -- "$file"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Character-Kit-0.8.0-multi-model
+          path: multi-results/
+          if-no-files-found: error

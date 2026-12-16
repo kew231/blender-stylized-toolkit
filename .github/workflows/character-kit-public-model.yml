@@ -1,0 +1,59 @@
+name: Character Kit public model render
+on:
+  push:
+    branches: [ci/character-kit-public-model-render]
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download official CC0 MakeHuman mesh
+        run: |
+          curl -fL --retry 3 https://raw.githubusercontent.com/makehumancommunity/makehuman/master/makehuman/data/3dobjs/base.obj -o /tmp/hm08.obj
+          curl -fL --retry 3 https://raw.githubusercontent.com/makehumancommunity/makehuman/master/LICENSE.md -o /tmp/mh-license.md
+          grep -i 'CC0' /tmp/mh-license.md
+      - name: Install verified Blender
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=blender-5.3.1-linux-x64.tar.xz
+          curl -fL --retry 2 "https://download.blender.org/release/Blender5.3/blender-5.3.1.sha256" -o checksums.txt
+          curl -fL --retry 2 "https://download.blender.org/release/Blender5.3/$archive" -o "$archive"
+          grep -F "$archive" checksums.txt | sha256sum --check --strict
+          mkdir -p blender
+          tar -xJf "$archive" -C blender --strip-components=1
+      - name: Evaluate and render actual public model
+        run: |
+          xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-public/render.py -- /tmp/hm08.obj
+      - name: Create contact sheet
+        run: |
+          python -m pip install pillow
+          python - <<'PY'
+          from PIL import Image,ImageDraw,ImageFont
+          from pathlib import Path
+          p=Path('public-model-results')
+          font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',24)
+          small=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',16)
+          for view in ('front','quarter','face'):
+              w,h=480,675
+              canvas=Image.new('RGB',(w*3,h+90),(22,26,32));d=ImageDraw.Draw(canvas)
+              for i,(name,label) in enumerate([('original','Original HM08'),('stylized','Stylized morph'),('broad','Broad morph')]):
+                  im=Image.open(p/(name+'_'+view+'.png')).convert('RGB').resize((w,h),Image.Resampling.LANCZOS)
+                  canvas.paste(im,(w*i,48))
+                  d.text((w*i+20,12),label,font=font,fill='white')
+              d.text((20,h+60),'Character Kit v0.5.1 RC | Blender 5.3.1 | MakeHuman HM08 CC0 | Identical camera / geometry only',font=small,fill=(180,190,200))
+              canvas.save(p/('comparison_'+view+'.png'))
+          PY
+          cp /tmp/mh-license.md public-model-results/SOURCE_LICENSE.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Character-Kit-CC0-real-model-results
+          path: public-model-results/
+          if-no-files-found: error

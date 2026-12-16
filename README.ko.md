@@ -31,3 +31,7 @@
 ## 실제 모델 뷰어
 
 [Actions](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)의 성공한 실행에서 `blender-runtime-results` ZIP을 받아 압축을 풀고 `index.html`을 브라우저로 엽니다. 별도 서버나 인터넷 연결은 필요하지 않습니다. 실제 .blend의 엣지와 면을 기반으로 솔리드/와이어/X-ray, 회전, 확대, 정면/측면/상단 확인, PNG 저장을 지원합니다. PNG와 GLB, 원본 .blend도 함께 출력합니다. 생성 파일은 7일 동안 보관됩니다. PNG는 실제 메시를 사용한 단순 직교 투영이며 AI 생성 이미지가 아닙니다.
+
+## 형상 품질 개선판
+
+부츠 2.4는 앞코를 낮고 길게, 발목·뒤꿈치를 슬림하게 조정하고 밑창과 끈의 돌출을 줄였습니다. 장식 없는 기본 부츠에도 동일 외형을 적용합니다. 머리카락 1.3은 날카로운 능선형 단면(Blade), 더 좁은 끝 폭, 점진적 테이퍼를 기본으로 합니다. Round 단면을 선택할 수도 있습니다. Actions 산출물에 `boots-angles.png`, `hair-angles.png` 정면·측면·상단 미리보기와 `boots-fitted.blend` 조정 예제가 추가됩니다. 실제 작업용 최종 조형은 별도 확인이 필요합니다.

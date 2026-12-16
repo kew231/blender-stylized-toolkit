@@ -32,9 +32,11 @@ jobs:
           done
           exit 1
       - name: Exact solver native tests
-        run: "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-native/test_solver.py
+        run: |
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-native/test_solver.py
       - name: Dense synthetic mesh stress
-        run: "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-native/test_dense.py
+        run: |
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 --python ci-native/test_dense.py
       - name: Full addon integration scope
         run: |
           if [ ! -f ci-input/character_kit/tests/blender_final_solver_smoke.py ]; then

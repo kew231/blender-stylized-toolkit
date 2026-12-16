@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Boot 2.4.0: lower toe/vamp, defined waist and ankle, subtle asymmetric last, narrower sole with toe spring, thin fitted lace panels, less raised laces, restrained quarter seams and sharp sole cap boundaries. Match the plain boot geometry to the detailed version.
+- Hair 1.3.0: defined Blade cross section with optional Round profile, finer tip, earlier taper and longer default sampling; preserve guide endpoints and open/closed options.
+- Separate default and fitted boot samples; export orthographic three-angle PNGs and add proportion, face-area and hair-profile regression checks.
+- CI is required for runtime verification; visual quality is not established by the numeric checks.
+
 - Boot 2.3.0: rounded wider sole edge and smooth side shading, less dense panel and lace sampling, thicker arched laces with lowered ends, raised ring eyelets, clearer front panel separation.
 - Hair 1.2.0: fuller taper profile, optional adaptive even-width rows with quad/triangle transitions, adjustable twist and closed-shell connectivity checks. Uniform rows remain available.
 - Add real runtime checks for reduced-loop closed strips and manifold edges. Preview uses the same boot dimensions with toe seam enabled; hair closed example uses adaptive rows and 12 degree twist.

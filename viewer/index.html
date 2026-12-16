@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blender Stylized Toolkit — 실제 모델 뷰어</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#202328;color:#e8e9ec}
+body{max-width:1200px;margin:auto;padding:18px}h1{font-size:22px;margin:0 0 6px}p{color:#b4b9c2;font-size:13px;line-height:1.5}
+.controls{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0;align-items:center}
+button,select,a.dl{background:#343940;border:1px solid #5b626b;color:#f1f2f4;border-radius:6px;padding:8px 12px;font-size:13px;text-decoration:none;cursor:pointer}
+button[aria-pressed=true]{background:#ad622b;border-color:#e4a36f}button:focus-visible{outline:2px solid #f0aa73}
+canvas{width:100%;height:clamp(320px,65vh,740px);display:block;background:#303339;touch-action:none;border:1px solid #50555d;border-radius:8px;box-sizing:border-box}
+#stats{font-variant-numeric:tabular-nums;margin:10px 0;color:#cbd0d7}#status{color:#cbd0d7;font-size:12px}
+img{max-width:100%;border-radius:6px}details{margin-top:16px}summary{cursor:pointer;color:#cbd0d7}
+</style></head>
+<body><h1>Blender Stylized Toolkit · 모델 검증 뷰어</h1>
+<p>Blender CI가 저장한 실제 메시입니다. 원래 엣지만 표시합니다. 드래그 회전 · 휠/버튼 확대 · 터치 드래그.</p>
+<div class="controls">
+<label>모델 <select id="model"><option value="boots">부츠 v2.1.0</option><option value="hair">머리카락 v1.0.0</option></select></label>
+<button data-mode="solid">솔리드</button><button data-mode="wire">솔리드 + 와이어</button><button data-mode="xray">X-ray 와이어</button>
+<button data-view="front">정면</button><button data-view="side">측면</button><button data-view="top">상단</button><button data-view="iso">기본 사선</button>
+<button id="minus" aria-label="축소">−</button><button id="plus" aria-label="확대">+</button><button id="reset">초기화</button>
+</div>
+<canvas id="viewport" aria-label="3D 모델 뷰어"></canvas><div id="stats"></div><div id="status">초기화 중</div>
+<div class="controls"><button id="capture">현재 화면 PNG 저장</button><a class="dl" id="blend" download>원본 .blend</a><a class="dl" id="glb" download>GLB</a><a class="dl" href="mesh-data.json" download>정확한 메시 JSON</a></div>
+<details><summary>정적 미리보기 (왼쪽 솔리드 / 오른쪽 와이어)</summary><img id="preview" alt="실제 메시의 직교 투영 미리보기"></details>
+<p>GLB는 교환용 삼각형 메시입니다. 원본 쿼드 구조는 .blend 또는 JSON에서 확인하세요. 와이어는 실제 엣지이며 재질·조명 품질 검증용 렌더는 아닙니다.</p>
+<script>
+"use strict";
+const models=__MODEL_DATA__;
+const canvas=document.getElementById("viewport"), status=document.getElementById("status");
+const gl=canvas.getContext("webgl",{antialias:true,preserveDrawingBuffer:true});
+const el=id=>document.getElementById(id);
+if(!gl){status.textContent="WebGL을 사용할 수 없습니다. 아래 정적 미리보기 또는 .blend를 사용하세요.";el("preview").src="boots-preview.png";el("blend").href="boots.blend";el("glb").href="boots.glb";throw Error("WebGL unavailable")}
+const vs="attribute vec3 p;attribute vec3 n;uniform vec3 right,up,forward;uniform vec2 scale;uniform float lineMode;varying float shade;void main(){gl_Position=vec4(dot(p,right)*scale.x,dot(p,up)*scale.y,-dot(p,forward)*0.45,1.0);vec3 light=normalize(forward*0.7+up*0.6-right*0.35);shade=lineMode>0.5?1.0:0.48+0.48*abs(dot(n,light));}";
+const fs="precision mediump float;uniform vec3 color;varying float shade;void main(){gl_FragColor=vec4(color*shade,1.0);}";
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s}
+const prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,vs));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
+const attrs={p:gl.getAttribLocation(prog,"p"),n:gl.getAttribLocation(prog,"n")};
+const u={};for(const k of ["right","up","forward","scale","color","lineMode"])u[k]=gl.getUniformLocation(prog,k);
+const sub=(a,b)=>a.map((v,i)=>v-b[i]),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],unit=a=>{const n=Math.hypot(...a)||1;return a.map(v=>v/n)};
+let key="boots",mode="wire",az=35,elev=23,zoom=1,triBuffer=null,lineBuffer=null,triCount=0,lineCount=0;
+function buffer(data){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);return b}
+function load(k){key=k;const m=models[k],lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+for(const p of m.vertices)for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],p[i]);hi[i]=Math.max(hi[i],p[i])}
+const center=lo.map((x,i)=>(x+hi[i])/2),raw=m.vertices.map(p=>sub(p,center)),radius=Math.max(...raw.map(p=>Math.hypot(...p)),1e-9),v=raw.map(p=>p.map(x=>x/radius)),tri=[],lines=[];
+for(const f of m.triangles){const [a,b,c]=f.map(i=>v[i]),n=unit(cross(sub(b,a),sub(c,a)));for(const p of [a,b,c])tri.push(...p,...n)}
+for(const edge of m.edges)for(const i of edge)lines.push(...v[i],0,0,1);
+if(triBuffer)gl.deleteBuffer(triBuffer);if(lineBuffer)gl.deleteBuffer(lineBuffer);
+triBuffer=buffer(tri);lineBuffer=buffer(lines);triCount=tri.length/6;lineCount=lines.length/6;
+const quads=m.faces.filter(f=>f.length===4).length;
+el("stats").textContent=m.blender+" · 오브젝트 "+m.objects.length+" · 버텍스 "+m.vertices.length.toLocaleString()+" · 엣지 "+m.edges.length.toLocaleString()+" · 면 "+m.faces.length.toLocaleString()+" (쿼드 "+quads.toLocaleString()+") · 삼각 환산 "+m.triangles.length.toLocaleString();
+el("blend").href=m.source;el("glb").href=k+".glb";el("preview").src=k+"-preview.png";reset()}
+function bind(b){gl.bindBuffer(gl.ARRAY_BUFFER,b);for(const [name,offset] of [["p",0],["n",12]]){gl.enableVertexAttribArray(attrs[name]);gl.vertexAttribPointer(attrs[name],3,gl.FLOAT,false,24,offset)}}
+function draw(){
+const dpr=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,Math.round(canvas.clientWidth*dpr)),h=Math.max(1,Math.round(canvas.clientHeight*dpr));
+if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+gl.viewport(0,0,w,h);gl.clearColor(.188,.2,.224,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
+const a=az*Math.PI/180,e=elev*Math.PI/180,r=[Math.cos(a),Math.sin(a),0],f=[Math.sin(a)*Math.cos(e),-Math.cos(a)*Math.cos(e),Math.sin(e)],up=cross(f,r);
+gl.uniform3fv(u.right,r);gl.uniform3fv(u.up,up);gl.uniform3fv(u.forward,f);const s=.86*zoom;gl.uniform2f(u.scale,s*Math.min(1,h/w),s*Math.min(1,w/h));
+if(mode!=="xray"){gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);gl.uniform1f(u.lineMode,0);gl.uniform3f(u.color,.82,.83,.86);bind(triBuffer);gl.drawArrays(gl.TRIANGLES,0,triCount);gl.disable(gl.POLYGON_OFFSET_FILL)}
+if(mode!=="solid"){if(mode==="xray")gl.disable(gl.DEPTH_TEST);gl.uniform1f(u.lineMode,1);gl.uniform3f(u.color,mode==="xray"?.76:.06,mode==="xray"?.8:.07,mode==="xray"?.86:.09);bind(lineBuffer);gl.drawArrays(gl.LINES,0,lineCount)}
+status.textContent="실제 메시 표시 중 · "+Math.round(zoom*100)+"%";document.body.dataset.viewerReady="true";
+}
+function reset(){const m=models[key];az=m.azimuth;elev=m.elevation;zoom=1;draw()}
+function setMode(m){mode=m;document.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===mode)));draw()}
+el("model").onchange=e=>load(e.target.value);document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{const v=b.dataset.view;if(v==="iso"){reset();return}az=v==="side"?90:0;elev=v==="top"?90:0;draw()});
+function magnify(s){zoom=Math.min(8,Math.max(.25,zoom*s));draw()}
+el("plus").onclick=()=>magnify(1.2);el("minus").onclick=()=>magnify(1/1.2);el("reset").onclick=reset;
+let drag=null;canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{if(!drag)return;az-=(e.clientX-drag[0])*.45;elev=Math.max(-89.9,Math.min(90,elev+(e.clientY-drag[1])*.45));drag=[e.clientX,e.clientY];draw()};
+canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};canvas.addEventListener("wheel",e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001))},{passive:false});
+el("capture").onclick=()=>{canvas.toBlob(blob=>{if(!blob)return;const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=key+"-"+mode+".png";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)},"image/png")};
+new ResizeObserver(()=>draw()).observe(canvas);load(key);setMode(mode);
+if(new URLSearchParams(location.search).has("test")){load("hair");setMode("xray");setMode("solid");setMode("wire");load("boots");if(gl.getError()!==gl.NO_ERROR)throw Error("WebGL error");document.body.dataset.viewerTest="passed"}
+</script></body></html>

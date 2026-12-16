@@ -27,3 +27,7 @@
 테스트: 저장소 루트에서 `python -m unittest discover -s tests -v` 실행. 파이썬 구문, 메시 인덱스, 입력 검증 및 모의 객체 기반 재질 로직 테스트용이며 블렌더 실기동을 대체하지 않습니다.
 
 라이선스: GPL-3.0-or-later. 원본 캐릭터 이미지·게임 프로젝트·영상·개인 정보는 포함하지 않습니다. 자세한 사항은 영어 README를 참조하세요.
+
+## 실제 모델 뷰어
+
+[Actions](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)의 성공한 실행에서 `blender-runtime-results` ZIP을 받아 압축을 풀고 `index.html`을 브라우저로 엽니다. 별도 서버나 인터넷 연결은 필요하지 않습니다. 실제 .blend의 엣지와 면을 기반으로 솔리드/와이어/X-ray, 회전, 확대, 정면/측면/상단 확인, PNG 저장을 지원합니다. PNG와 GLB, 원본 .blend도 함께 출력합니다. 생성 파일은 7일 동안 보관됩니다. PNG는 실제 메시를 사용한 단순 직교 투영이며 AI 생성 이미지가 아닙니다.

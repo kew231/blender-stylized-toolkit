@@ -5,6 +5,7 @@ on:
     paths:
       - 'scripts/**'
       - 'tests/**'
+      - 'viewer/**'
       - '.github/workflows/blender-runtime.yml'
   workflow_dispatch:
 permissions:
@@ -57,6 +58,35 @@ jobs:
             "$BLENDER_BIN" --background --factory-startup --python-exit-code 1 --python tests/blender_runtime.py
           else
             python -c 'import bpy, runpy; bpy.ops.wm.read_factory_settings(use_empty=False); runpy.run_path("tests/blender_runtime.py", run_name="__main__")'
+          fi
+      - name: Export exact meshes and offline viewer
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${BLENDER_BIN:-}" ]]; then
+            "$BLENDER_BIN" --background --factory-startup --python-exit-code 1 --python viewer/export_preview.py
+          else
+            python -c 'import runpy; runpy.run_path("viewer/export_preview.py", run_name="__main__")'
+          fi
+          python3 - <<'PY'
+          import pathlib, re, subprocess
+          p=pathlib.Path("ci-results/index.html")
+          script=re.search(r"<script>(.*?)</script>",p.read_text(),re.S).group(1)
+          js=p.with_name("viewer-check.js")
+          js.write_text(script)
+          subprocess.run(["node","--check",str(js)],check=True)
+          js.unlink()
+          PY
+      - name: Browser smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            google-chrome --headless --no-sandbox --disable-dev-shm-usage --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --dump-dom "file://$PWD/ci-results/index.html?test=1" > "$RUNNER_TEMP/viewer-dom.html"
+            grep -q 'data-viewer-test="passed"' "$RUNNER_TEMP/viewer-dom.html"
+            echo "PASS: browser WebGL viewer"
+          else
+            echo "Chrome not installed; JS syntax checked, browser test skipped"
           fi
       - uses: actions/upload-artifact@v4
         if: success()

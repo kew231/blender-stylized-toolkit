@@ -3,7 +3,7 @@
 Geometry is in metres. X lateral, Y heelward, Z up. No external dependencies.
 """
 from math import cos, pi, sin, sqrt
-bl_info={'name':'원화 맞춤 부츠 2.3','author':'OpenAI','version':(2,3,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
+bl_info={'name':'원화 맞춤 부츠 2.4','author':'OpenAI','version':(2,4,0),'blender':(3,6,0),'location':'View3D > N > 원화 부츠','category':'Add Mesh','description':'원화 삼면도 기준 카툰 부츠 생성'}
 def add(a,b): return tuple(x+y for x,y in zip(a,b))
 def sub(a,b): return tuple(x-y for x,y in zip(a,b))
 def mul(a,s): return tuple(x*s for x in a)
@@ -17,15 +17,23 @@ def mix(a,b,t): return add(mul(a,1-t),mul(b,t))
 # Every row runs toe centre -> outside -> heel centre, then mirrored.
 # Slim adult lace-up work boot, measured in metres. Toe = -Y.
 # Half-rings are ordered from toe centre to heel centre.
-BASE=[(0,-.139,.024),(.026,-.136,.024),(.045,-.124,.022),(.053,-.102,.021),(.053,-.066,.021),(.045,-.025,.023),(.039,.025,.028),(.040,.058,.031),(.040,.100,.031),(.027,.130,.030),(0,.139,.030)]
+# Refined adult last: low tapered vamp, defined ball/waist/heel and tall cuff.
+# Stations deliberately separate the toe box from the rising instep.
+BASE=[(0,-.139,.019),(.023,-.137,.019),(.040,-.126,.019),(.050,-.105,.019),(.050,-.072,.019),(.042,-.030,.021),(.033,.021,.026),(.035,.057,.027),(.036,.100,.027),(.023,.130,.026),(0,.139,.026)]
 ROWS=[BASE,
-[(0,-.137,.040),(.025,-.134,.040),(.043,-.123,.039),(.052,-.101,.038),(.052,-.065,.039),(.045,-.025,.041),(.040,.025,.047),(.041,.058,.049),(.041,.100,.049),(.027,.130,.047),(0,.137,.046)],
-[(0,-.118,.057),(.024,-.116,.057),(.041,-.107,.055),(.048,-.089,.055),(.048,-.057,.055),(.042,-.018,.060),(.037,.027,.067),(.040,.061,.073),(.039,.101,.073),(.025,.128,.071),(0,.135,.070)],
-[(0,-.057,.074),(.023,-.057,.074),(.037,-.047,.073),(.041,-.030,.072),(.040,-.007,.073),(.037,.016,.078),(.035,.042,.088),(.037,.071,.098),(.036,.100,.099),(.023,.125,.097),(0,.132,.096)],
-[(0,-.009,.109),(.019,-.006,.108),(.029,.001,.105),(.034,.013,.103),(.035,.029,.103),(.035,.045,.108),(.035,.063,.114),(.036,.080,.120),(.034,.100,.124),(.022,.119,.125),(0,.129,.124)],
-[(0,.025,.163),(.016,.027,.162),(.027,.034,.160),(.033,.045,.158),(.035,.059,.157),(.035,.074,.157),(.034,.088,.156),(.032,.101,.155),(.027,.114,.154),(.016,.125,.154),(0,.131,.154)]
+[(0,-.137,.034),(.022,-.135,.034),(.040,-.125,.034),(.049,-.104,.034),(.049,-.071,.035),(.042,-.028,.037),(.034,.023,.042),(.036,.058,.043),(.036,.100,.043),(.023,.129,.042),(0,.137,.042)],
+[(0,-.119,.047),(.021,-.118,.048),(.036,-.109,.048),(.044,-.093,.048),(.045,-.061,.049),(.038,-.020,.055),(.033,.026,.061),(.035,.059,.066),(.035,.100,.067),(.022,.127,.066),(0,.134,.066)],
+[(0,-.066,.067),(.021,-.065,.068),(.033,-.055,.068),(.037,-.039,.069),(.038,-.014,.073),(.034,.013,.080),(.031,.041,.088),(.032,.070,.093),(.032,.100,.094),(.020,.123,.094),(0,.131,.094)],
+[(0,-.013,.108),(.017,-.011,.108),(.027,-.002,.106),(.030,.010,.104),(.031,.027,.104),(.030,.044,.108),(.030,.061,.114),(.032,.079,.121),(.031,.100,.126),(.020,.118,.127),(0,.128,.127)],
+[(0,.023,.177),(.015,.025,.177),(.026,.032,.175),(.031,.044,.174),(.033,.059,.173),(.033,.074,.172),(.032,.088,.171),(.030,.101,.170),(.025,.113,.170),(.015,.124,.170),(0,.130,.170)]
 ]
-PALETTE={'가죽':(.35,.38,.42),'밑창':(.18,.19,.21),'굽':(.18,.19,.21),'안감':(.19,.21,.24),'혀':(.19,.21,.24),'끈 덧댐':(.27,.29,.32),'뒤꿈치 패널':(.20,.22,.25),'끈':(.065,.072,.085),'아일렛':(.40,.42,.45),'절개선':(.23,.25,.28)}
+def anatomic(p):
+    """Subtle medial forefoot offset, mirrored by the left/right builder."""
+    x,y,z=p
+    t=max(0.,min(1.,(-.025-y)/.105))
+    t=t*t*(3-2*t)
+    return (x+.0035*t,y,z)
+PALETTE={'가죽':(.25,.28,.31),'밑창':(.18,.19,.21),'굽':(.18,.19,.21),'안감':(.19,.21,.24),'혀':(.21,.24,.27),'끈 덧댐':(.23,.26,.29),'뒤꿈치 패널':(.22,.25,.28),'끈':(.065,.072,.085),'아일렛':(.40,.42,.45),'절개선':(.15,.17,.19)}
 def cubic(a,b,c,d,t):
     # Catmull-Rom midpoint / profile, retaining every original station.
     return tuple(.5*((2*y)+(-x+z)*t+(2*x-5*y+4*z-w)*t*t+
@@ -63,9 +71,9 @@ def make_upper(detail):
     rr.append(stations[-1])
     cuff=rr[-1];cy=sum(p[1] for p in cuff)/n
     # Rounded cuff lip and inner wall, without a bulky extra collar.
-    lip=[(x*.96,cy+(y-cy)*.96,z+.0012) for x,y,z in cuff]
-    inner=[(x*.88,cy+(y-cy)*.89,z-.0015) for x,y,z in cuff]
-    low=[(x*.99,y,z-.024) for x,y,z in inner]
+    lip=[(x*.975,cy+(y-cy)*.975,z+.0008) for x,y,z in cuff]
+    inner=[(x*.92,cy+(y-cy)*.93,z-.0015) for x,y,z in cuff]
+    low=[(x*.98,y,z-.043) for x,y,z in inner]
     p=shellpart('외피 및 입구 안감','가죽',rr+[lip,inner,low])
     return rr,p
 def sole(detail):
@@ -85,10 +93,14 @@ def sole(detail):
         if y<=.065:return .012
         return .012*(.073-y)/.008
     # Support loops round the sole shoulder without subdividing its caps.
-    top=[(x*1.065,y*1.022,z+.0006) for x,y,z in r]
-    shoulder=[(x*1.105,y*1.035,z-.0028) for x,y,z in r]
-    lower=[(x*1.105,y*1.035,arch(y)+.0035) for x,y,z in r]
-    bottom=[(x*1.060,y*1.020,arch(y)) for x,y,z in r]
+    def ground(y):
+        # Subtle toe spring; heel and ball still contact Z=0.
+        t=max(0.,min(1.,(-y-.105)/.034))
+        return arch(y)+.004*t*t
+    top=[(x*1.035,y*1.010,z+.0006) for x,y,z in r]
+    shoulder=[(x*1.055,y*1.016,z-.0018) for x,y,z in r]
+    lower=[(x*1.052,y*1.015,ground(y)+.0022) for x,y,z in r]
+    bottom=[(x*1.028,y*1.009,ground(y)) for x,y,z in r]
     p=shellpart('일체형 고무창 · 아치 홈','밑창',[bottom,lower,shoulder,top])
     # Pair the two sides longitudinally for quad caps. Only toe/heel tips
     # need triangles. Symmetry ensures the bottom cap follows the arch.
@@ -151,7 +163,7 @@ def ribbon(name,mat,points,normals,width,section=4,thick=.0011):
     if section>2:ff.extend([tuple(reversed(range(section))),tuple(range((len(points)-1)*section,len(points)*section))])
     else:ff=[tuple(reversed(f)) for f in ff]
     return part(name,mat,vv,ff)
-def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True,
+def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=True,panels=True,
              toe_width=1., cuff_width=1., sole_height=1., lace_width=1.,
              lace_style='CROSS'):
     for name, value, lo, hi in (
@@ -172,37 +184,44 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
     n = len(rr[0])
     s = Surface(rr)
     parts = [upper] + sole(detail)
-    vstart=3.08;vend=4.83
-    def halfwidth(v):return .019-(v-vstart)/(vend-vstart)*.002
+    vstart=2.97;vend=4.80
+    def halfwidth(v):return .0185-(v-vstart)/(vend-vstart)*.0025
     if panels:
         vs=[2.76+(4.98-2.76)*i/([8,12,18][detail]) for i in range([8,12,18][detail]+1)]
         def front_panel(name,mat,lo,hi,offset):
             secs=[(s.front_u(lo*halfwidth(v),v),v,s.front_u(hi*halfwidth(v),v),v) for v in vs]
             return panel_strip(name,mat,s,secs,offset,([3,4,6][detail] if lo<0<hi else [1,2,3][detail]))
-        parts.append(front_panel('혀','혀',-1.04,1.04,.0036))
-        parts.append(front_panel('끈 덧댐.L','끈 덧댐',.76,1.53,.0048))
-        parts.append(front_panel('끈 덧댐.R','끈 덧댐',-1.53,-.76,.0048))
+        parts.append(front_panel('혀','혀',-1.06,1.06,.0013))
+        parts.append(front_panel('끈 덧댐.L','끈 덧댐',.83,1.43,.0023))
+        parts.append(front_panel('끈 덧댐.R','끈 덧댐',-1.43,-.83,.0023))
         # A fine U-shaped heel seam instead of a raised, bulky heel overlay.
         steps=n if detail>0 else 12
         us=[n*(.26+.48*i/steps) for i in range(steps+1)]
         vs=[.13+3.05*sin(pi*i/steps)**.67 for i in range(steps+1)]
-        samples = [s.sample(u, v, .0017) for u, v in zip(us, vs)]
+        samples = [s.sample(u, v, .0008) for u, v in zip(us, vs)]
         points, normals = zip(*samples)
-        parts.append(ribbon('뒤꿈치 U자 절개', '뒤꿈치 패널', points, normals, .0015, 2))
+        parts.append(ribbon('뒤꿈치 U자 절개', '뒤꿈치 패널', points, normals, .0009, 2))
+        # Narrow fitted quarter seams follow the real shell. They suggest
+        # cut leather panels without inflated overlay blocks.
+        for sign in (-1,1):
+            stations=[(sign*n*(.16+.19*i/12),2.50+1.72*i/12) for i in range(13)]
+            q=[s.sample(u,v,.0007) for u,v in stations]
+            qp,qn=zip(*q)
+            parts.append(ribbon('측면 가죽 절개','절개선',qp,qn,.0007,2))
     if laces:
         vs=[vstart+(vend-vstart)*i/(lace_rows-1) for i in range(lace_rows)]
         def lace(x0,v0,x1,v1,raised,label):
             steps=[6,10,12][detail];ps=[];ns=[]
             for i in range(steps+1):
                 t=i/steps;v=v0+(v1-v0)*t;x=x0+(x1-x0)*t;u=s.front_u(x,v)
-                point, normal = s.sample(u, v, .0055 + (.0042 + raised) * sin(pi*t)**.65)
+                point, normal = s.sample(u, v, (.0028 if panels else .0010) + (.0019 + raised) * sin(pi*t)**.75)
                 ps.append(point)
                 ns.append(normal)
-            parts.append(ribbon(label,'끈',ps,ns,.0043*lace_width,[2,4,6][detail],.0028))
+            parts.append(ribbon(label,'끈',ps,ns,.0031*lace_width,[2,4,6][detail],.0016))
         lace(-halfwidth(vs[0]),vs[0],halfwidth(vs[0]),vs[0],0,'하단 가로끈')
         if lace_style == 'CROSS':
             for i in range(lace_rows-1):
-                a,b=vs[i:i+2];lace(-halfwidth(a),a,halfwidth(b),b,.0002,'교차끈 A%d'%i);lace(halfwidth(a),a,-halfwidth(b),b,.0015,'교차끈 B%d'%i)
+                a,b=vs[i:i+2];lace(-halfwidth(a),a,halfwidth(b),b,.0001,'교차끈 A%d'%i);lace(halfwidth(a),a,-halfwidth(b),b,.0017,'교차끈 B%d'%i)
         else:
             for i,v in enumerate(vs[1:], 1):
                 lace(-halfwidth(v),v,halfwidth(v),v,.0003,'가로끈 %d'%i)
@@ -210,20 +229,23 @@ def generate(detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=Tr
             for v in vs:
                 for sign in [-1,1]:
                     u = s.front_u(sign*halfwidth(v), v)
-                    p, no = s.sample(u, v, .0049)
+                    p, no = s.sample(u, v, .0024 if panels else .0007)
                     a = unit(cross(no, (0, 0, 1)))
                     b = unit(cross(no, a))
                     count = [6,8,10][detail]
                     vv=[]
                     # A small raised metal ring; open underside saves hidden faces.
-                    for rad, lift in ((.0033,0),(.0030,.0012),(.0019,.0012),(.0017,0)):
+                    for rad, lift in ((.0027,0),(.0025,.00065),(.0015,.00065),(.0014,0)):
                         vv.extend([add(add(p,mul(no,lift)),add(mul(a,rad*cos(2*pi*i/count)),mul(b,rad*sin(2*pi*i/count)))) for i in range(count)])
                     parts.append(part('작은 아일렛','아일렛',vv,stripfaces(count,4)))
     if seams:
         us=[-n*.17+n*.34*i/8 for i in range(9)];v=2.12
-        samples = [s.sample(u, v+.12*abs(u)/(n*.17), .0018) for u in us]
+        samples = [s.sample(u, v+.12*abs(u)/(n*.17), .0007) for u in us]
         points, normals = zip(*samples)
         parts.append(ribbon('앞코 절개선','절개선',points,normals,.0008,2))
+    # Apply the same last deformation to every part, preserving attachment.
+    for p in parts:
+        p['v']=[anatomic(v) for v in p['v']]
     # Deform every component together so laces, panels and sole follow the fit.
     if (toe_width, cuff_width, sole_height) != (1., 1., 1.):
         def smooth(t):
@@ -252,9 +274,9 @@ if bpy:
         name='원화부츠 · '+key; m=bpy.data.materials.get(name)
         if m is None:
             m=bpy.data.materials.new(name);m.diffuse_color=(*PALETTE[key],1);m.use_nodes=True
-            bs=m.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=(*PALETTE[key],1);bs.inputs['Roughness'].default_value=.75 if key!='아일렛' else .38;bs.inputs['Metallic'].default_value=.65 if key=='아일렛' else 0
+            bs=m.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=(*PALETTE[key],1);bs.inputs['Roughness'].default_value=.82 if key=='밑창' else (.50 if key=='가죽' else (.38 if key=='아일렛' else .68));bs.inputs['Metallic'].default_value=.65 if key=='아일렛' else 0
         return m
-    def build(context,detail=1,lace_rows=5,laces=True,eyelets=False,seams=False,panels=True,length=.28,width=1.,height=1.,spacing=.205,pair=True,combine=False,
+    def build(context,detail=1,lace_rows=5,laces=True,eyelets=False,seams=True,panels=True,length=.28,width=1.,height=1.,spacing=.205,pair=True,combine=False,
               toe_width=1.,cuff_width=1.,sole_height=1.,lace_width=1.,lace_style='CROSS'):
         if not (length>0 and width>0 and height>0 and spacing>=0):
             raise ValueError('Invalid boot dimensions')
@@ -299,6 +321,15 @@ if bpy:
             poly.material_index = material_indices[key]
             # Smooth the sole's vertical wall but keep its ground/contact caps flat.
             poly.use_smooth = key in smooth_materials or (key=='밑창' and abs(poly.normal.z)<.75)
+        # Explicitly separate flat sole contact faces from smooth wall normals.
+        edge_sides={}
+        for poly,key in zip(mesh.polygons,keys):
+            if key!='밑창':continue
+            for edge_key in poly.edge_keys:
+                edge_sides.setdefault(tuple(sorted(edge_key)),set()).add(bool(poly.use_smooth))
+        for edge in mesh.edges:
+            if len(edge_sides.get(tuple(sorted(edge.vertices)),()))>1:
+                edge.use_edge_sharp=True
         mesh.update()
         return ob
     class REFBOOT2_OT_build(bpy.types.Operator):
@@ -312,7 +343,7 @@ if bpy:
         combine:BoolProperty(name='신발당 메시 1개',default=True)
         laces:BoolProperty(name='신발 끈',default=True)
         eyelets:BoolProperty(name='작은 아일렛',default=False)
-        seams:BoolProperty(name='앞코 절개선',default=False)
+        seams:BoolProperty(name='앞코 절개선',default=True)
         panels:BoolProperty(name='혀 및 가죽 패널',default=True)
         rows:IntProperty(name='끈 줄 수',default=5,min=2,max=8)
         toe_width:FloatProperty(name='앞코 너비',default=1,min=.65,max=1.45)
@@ -335,7 +366,7 @@ if bpy:
             obs=build(context,int(self.quality),self.rows,self.laces,self.eyelets,self.seams,self.panels,self.length,self.width,self.height,self.spacing,self.pair,self.combine,self.toe_width,self.cuff_width,self.sole_height,self.lace_width,self.lace_style)
             self.report({'INFO'},f'생성 완료: {len(obs)}개 오브젝트');return {'FINISHED'}
     class REFBOOT2_PT_panel(bpy.types.Panel):
-        bl_label='원화 맞춤 부츠 2.3';bl_idname='REFBOOT2_PT_panel';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='원화 부츠'
+        bl_label='원화 맞춤 부츠 2.4';bl_idname='REFBOOT2_PT_panel';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='원화 부츠'
         def draw(self,context):
             self.layout.label(text='삼면도 맞춤 전용 모델')
             self.layout.operator('mesh.reference_boot_v2_build',icon='MESH_CUBE')

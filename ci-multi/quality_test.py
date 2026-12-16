@@ -15,25 +15,33 @@ for name in names:
     ey=np.mean([np.mean([tuple(obj.matrix_world @ v.co) for v in obj.data.vertices],axis=0) for obj in eyes],axis=0) if eyes else None
     front=1 if ey is not None and ey[1]>np.median(a[a[:,2]>a[:,2].max()-.18*np.ptp(a[:,2]),1]) else -1
     h=np.ptp(a[:,2]);frac=(.8 if head else .20) if ey is None else float(np.clip((a[:,2].max()-ey[2])/(.42*h),.45 if head else .14,1. if head else .32))
-    a[:,2]-=a[:,2].min();a[:,0]-=.5*(a[:,0].min()+a[:,0].max());a[:,1]-=.5*(a[:,1].min()+a[:,1].max());a*= (.35 if head else 1.75)/h
-    fixtures.append((name,a,faces,head,front,frac))
+    origin=np.array([.5*(a[:,0].min()+a[:,0].max()),.5*(a[:,1].min()+a[:,1].max()),a[:,2].min()])
+    factor=(.35 if head else 1.75)/h
+    eye_fixtures=[(obj.name,(np.array([tuple(obj.matrix_world @ v.co) for v in obj.data.vertices])-origin)*factor,[tuple(p.vertices) for p in obj.data.polygons]) for obj in eyes]
+    a=(a-origin)*factor
+    fixtures.append((name,a,faces,head,front,frac,eye_fixtures))
 bpy.ops.wm.read_factory_settings(use_empty=True);character_kit.register()
 out=pathlib.Path('multi-results');out.mkdir(exist_ok=True)
 report=[]
-def render(coords,faces,name,head,front):
+def render(coords,faces,name,head,front,full=False,eye_geometry=()):
     scene=bpy.context.scene
     for o in list(scene.objects):o.hide_render=True
     me=bpy.data.meshes.new(name);me.from_pydata(coords.tolist(),[],faces);me.update()
     ob=bpy.data.objects.new(name,me);scene.collection.objects.link(ob)
     for f in me.polygons:f.use_smooth=True
+    extras=[]
+    for ep,ef in eye_geometry:
+        em=bpy.data.meshes.new('render eye');em.from_pydata(ep.tolist(),[],ef);em.update();eo=bpy.data.objects.new('render eye',em);scene.collection.objects.link(eo);extras.append(eo)
+        for f in em.polygons:f.use_smooth=True
     scene.render.engine='BLENDER_WORKBENCH';scene.display.shading.light='STUDIO';scene.display.shading.color_type='SINGLE';scene.display.shading.single_color=(.67,.73,.80);scene.display.shading.show_cavity=True;scene.display.shading.cavity_type='BOTH';scene.display.shading.background_type='WORLD'
     scene.world=scene.world or bpy.data.worlds.new('World');scene.world.color=(.08,.08,.08)
     scene.render.resolution_x=480;scene.render.resolution_y=640;scene.render.resolution_percentage=100;scene.render.image_settings.file_format='PNG'
-    c=bpy.data.cameras.new(name+'Camera');cam=bpy.data.objects.new(name+'Camera',c);scene.collection.objects.link(cam);scene.camera=cam;c.type='ORTHO';c.ortho_scale=.40 if head else .46
-    target=Vector((0,0,.175 if head else 1.60));cam.location=target+Vector((.6,front*3,0.02));cam.rotation_euler=(target-cam.location).to_track_quat('-Z','Y').to_euler()
+    c=bpy.data.cameras.new(name+'Camera');cam=bpy.data.objects.new(name+'Camera',c);scene.collection.objects.link(cam);scene.camera=cam;c.type='ORTHO';c.ortho_scale=1.92 if full else (.40 if head else .46)
+    target=Vector((0,0,.88 if full else (.175 if head else 1.60)));cam.location=target+Vector((.6,front*3,0.02));cam.rotation_euler=(target-cam.location).to_track_quat('-Z','Y').to_euler()
     scene.render.filepath=str((out/(name+'.png')).resolve());bpy.ops.render.render(write_still=True)
     bpy.data.objects.remove(ob,do_unlink=True);bpy.data.objects.remove(cam,do_unlink=True)
-for name,a,faces,head,front,frac in fixtures:
+    for eo in extras:bpy.data.objects.remove(eo,do_unlink=True)
+for name,a,faces,head,front,frac,eye_fixtures in fixtures:
     row={'name':name,'vertices':len(a),'faces':len(faces),'head_only':head,'front':front,'head_fraction':frac}
     try:
         for obj in list(bpy.data.objects):bpy.data.objects.remove(obj,do_unlink=True)
@@ -41,12 +49,14 @@ for name,a,faces,head,front,frac in fixtures:
         m=bpy.data.meshes.new(name);m.from_pydata(a.tolist(),[],faces);m.update()
         ob=bpy.data.objects.new(name,m);ctx.scene.collection.objects.link(ob);ck.activate(ctx,ob)
         assert bpy.ops.ck.register_model()=={'FINISHED'};b=s.body
-        s.wizard_profile='QUICK_FACE'
+        s.wizard_profile='QUICK_FACE' if head else 'FULL'
         assert bpy.ops.ck.center_plane('EXEC_DEFAULT',automatic=True)=={'FINISHED'}
         assert bpy.ops.ck.wizard_start()=={'FINISHED'}
         rejected=[]
         while s.wizard_index>=0:
             r=s.region
+            if not head and r not in {'CHIN','JAW','CHEEK','ORBIT','EYE_IN','EYE_OUT','EYE_UP','EYE_LOW','BROW','NOSE','NOSE_WING','MOUTH_CENTER','MOUTH','LIP_UP','LIP_LOW','HEAD','NECK','SHOULDER','WAIST','PELVIS_VOLUME','ELBOW','WRIST','HAND','KNEE','ANKLE','FOOT'}:
+                assert bpy.ops.ck.wizard_next(skip=True)=={'FINISHED'};continue
             try:assert bpy.ops.ck.wizard_next()=={'FINISHED'}
             except (RuntimeError,AssertionError):
                 rejected.append(r)
@@ -76,7 +86,65 @@ for name,a,faces,head,front,frac in fixtures:
         for k,h in c['handles'].items():ck.set_local(h,b,orig[k])
         ctx.view_layer.update();reset=ck.evaluate(b,ctx,True,False);row['reset_error']=float(np.max(np.abs(reset-a)));assert row['reset_error']<1e-6
         for label,x in [('original',a),('baseline',before),('polished',after)]:render(x,faces,name+'_'+label,head,front)
-        row['pass']=row['max_morph_mm']>.1
+        # Actual operator: face profile with measured displacement and shape reset.
+        row['profiles']={}
+        for preset in ('ANGULAR','SOFT','STYLIZED'):
+            try:
+                assert bpy.ops.ck.face_profile('EXEC_DEFAULT',profile=preset,strength=.75)=={'FINISHED'}
+                c=ck.get_cache(b);x=c['result'].copy();q=ck.overlap_query(c)(x)
+                mx=float(np.max(np.linalg.norm(x-a,axis=1))*1000)
+                assert mx>.1 and not q
+                row['profiles'][preset]={'max_mm':mx,'pairs':len(q)}
+                render(x,faces,name+'_profile_'+preset,head,front)
+            except Exception as ex:row['profiles'][preset]={'error':repr(ex)}
+            finally:
+                for k,h in ck.get_cache(b)['handles'].items():ck.set_local(h,b,orig[k])
+                ctx.view_layer.update();ck.evaluate(b,ctx,True,False)
+        # Non-destructive body shape-key generator (no claim of landmark recognition).
+        if not head:
+            try:
+                assert bpy.ops.ck.proportion_shape('EXEC_DEFAULT',name='LengthTest',thigh=8,calf=6,torso=-5)=={'FINISHED'}
+                key=b.data.shape_keys.key_blocks['LengthTest'];x=ck.key_coords(key)
+                k,sh=ck.proportion.landmarks(a,ck.meta(b)['controls'],ck.meta(b)['plane'])
+                row['proportion']={'max_mm':float(np.max(np.linalg.norm(x-a,axis=1))*1000),'height_before':float(np.ptp(a[:,2])),'height_after':float(np.ptp(x[:,2])),'expected_height_delta':float(np.dot(np.diff(k),[.06,.08,-.05])),'key_value':key.value,'pairs':len(ck.overlap_query(ck.get_cache(b))(x))}
+                assert row['proportion']['max_mm']>1 and not row['proportion']['pairs'] and key.value==0
+                render(a,faces,name+'_body_original',head,front,full=True);render(x,faces,name+'_body_length',head,front,full=True)
+            except Exception as ex:row['proportion']={'error':repr(ex)}
+        # Public eye meshes: heuristic rim candidates only; no hand-annotated eyelid ground truth.
+        row['eyes']=[]
+        for eye_name,ep,ef in eye_fixtures:
+            er={'name':eye_name}
+            try:
+                center,radius,res=ck.eye.sphere_proxy(ep)
+                gap=np.abs(np.linalg.norm(a-center,axis=1)/radius-1)
+                near=np.flatnonzero((gap<.20)&(front*(a[:,1]-center[1])>radius*.1))
+                assert len(near)>=24,(len(near),res)
+                # Distinct selected anchors and rim; choose separated angular samples.
+                angle=np.arctan2(a[near,2]-center[2],a[near,0]-center[0])
+                anchors=[];rim=[]
+                for lo in np.linspace(-np.pi,np.pi,12,endpoint=False):
+                    ids=near[(angle>=lo)&(angle<lo+np.pi/6)]
+                    ids=ids[np.argsort(gap[ids])]
+                    if len(ids)>=2:rim.append(int(ids[0]));anchors.append(int(ids[1]))
+                assert len(rim)>=6
+                em=bpy.data.meshes.new(eye_name);em.from_pydata(ep.tolist(),[],ef);em.update()
+                eo=bpy.data.objects.new(eye_name,em);ctx.scene.collection.objects.link(eo)
+                pid=ck.add_part(ctx,b,eo,anchors,eye_name,'EYE_SCALE')
+                for v in b.data.vertices:v.select=v.index in rim
+                assert bpy.ops.ck.eye_rim('EXEC_DEFAULT')=={'FINISHED'}
+                er.update(pid=pid,rim_count=len(rim),sphere_residual=res)
+            except Exception as ex:er['error']=repr(ex)
+            row['eyes'].append(er)
+        if any('pid' in er for er in row['eyes']):
+            try:
+                assert bpy.ops.ck.quick_shape('EXEC_DEFAULT',action='EYE_WIDTH',value=20)=={'FINISHED'}
+                c=ck.get_cache(b);x=c['result'].copy();row['eye_metrics']={p:[bool(v[0]),float(v[1]*1000),float(v[2]*1000)] for p,v in c.get('rim_metrics',{}).items()}
+                ep_now=[(ck.eye_proxy_points(c,er['pid'],x),ef) for er in row['eyes'] if 'pid' in er for eye_name,ep,ef in eye_fixtures if eye_name==er['name']]
+                render(x,faces,name+'_eye_width',head,front,eye_geometry=ep_now)
+                for k,h in c['handles'].items():ck.set_local(h,b,orig[k])
+                ctx.view_layer.update();ck.evaluate(b,ctx,True,False)
+            except Exception as ex:row['eye_test_error']=repr(ex)
+        row['pass']=row['max_morph_mm']>.1 and len(row['profiles'])==3 and all('error' not in p for p in row['profiles'].values())
         if not row['pass']:row['error']='all effective morph lost (below 0.1 mm)'
     except Exception as ex:
         row['pass']=False;row['error']=repr(ex);traceback.print_exc()

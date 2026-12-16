@@ -1,13 +1,13 @@
 # Tests / 테스트
 
-From the repository root, run:
+Run from the repository root:
 
 ```sh
 python -m unittest discover -s tests -v
 ```
 
-`test_geometry.py` checks Python syntax, geometry indices and boot parameters. `test_hair_materials.py` checks color conversion and material assignment logic with mocked Blender objects.
+The original tool suite covers footwear and hair geometry, hair material logic, and the source privacy guard. `blender_runtime.py` provides separate actual Blender runtime checks. See [geometry CI](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml).
 
-These tests do not launch Blender, verify rendered output, or validate VRM export. They are limited standalone regression checks.
+Character Kit has its own [test suite and instructions](../character-kit/TESTING.md).
 
-블렌더 실기동 테스트가 아닌 독립 파이썬 검증입니다.
+실제 Blender 검증과 순수 파이썬 회귀 테스트는 구분됩니다.

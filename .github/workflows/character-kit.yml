@@ -1,0 +1,69 @@
+name: Character Kit verification and build
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'character-kit/**'
+      - 'tools/privacy_check.py'
+      - '.github/workflows/character-kit.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'character-kit/**'
+      - 'tools/privacy_check.py'
+      - '.github/workflows/character-kit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: character-kit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Source privacy gate
+        run: python3 tools/privacy_check.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Standalone regression
+        run: |
+          python -m pip install numpy
+          cd character-kit
+          python -m unittest discover -s character_kit/tests -q
+      - name: Download verified official Blender 5.3.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=blender-5.3.1-linux-x64.tar.xz
+          for base in https://mirror.blender.org/release/Blender5.3 https://download.blender.org/release/Blender5.3; do
+            if curl -fL --retry 1 --max-time 180 "$base/blender-5.3.1.sha256" -o checksums.txt && curl -fL --retry 1 --max-time 300 "$base/$archive" -o "$archive" && grep -F "$archive" checksums.txt | sha256sum --check --strict; then
+              mkdir -p blender
+              tar -xJf "$archive" -C blender --strip-components=1
+              blender/blender --version
+              exit 0
+            fi
+          done
+          exit 1
+      - name: Full add-on integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in wizard_smoke smoothing_smoke smoke face_smoke volume_smoke release_smoke failure_smoke; do
+            echo "Testing blender_$name.py"
+            "$RUNNER_TEMP/blender/blender" --background --factory-startup --python-exit-code 1 --python "character-kit/character_kit/tests/blender_$name.py"
+          done
+      - name: Build source-only installable ZIP
+        run: python character-kit/build_zip.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Character-Kit-0.2.0
+          path: character-kit/Character_Kit_0.2.0.zip
+          if-no-files-found: error
+          retention-days: 30

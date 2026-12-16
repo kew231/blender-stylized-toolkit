@@ -1,0 +1,1901 @@
+"""Blender integration. All stored transforms are in master object local space."""
+import bpy
+from bpy.props import (StringProperty, BoolProperty, FloatProperty, IntProperty,
+                       EnumProperty, PointerProperty)
+from bpy.types import Operator, Panel, PropertyGroup, AddonPreferences
+from bpy_extras import view3d_utils
+from bpy_extras.io_utils import ImportHelper
+from bpy.app.handlers import persistent
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+import json, os, uuid, time, traceback
+from pathlib import Path
+import numpy as np
+from . import core, precision, eye, face, volume, wizard, surface_smooth
+
+META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.2.0'; GUIDE='ck_socket_guide'
+CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
+I4=Matrix.Identity(4)
+REGIONS=[('CUSTOM','직접 이름 지정',''),('CHIN','턱 중심',''),('JAW','턱 옆',''),('JAW_HINGE','턱관절 회전 중심',''),('CHEEK','광대',''),('CHEEK_PAD','볼살',''),('NASOLABIAL','팔자/입 주변',''),('TEMPLE','관자놀이',''),('FOREHEAD','이마',''),('EYE_BAG','눈 밑',''),('ORBIT','안와 중심',''),('EYE_IN','눈 안쪽',''),('EYE_OUT','눈꼬리',''),('EYE_UP','위 눈꺼풀',''),('EYE_LOW','아래 눈꺼풀',''),('BROW','눈썹 중심',''),('BROW_IN','눈썹 안쪽',''),('BROW_OUT','눈썹 꼬리',''),('BROW_ARCH','눈썹 굴곡',''),('NOSE_ROOT','미간/코 시작',''),('NOSE_BRIDGE','콧대',''),('NOSE','코끝',''),('NOSTRIL','콧방울',''),('NOSE_WING','콧볼',''),('COLUMELLA','비주',''),('PHILTRUM','인중',''),('MOUTH_CENTER','입 중심',''),('MOUTH','입꼬리',''),('LIP','입술 중앙',''),('LIP_UP','윗입술 중심',''),('LIP_LOW','아랫입술 중심',''),('LIP_BOW','입술 산',''),('LIP_EDGE','입술 외곽',''),('CHIN_CREASE','턱 아래 입술 경계',''),('EAR','귀',''),('HEAD','두상',''),('NECK','목',''),('SHOULDER','어깨',''),('ELBOW','팔꿈치',''),('WRIST','손목',''),('HAND','손',''),('FINGER','손가락',''),('CHEST','가슴',''),('WAIST','허리',''),('HIP','골반',''),('KNEE','무릎',''),('ANKLE','발목',''),('FOOT','발','')]
+REGIONS += [(r[0],r[1],'독립 볼륨 조작점') for r in volume.REGIONS]
+KINDS=[('SURFACE','표면',''),('JOINT','관절',''),('VOLUME','볼륨',''),('SCALE','크기',''),('ROTATION','회전',''),('FREE','이동·회전·크기','')]
+
+
+def uid(): return uuid.uuid4().hex[:12]
+def matlist(m): return [[float(x) for x in row] for row in m]
+def arr(m): return np.array(matlist(m), dtype=float)
+def meta(body): return json.loads(body[META])
+def put(body,d): body[META]=json.dumps(d,ensure_ascii=False,separators=(',',':'),allow_nan=False); invalidate(body)
+def invalidate(body=None):
+    if body is None: CACHE.clear(); WIZ_GEOM.clear(); FAILED_POLLS.clear()
+    else: CACHE.pop(body.as_pointer(),None); FAILED_POLLS.pop(body.as_pointer(),None)
+def body_for(context):
+    ob=context.object
+    if ob and META in ob: return ob
+    if ob and OWNER in ob:
+        for candidate in context.scene.objects:
+            if META in candidate and candidate.get(OWNER)==ob.get(OWNER): return candidate
+    b=context.scene.ck.body
+    return b if b and META in b and context.scene.objects.get(b.name)==b else None
+
+def require_body(context):
+    b=body_for(context)
+    if not b: raise ValueError('먼저 마스터 모델을 등록하거나 불러오세요.')
+    if b.type!='MESH': raise ValueError('마스터는 Mesh여야 합니다.')
+    context.scene.ck.body=b
+    return b
+
+def coll_for(b):
+    for c in b.users_collection:
+        if c.get(KIT)==b.get(OWNER): return c
+    raise ValueError('Character Kit 컬렉션이 없습니다.')
+
+def objects_for(b, prop):
+    items=[o for o in coll_for(b).objects if prop in o and o.get(OWNER)==b.get(OWNER)]
+    result={o[prop]:o for o in items}
+    if len(items)!=len(result): raise ValueError('중복 ID: 애드온 기능으로 복제/등록하세요.')
+    return result
+
+def basis(b):
+    sk=b.data.shape_keys
+    source=sk.reference_key.data if sk else b.data.vertices
+    a=np.empty(len(source)*3,dtype=np.float32); source.foreach_get('co',a)
+    return a.reshape(-1,3).astype(float)
+
+def edges_faces(b):
+    return [tuple(e.vertices) for e in b.data.edges],[tuple(p.vertices) for p in b.data.polygons]
+
+def topo(b):
+    e,f=edges_faces(b); return core.topology_hash(len(b.data.vertices),f,e)
+
+def base_hash(a):
+    import hashlib
+    return hashlib.sha256(np.asarray(a,dtype='<f4').tobytes()).hexdigest()
+
+def activate(context,o,solo=True):
+    if context.object and context.object.mode!='OBJECT': bpy.ops.object.mode_set(mode='OBJECT')
+    if solo:
+        for x in context.selected_objects: x.select_set(False)
+    o.hide_set(False); o.select_set(True); context.view_layer.objects.active=o
+
+def setup_key(b):
+    keys=b.data.shape_keys
+    if keys and not keys.use_relative: raise ValueError('Absolute Shape Keys는 지원하지 않습니다.')
+    if not keys: b.shape_key_add(name='Basis',from_mix=False)
+    k=b.data.shape_keys.key_blocks.get(KEY)
+    if not k: k=b.shape_key_add(name=KEY,from_mix=False)
+    k.relative_key=b.data.shape_keys.reference_key; k.mute=False; k.value=1.0; k.slider_min=0; k.slider_max=1
+    return k
+
+def weight_array(b, group):
+    n=len(b.data.vertices); result=np.zeros(n,dtype=float)
+    g=b.vertex_groups.get(group)
+    if not g: return result
+    idx=g.index
+    for v in b.data.vertices:
+        for w in v.groups:
+            if w.group==idx: result[v.index]=w.weight; break
+    return result
+
+def write_weights(b,name,weights):
+    if b.mode!='OBJECT': raise ValueError('Weight Paint 종료 후 실행하세요.')
+    weights=np.asarray(weights,dtype=float)
+    if weights.shape != (len(b.data.vertices),) or not np.isfinite(weights).all():
+        raise ValueError('정점 수 또는 웨이트 값이 올바르지 않습니다.')
+    g=b.vertex_groups.get(name) or b.vertex_groups.new(name=name)
+    # remove only existing members; avoids full-mesh remove errors
+    old=[v.index for v in b.data.vertices if any(w.group==g.index for w in v.groups)]
+    if old: g.remove(old)
+    # 1/4096 quantization reduces RNA calls, retains sufficient precision.
+    quant=np.rint(np.clip(weights,0,1)*4096).astype(int)
+    order=np.argsort(quant,kind='stable'); sorted_q=quant[order]; bounds=np.r_[0,np.flatnonzero(np.diff(sorted_q))+1,len(order)]
+    for start,end in zip(bounds[:-1],bounds[1:]):
+        if end>start and sorted_q[start]: g.add(order[start:end].tolist(),float(sorted_q[start])/4096,'REPLACE')
+    return g
+
+def active_id(context,b,d=None):
+    d=d or meta(b); o=context.object
+    if o and o.get(OWNER)==b.get(OWNER) and o.get(CID) in d['controls']: return o[CID]
+    name=context.scene.ck.control_group
+    cid=next((cid for cid,v in d['controls'].items() if v['group']==name),None)
+    if cid and context.scene.ck.section=='MORPH' and (context.scene.ck.control_filter!='ALL' or context.scene.ck.control_search):
+        if cid not in wizard.filter_ids(d['controls'],REGION_LABELS,context.scene.ck.control_filter,context.scene.ck.control_search):return None
+    return cid
+
+def require_control(context,b,d=None):
+    d=d or meta(b); cid=active_id(context,b,d)
+    if not cid: raise ValueError('조작점을 선택하거나 목록에서 CK 그룹을 선택하세요.')
+    return cid
+
+def select_control(context,b,cid):
+    d=meta(b); h=objects_for(b,CID).get(cid)
+    context.scene.ck.control_group=d['controls'][cid]['group']
+    context.scene.ck.strength=d['controls'][cid]['strength']; context.scene.ck.enabled=d['controls'][cid].get('enabled',True); context.scene.ck.kind=d['controls'][cid]['kind']
+    if h: activate(context,h)
+
+def local_matrix(o,b):
+    if o.parent==b: return o.matrix_parent_inverse @ o.matrix_basis
+    if o.parent and o.parent.get(CID) and o.parent.get(OWNER)==b.get(OWNER):
+        return local_matrix(o.parent,b) @ o.matrix_parent_inverse @ o.matrix_basis
+    return b.matrix_world.inverted_safe() @ o.matrix_world
+
+def set_local(o,b,m):
+    m=Matrix(m)
+    if o.parent==b: o.matrix_basis=o.matrix_parent_inverse.inverted_safe() @ m
+    elif o.parent and o.parent.get(CID) and o.parent.get(OWNER)==b.get(OWNER):
+        o.matrix_basis=o.matrix_parent_inverse.inverted_safe() @ local_matrix(o.parent,b).inverted_safe() @ m
+    else: o.matrix_world=b.matrix_world @ m
+
+def parent_local(o,parent,b,m):
+    o.parent=parent; o.matrix_parent_inverse=Matrix.Identity(4); set_local(o,b,m)
+
+def mirror_mapping(b,c,d):
+    if 'mirror' in c: return c['mirror']
+    a=c['base']; tree=KDTree(len(a))
+    for i,p in enumerate(a): tree.insert(Vector(p),i)
+    tree.balance(); plane=d.get('plane',0.)
+    q=a.copy(); q[:,0]=2*plane-q[:,0]
+    found=[tree.find(Vector(v)) for v in q]
+    c['mirror']=core.mutual_mirror_map(a,[x[1] for x in found],[x[2] for x in found],max(c['diag']*d.get('mirror_tol',.001),1e-7))
+    return c['mirror']
+
+def build_cache(b):
+    d=meta(b); a=basis(b); e,f=edges_faces(b)
+    if core.topology_hash(len(a),f,e)!=d['topology'] or base_hash(a)!=d['basis_hash']:
+        raise ValueError('마스터 Basis 또는 토폴로지가 변경됨. 원본 복구 또는 새로 등록 필요.')
+    handles=objects_for(b,CID); parts=objects_for(b,PID)
+    if set(handles)!=set(d['controls']) or set(parts)!=set(d['parts']):
+        raise ValueError('조작점/파츠 데이터 누락. 삭제 대신 애드온의 제거 기능을 사용하세요.')
+    core.depths(d['controls'])
+    for cid,v in d['controls'].items():
+        if not b.vertex_groups.get(v['group']): raise ValueError('변형 그룹 누락: '+v['label'])
+        expected=handles[v['parent']] if v.get('parent') else b
+        if handles[cid].parent!=expected: raise ValueError('조작점 부모 연결이 변경됨: '+v['label'])
+    w={cid:np.zeros(len(a),dtype=float) for cid in d['controls']}
+    protect=np.zeros(len(a),dtype=float)
+    by_index={b.vertex_groups[v['group']].index:w[cid] for cid,v in d['controls'].items()}
+    if b.vertex_groups.get(MASK): by_index[b.vertex_groups[MASK].index]=protect
+    for vert in b.data.vertices:
+        for group in vert.groups:
+            if group.group in by_index: by_index[group.group][vert.index]=group.weight
+    w=core.inherited_weights(d['controls'],w)
+    for cid,info in d['controls'].items():
+        side=int(info.get('volume_side',0))
+        if side: w[cid]=volume.restrict_weights(a,w[cid],d['plane'],side,float(info.get('volume_feather',0)))
+    influence=np.maximum.reduce(list(w.values())) if w else np.zeros(len(a))
+    b.data.calc_loop_triangles()
+    c={'d':d,'base':a,'edges':e,'faces':f,'triangles':[tuple(t.vertices) for t in b.data.loop_triangles],'diag':max(float(np.linalg.norm(np.ptp(a,axis=0))),1e-6),
+       'handles':handles,'parts':parts,'weights':w,'protect':protect,'influence':influence,'prepared':core.prepare_deform(a,d['controls'],w,protect),
+       'last':None,'locals':{cid:arr(o.matrix_basis) for cid,o in handles.items()},'result':a.copy(),'smooth':False,'smooth_graph':surface_smooth.prepare(a,e)}
+    CACHE[b.as_pointer()]=c; return c
+
+def get_cache(b):
+    c=CACHE.get(b.as_pointer())
+    return c if c is not None else build_cache(b)
+
+def sync_mirror_controls(b,c,context):
+    d=c['d']; h=c['handles']; now={cid:arr(o.matrix_basis) for cid,o in h.items()}
+    before=c.get('locals'); c['locals']=now
+    if before is None or not context.scene.ck.mirror_move: return
+    active=context.object; active_cid=active.get(CID) if active else None
+    done=set()
+    for cid,v in d['controls'].items():
+        pair=v.get('pair')
+        if not pair or pair not in h or cid in done: continue
+        done.update((cid,pair))
+        changed=[k for k in (cid,pair) if k in before and not np.allclose(now[k],before[k],atol=1e-7)]
+        if not changed: continue
+        source=active_cid if active_cid in changed else changed[0]
+        dest=pair if source==cid else cid
+        # mirror relative to rest in body coordinates; handles must be in corresponding hierarchies.
+        t=arr(local_matrix(h[source],b)) @ np.linalg.inv(np.array(d['controls'][source]['rest']))
+        m=core.mirror_delta(t,d.get('plane',0.)) @ np.array(d['controls'][dest]['rest'])
+        set_local(h[dest],b,m)
+    c['locals']={cid:arr(o.matrix_basis) for cid,o in h.items()}
+
+def active_shapes(b):
+    sk=b.data.shape_keys
+    if not sk:return []
+    return [k for k in sk.key_blocks if k.name not in {KEY,REF_KEY,sk.reference_key.name} and not k.mute and abs(k.value)>1e-8]
+
+def shape_signature(b):
+    return tuple((k.name,float(k.value),k.relative_key.name,k.vertex_group) for k in active_shapes(b))
+
+def key_coords(k):
+    a=np.empty(len(k.data)*3,np.float32); k.data.foreach_get('co',a);return a.reshape(-1,3).astype(float)
+
+def visible_shapes(b,preview):
+    records=[]
+    for k in active_shapes(b):
+        ref=preview if k.relative_key.name==KEY else key_coords(k.relative_key)
+        w=weight_array(b,k.vertex_group) if k.vertex_group and b.vertex_groups.get(k.vertex_group) else None
+        records.append((key_coords(k),ref,k.value,w))
+    return face.mix_relative_shapes(preview,records) if records else preview
+
+def require_no_mixed_shapes(b):
+    if active_shapes(b): raise ValueError('먼저 일반 Shape Key 값을 0으로 되돌리세요. 조작점 변형만 캡처/확정합니다.')
+
+def socket_pose(c,result,p):
+    if p.get('socket'):
+        return face.socket_tree(c['base'],result,c['d'].get('sockets',{}))[p['socket']]
+    ids=p['indices']
+    if p.get('fit')=='MULTI':
+        return eye.fit_socket(c['base'][ids],result[ids],p['mode'])
+    return core.socket_frame(result[ids],p.get('mode')=='SCALE',p['lengths'])[0]
+
+def part_transforms(c,result):
+    # Compute all socket frames before changing any mesh or part; fail as a unit.
+    plans=[]
+    sockets=face.socket_tree(c['base'],result,c['d'].get('sockets',{}))
+    for pid,p in c['d']['parts'].items():
+        if p.get('mode') in {'SURFACE','CURVE_FIT'}: continue
+        indices=p['indices']
+        try:
+            frame=sockets[p['socket']] if p.get('socket') else socket_pose(c,result,p)
+        except ValueError as exc:
+            raise ValueError('파츠 소켓 붕괴: '+p['label']+' / '+str(exc)) from exc
+        plans.append((c['parts'][pid],frame @ np.array(p['offset'])))
+    return plans
+
+def evaluate(b,context,force=False,mirror=True):
+    global BUSY
+    if BUSY: return None
+    if b.mode not in {'OBJECT'}: return None
+    BUSY=True
+    try:
+        c=get_cache(b); d=c['d']; h=c['handles']
+        if mirror: sync_mirror_controls(b,c,context)
+        currents={cid:arr(local_matrix(o,b)) for cid,o in h.items()}
+        signature=(tuple((cid,tuple(np.round(m.ravel(),8))) for cid,m in sorted(currents.items())),shape_signature(b) if d.get('follow_shape_keys',True) else ())
+        if not force and c['last']==signature: return c['result']
+        result=core.deform_prepared(c['base'],currents,c['prepared'],d.get('blend_mode','BALANCED'))
+        raw=result
+        if d.get('smooth',0)>0 and not np.array_equal(result,c['base']):
+            # Only changed controls contribute to the regularizer. Keep anchors exact.
+            inf=precision.active_influence(c['base'],d['controls'],currents,c['weights'])
+            if d.get('smooth_mode','LEGACY')=='LOCAL':
+                result=surface_smooth.smooth_local(c['base'],result,inf,c['smooth_graph'],d.get('iterations',6),d['smooth'],c['protect'])
+            else:
+                result=precision.refine(c['base'],result,c['edges'],inf,d.get('iterations',4),d['smooth'],c['protect'])
+        if d.get('quality_guard',True) and d.get('smooth',0)>0 and not np.array_equal(raw,c['base']):
+            result=face.select_regularized(c['base'],raw,result,c['edges'],inf)
+        if d.get('reject_extreme',True) and not np.array_equal(result,c['base']):
+            q=face.severe_quality(c['base'],result,c['edges'],c['triangles'])
+            if sum(q.values()): raise ValueError(f"극단적 변형 차단: 단축 {q['short']} / 신장 {q['long']} / 붕괴 {q['collapsed']}. 조작량을 줄이거나 정밀 설정에서 제한을 해제하세요.")
+        visible=visible_shapes(b,result) if d.get('follow_shape_keys',True) else result
+        plans=part_transforms(c,visible)
+        curve_plans=curve_transforms(b,c,visible)
+        k=setup_key(b); k.data.foreach_set('co',np.asarray(result,dtype=np.float32).ravel()); b.data.update()
+        for obj,matrix in plans: set_local(obj,b,matrix)
+        for obj,coords in curve_plans: write_curve_key(obj,coords)
+        c['result']=result; c['visible']=visible; c['last']=signature
+        try: update_socket_guide(b,c,visible,context.scene.ck.socket_id)
+        except Exception as exc: print('[Character Kit] Socket guide update:',exc)
+        c['locals']={cid:arr(o.matrix_basis) for cid,o in h.items()}
+        return result
+    finally: BUSY=False
+
+def sync_weights(b,source):
+    c=get_cache(b); d=c['d']; v=d['controls'][source]; pair=v.get('pair')
+    if not pair: raise ValueError('대칭 쌍이 없습니다.')
+    target=d['controls'][pair]['group']; m=mirror_mapping(b,c,d)
+    result=core.mirrored_weights(weight_array(b,v['group']),m,weight_array(b,target))
+    write_weights(b,target,result); invalidate(b)
+    return int(np.sum(m>=0)),len(m)
+
+def restore_paint_settings(b,old):
+    for k,v in old['mesh'].items(): setattr(b.data,k,v)
+    for vg in b.vertex_groups:
+        if vg.name in old.get('locks',{}): vg.lock_weight=old['locks'][vg.name]
+    old['scene'].tool_settings.use_auto_normalize=old['normalize']
+
+def finish_paint(context):
+    global PAINT
+    if not PAINT: return
+    b,source,mirror,old=PAINT
+    try: missing=not b or b.name not in bpy.data.objects
+    except ReferenceError:missing=True
+    if missing:
+        PAINT=None; return
+    if b.mode!='OBJECT':
+        if context.object!=b: raise ValueError('브러시 편집 중인 마스터를 활성화한 후 종료하세요.')
+        bpy.ops.object.mode_set(mode='OBJECT')
+    try:restore_paint_settings(b,old)
+    finally:
+        PAINT=None;invalidate(b)
+    if source:
+        d=meta(b); info=d['controls'].get(source,{})
+        if info.get('volume_side'):
+            w=volume.restrict_weights(basis(b),weight_array(b,info['group']),d['plane'],info['volume_side'],info.get('volume_feather',0)); write_weights(b,info['group'],w)
+    if mirror and source and meta(b)['controls'].get(source,{}).get('pair'): sync_weights(b,source)
+    evaluate(b,context,True,False)
+
+def poll_signature(b,c,ctx):
+    handles=c['handles'] if c is not None else objects_for(b,CID)
+    return (tuple((i,tuple(v for row in o.matrix_basis for v in row)) for i,o in sorted(handles.items())),shape_signature(b),ctx.scene.ck.mirror_move)
+
+def timer():
+    global LAST_ERROR, PAINT
+    key=None; snap=None
+    try:
+        ctx=bpy.context
+        if not getattr(ctx,'scene',None) or not hasattr(ctx.scene,'ck'): return .2
+        if PAINT:
+            try:
+                if PAINT[0].mode=='OBJECT': finish_paint(ctx)
+            except ReferenceError: PAINT=None
+        b=body_for(ctx)
+        if b:
+            key=b.as_pointer(); old=MODES.get(key); MODES[key]=b.mode
+            if old is not None and old!=b.mode: invalidate(b)
+            c=CACHE.get(key)
+            if c and (len(b.data.vertices)!=len(c['base']) or len(coll_for(b).objects)<1+len(c['handles'])+len(c['parts'])): invalidate(b)
+        if not b or not ctx.scene.ck.live or b.mode!='OBJECT' or PAINT or ctx.scene.ck.wizard_index>=0 or b.data.is_editmode:return .2
+        c=CACHE.get(key); snap=poll_signature(b,c,ctx)
+        if FAILED_POLLS.get(key)==snap:return .25
+        if c is not None and c.get('poll_snapshot')==snap and c.get('last') is not None:return .12
+        evaluate(b,ctx); LAST_ERROR='';FAILED_POLLS.pop(key,None)
+        c=CACHE.get(key)
+        if c is not None:c['poll_snapshot']=poll_signature(b,c,ctx)
+    except Exception as exc:
+        msg=str(exc)
+        if LAST_ERROR!=msg: print('[Character Kit]',msg)
+        LAST_ERROR=msg
+        if key is not None and snap is not None:FAILED_POLLS[key]=snap
+        return .25
+    return .12
+
+@persistent
+def clear_cache(*args):
+    global PAINT,LAST_ERROR
+    if PAINT:
+        try: restore_paint_settings(PAINT[0],PAINT[3])
+        except (ReferenceError, RuntimeError, AttributeError): pass
+    invalidate(); MODES.clear(); PAINT=None; LAST_ERROR=''
+
+
+def root(context):
+    path=context.scene.ck.library
+    if not path:
+        pref=context.preferences.addons.get(__package__)
+        path=pref.preferences.library if pref else ''
+    if not path: path=str(Path.home()/'CharacterKitLibrary')
+    return Path(bpy.path.abspath(path)).expanduser().resolve()
+
+class CK_Preferences(AddonPreferences):
+    bl_idname=__package__
+    library:StringProperty(name='기본 라이브러리',subtype='DIR_PATH',default='')
+    def draw(self,context): self.layout.prop(self,'library')
+
+def filter_update(self,ctx):
+    self.control_page=1
+    visibility_update(self,ctx)
+
+def visibility_update(self,ctx):
+    if not ctx or not getattr(ctx,'scene',None) or PAINT or self.wizard_index>=0:return
+    try:
+        b=body_for(ctx)
+        if b:apply_visibility(ctx,b)
+    except (RuntimeError,ValueError,ReferenceError,AttributeError) as exc:print('[Character Kit] Visibility:',exc)
+
+class CK_Settings(PropertyGroup):
+    body:PointerProperty(type=bpy.types.Object)
+    wizard_profile:EnumProperty(name='등록 범위',items=[('ESSENTIAL','핵심 전체 (14단계)',''),('QUICK','빠른 전체 (25단계)',''),('QUICK_FACE','빠른 얼굴',''),('QUICK_BODY','빠른 몸체',''),('FACE','얼굴 상세',''),('BODY','몸체 상세',''),('FULL','전체 상세','')],default='ESSENTIAL')
+    wizard_head_only:BoolProperty(name='머리만 있는 메시',default=False)
+    wizard_front:EnumProperty(name='모델 앞 방향',items=[('NEG','-Y',''),('POS','+Y','')],default='NEG')
+    wizard_head_fraction:FloatProperty(name='머리 높이 비율',min=.1,max=.55,default=.20,subtype='FACTOR')
+    wizard_index:IntProperty(default=-1,min=-1)
+    wizard_marker:PointerProperty(type=bpy.types.Object)
+    wizard_owner:PointerProperty(type=bpy.types.Object)
+    wizard_saved_live:BoolProperty(default=True)
+    wizard_auto_focus:BoolProperty(name='부위 전환 시 자동 확대',default=True)
+    wizard_snap:BoolProperty(name='표면에 맞추기',default=True)
+    advanced:BoolProperty(name='고급 설정',default=False)
+    ui_display:BoolProperty(name='표시·검색',default=False)
+    ui_surface:BoolProperty(name='표면 스무딩',default=False)
+    ui_shape:BoolProperty(name='쉐이프키 제작',default=False)
+    ui_registration:BoolProperty(name='등록 추천 설정',default=False)
+    ui_library:BoolProperty(name='라이브러리 경로·프리셋',default=False)
+    control_filter:EnumProperty(name='표시 부위',items=[('ALL','전체',''),('FACE','얼굴 윤곽',''),('EYES','눈/눈썹',''),('NOSE','코',''),('MOUTH','입',''),('TORSO','몸통',''),('LIMBS','팔/다리',''),('OTHER','기타','')],default='ALL',update=filter_update)
+    control_search:StringProperty(name='조작점 검색',update=filter_update)
+    control_page:IntProperty(name='페이지',min=1,default=1)
+    show_labels:BoolProperty(name='조작점 이름 표시',default=False,update=visibility_update)
+    show_only_selected:BoolProperty(name='선택 조작점만 표시',default=False,update=visibility_update)
+    handle_size:FloatProperty(name='조작점 크기',min=.25,max=3,default=1.,update=visibility_update)
+    volume_region:EnumProperty(name='볼륨 부위',items=[(r[0],r[1],'') for r in volume.REGIONS],default='CHEST_VOLUME')
+    volume_side:EnumProperty(name='등록할 방향 (로컬 X)',items=[('POS','+X',''),('NEG','-X',''),('CENTER','전체/중앙','')],default='POS')
+    volume_pair:BoolProperty(name='반대편 조작점 자동 등록',default=True)
+    volume_independent:BoolProperty(name='등록 후 좌우 독립 조절',default=True)
+    volume_feather:FloatProperty(name='선택 경계 감쇠 (% 대각선)',min=0,max=10,default=1.5,precision=2)
+    volume_midline:FloatProperty(name='중앙선 감쇠 (% 대각선)',min=0,max=10,default=1.,precision=2)
+    volume_pivot_y:FloatProperty(name='피벗 깊이 (로컬 Y, % 대각선)',min=-15,max=15,default=0,precision=2)
+    volume_pivot_z:FloatProperty(name='피벗 높이 (로컬 Z, % 대각선)',min=-15,max=15,default=0,precision=2)
+    volume_pivot_x:FloatProperty(name='피벗 너비 (로컬 X, % 대각선)',min=-15,max=15,default=0,precision=2)
+    library:StringProperty(name='라이브러리 경로',subtype='DIR_PATH')
+    kit_name:StringProperty(name='저장 이름',default='MyCharacter')
+    region:EnumProperty(name='신체 부위',items=REGIONS,default='CHIN')
+    custom_name:StringProperty(name='이름',default='Control')
+    guided:BoolProperty(name='등록 후 다음 부위',default=True)
+    radius:FloatProperty(name='영향 반경 (전체 대각선 %)',min=.1,max=100,default=5,precision=2)
+    hardness:FloatProperty(name='중심 강도 범위',min=0,max=.95,default=.15,subtype='FACTOR')
+    make_pair:BoolProperty(name='대칭 쌍 등록',default=True)
+    mirror_move:BoolProperty(name='대칭 이동',default=True)
+    mirror_paint:BoolProperty(name='대칭 페인트 (X 실시간 / 종료 동기화)',default=True)
+    hide_source:BoolProperty(name='복제 후 원본 숨기기',default=True)
+    live:BoolProperty(name='실시간 미리보기',default=True)
+    control_group:StringProperty(name='조작 그룹')
+    kind:EnumProperty(name='유형',items=KINDS,default='SURFACE')
+    enabled:BoolProperty(name='변형 활성',default=True)
+    strength:FloatProperty(name='변형 강도',min=0,max=1,default=1,subtype='FACTOR')
+    smooth_mode:EnumProperty(name='형태 보정 방식',items=[('LOCAL','국소 스무딩','변형량만 반복 보정, 원본 디테일 보존'),('LEGACY','기존 정밀 보정','이전 버전 호환')],default='LOCAL')
+    preview_subdiv:IntProperty(name='미리보기 세분화',min=0,max=2,default=1)
+    smooth:FloatProperty(name='스무딩 강도',min=0,max=1,default=.65,subtype='FACTOR')
+    iterations:IntProperty(name='보정 반복',min=0,max=12,default=6)
+    plane:FloatProperty(name='대칭 평면 X',default=0,precision=4)
+    mirror_tol:FloatProperty(name='대칭 허용 오차 (% 대각선)',min=.0001,max=5,default=.1,precision=4)
+    part_source:PointerProperty(name='파츠 오브젝트',type=bpy.types.Object)
+    part_name:StringProperty(name='파츠 이름',default='Eye')
+    part_mode:EnumProperty(name='파츠 연동',items=[('RIGID','위치·회전 유지',''),('SCALE','위치·회전·균일 크기',''),('SURFACE','표면 변형 (실험)',''),('EYE','안구: 시선 유지 / 위치 연동',''),('EYE_SCALE','안구: 시선 유지 / 균일 크기 연동','')],default='RIGID')
+    part_id:StringProperty(name='파츠 ID')
+    section:EnumProperty(name='작업 모드',items=[('SETUP','등록',''),('MORPH','변형',''),('PARTS','파츠',''),('LIB','보관/출력','')],default='SETUP')
+    status:StringProperty(name='상태',default='')
+    blend_mode:EnumProperty(name='조작점 겹침 방식',items=[('BALANCED','균형 (기존)','모든 겹치는 웨이트를 정규화'),('DIRECT','정밀 (활성 조작점)','움직이지 않은 조작점은 영향력 합산에서 제외하고 연속 전환')],default='BALANCED')
+    quality_guard:BoolProperty(name='엣지 왜곡 증가 방지 (보정 선택)',default=True)
+    reject_extreme:BoolProperty(name='극단적인 엣지/면 변형 차단',default=True)
+    socket_name:StringProperty(name='새 소켓 이름',default='Eye Center')
+    socket_id:StringProperty(name='선택 소켓')
+    socket_parent_id:StringProperty(name='부모 후보')
+    socket_child:BoolProperty(name='선택 소켓의 하위로 생성',default=False)
+    socket_mode:EnumProperty(name='소켓 변형',items=[('RIGID','위치/회전',''),('SCALE','위치/회전/균일 크기',''),('EYE','위치만 / 시선 유지',''),('EYE_SCALE','위치/균일 크기 / 시선 유지',''),('FOLLOW','부모만 추종','')],default='EYE')
+    curve_gap:FloatProperty(name='표면 간격 (% 대각선)',min=0,max=2,default=.04,precision=3)
+    curve_range:FloatProperty(name='최대 투영 거리 (% 대각선)',min=.01,max=20,default=2,precision=2)
+    curve_strength:FloatProperty(name='표면 밀착 강도',min=0,max=1,default=1,subtype='FACTOR')
+    curve_depth:BoolProperty(name='기존 두께 보존',default=True)
+    shape_name:StringProperty(name='쉐이프키 이름',default='MyExpression')
+    shape_delta:BoolProperty(name='기준 스냅샷 대비 차이만 저장',default=False)
+    shape_reset:BoolProperty(name='전체 형태 저장 후 조작점 초기화',default=True)
+    follow_shape_keys:BoolProperty(name='표준 Shape Key에도 파츠 연동',default=True)
+    patch_feather:FloatProperty(name='선택 영역 경계 감쇠 (% 대각선)',min=0,max=5,default=.2,precision=3)
+
+class SafeOp:
+    wizard_safe = False
+    def run(self,context): raise NotImplementedError
+    def execute(self,context):
+        try:
+            if context.scene.ck.wizard_index>=0 and not self.wizard_safe:raise ValueError('등록 마법사를 종료한 후 실행하세요.')
+            self.run(context); context.scene.ck.status='완료: '+self.bl_label; return {'FINISHED'}
+        except Exception as e:
+            context.scene.ck.status='오류: '+str(e); self.report({'ERROR'},str(e)); traceback.print_exc(); return {'CANCELLED'}
+
+class CK_OT_register_model(SafeOp,Operator):
+    bl_idname='ck.register_model'; bl_label='선택 모델 복제 및 등록'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        if ctx.scene.ck.wizard_index>=0:raise ValueError('등록 마법사를 종료한 후 새 모델을 등록하세요.')
+        source=ctx.object
+        if not source or source.type!='MESH' or source.mode!='OBJECT': raise ValueError('Object Mode에서 메시를 선택하세요.')
+        if META in source: raise ValueError('이미 등록된 모델입니다.')
+        if not len(source.data.vertices): raise ValueError('빈 메시입니다.')
+        if source.vertex_groups.get(MASK): raise ValueError('예약 그룹 CK_PROTECT 이름 충돌. 원본 그룹 이름을 바꾸세요.')
+        if source.library or source.data.library: raise ValueError('링크된 모델은 먼저 로컬 복사본을 만드세요.')
+        keys=source.data.shape_keys
+        if keys and (not keys.use_relative or keys.key_blocks.get(KEY) or keys.key_blocks.get(REF_KEY)): raise ValueError('Absolute Shape Key 또는 예약 이름 CK_PREVIEW 충돌.')
+        previous=ctx.scene.ck.body; original_hidden=source.hide_get(); c=None; b=None
+        previous_ui={k:getattr(ctx.scene.ck,k) for k in ('section','control_filter','control_search','control_page','show_only_selected','control_group','part_id','socket_id','socket_parent_id')}
+        try:
+            owner=uid(); c=bpy.data.collections.new('CK_'+source.name); ctx.scene.collection.children.link(c); c[KIT]=owner
+            b=source.copy(); b.data=source.data.copy(); c.objects.link(b); b.name='CK_'+source.name
+            b.parent=None; b.matrix_world=source.matrix_world.copy(); b.animation_data_clear()
+            # Do not let copied constraints or armature pose alter registration geometry.
+            for constraint in list(b.constraints): b.constraints.remove(constraint)
+            # Existing shape keys stay; neutralize them on the independent clone.
+            if b.data.shape_keys:
+                if source.data.shape_keys==b.data.shape_keys: raise ValueError('Shape Key 복제가 독립적이지 않습니다.')
+                b.data.shape_keys.animation_data_clear()
+                for k in b.data.shape_keys.key_blocks: k.value=0
+            b[OWNER]=owner; s=ctx.scene.ck
+            d={'schema':core.SCHEMA,'template':uid(),'label':source.name,'topology':topo(b),'basis_hash':base_hash(basis(b)),
+               'controls':{},'parts':{},'sockets':{},'plane':s.plane,'mirror_tol':s.mirror_tol/100,'smooth':s.smooth,'smooth_mode':s.smooth_mode,'iterations':s.iterations,'blend_mode':s.blend_mode,'quality_guard':s.quality_guard,'reject_extreme':s.reject_extreme,'follow_shape_keys':s.follow_shape_keys}
+            put(b,d); setup_key(b); s.body=b; activate(ctx,b); s.section='SETUP';s.control_filter='ALL';s.control_search='';s.control_page=1;s.show_only_selected=False;s.control_group='';s.part_id='';s.socket_id='';s.socket_parent_id=''
+            if s.hide_source: source.hide_set(True)
+            if any(m.type=='ARMATURE' for m in b.modifiers): self.report({'WARNING'},'원본 Armature modifier 유지됨. 중립 포즈에서 등록하세요. 본 재보정은 미구현.')
+        except Exception:
+            if b is not None:
+                invalidate(b); data=b.data; bpy.data.objects.remove(b,do_unlink=True)
+                if data.users==0:bpy.data.meshes.remove(data)
+            if c is not None:bpy.data.collections.remove(c,do_unlink=True)
+            ctx.scene.ck.body=previous
+            for k,v in previous_ui.items():setattr(ctx.scene.ck,k,v)
+            source.hide_set(original_hidden)
+            if not original_hidden:activate(ctx,source)
+            raise
+
+def kind_locks(h,kind):
+    h.lock_location=(kind=='ROTATION',)*3
+    h.lock_rotation=(kind not in {'ROTATION','FREE'},)*3
+    h.lock_scale=(kind not in {'VOLUME','SCALE','FREE'},)*3
+
+def new_control(b,d,label,point,weights,side='',kind='SURFACE',pair_token=None,diag=None):
+    cid=uid(); token=pair_token or cid; group='CK_'+core.safe_name(label)[:25]+'_'+token[:8]+side
+    if len(group.encode('utf-8'))>60: group='CK_'+token+side
+    g=write_weights(b,group,weights); group=g.name
+    h=bpy.data.objects.new('CK • '+label+side,None); coll_for(b).objects.link(h)
+    h[OWNER]=b[OWNER]; h[CID]=cid; h.empty_display_type='SPHERE'; h.empty_display_size=max((diag if diag is not None else float(np.linalg.norm(np.ptp(basis(b),axis=0))))*.005,.0001)
+    h.show_in_front=True; h.show_name=False; h.color=(.3,.7,1,1); h.hide_render=True
+    m=Matrix.Translation(Vector(point)); parent_local(h,b,b,m); kind_locks(h,kind)
+    d['controls'][cid]={'label':label+side,'group':group,'rest':matlist(m),'parent':None,'pair':None,'kind':kind,'strength':1.,'enabled':True}
+    return cid
+
+def register_point(ctx,b,point,seeds,explicit=False,geometry=None,defer=False):
+    d=meta(b); s=ctx.scene.ck; c=geometry if geometry is not None else get_cache(b); a=c['base']
+    point=np.asarray(point,dtype=float).copy()
+    central=wizard.centered(s.region) or (s.region in volume.SPECS and not volume.SPECS[s.region][1])
+    if central:
+        point[0]=d['plane']
+        if not explicit:
+            # Pick a nearby central surface seed; preserve the exact center pivot even without a center vertex.
+            distances=np.linalg.norm(a-point,axis=1); nearest=np.argsort(distances)[:min(12,len(a))]
+            seeds=[int(nearest[np.argmin(distances[nearest]+2*np.abs(a[nearest,0]-d['plane']))])]
+            opposite=mirror_mapping(b,c,d)[seeds[0]]
+            if opposite>=0 and opposite!=seeds[0]: seeds.append(int(opposite))
+    label=s.custom_name.strip() if s.region in {'CUSTOM','CUSTOM_VOLUME'} else next(v[1] for v in REGIONS if v[0]==s.region)
+    if not label: raise ValueError('이름을 입력하세요.')
+    if explicit:
+        w=np.zeros(len(a)); w[seeds]=1
+    else:
+        if 'graph' not in c: c['graph']=core.adjacency(a,c['edges'])
+        w=core.geodesic_weights(c['graph'],seeds,c['diag']*s.radius/100,s.hardness)
+    dx=point[0]-d['plane']; spec=volume.SPECS.get(s.region); side=0; feather=0.
+    if spec:
+        if spec[1]:
+            if abs(dx)<=c['diag']*.0001: raise ValueError('좌우 볼륨은 중앙선에서 떨어진 위치를 지정하세요.')
+            side=1 if dx>0 else -1; feather=c['diag']*s.volume_midline/100
+            w=volume.restrict_weights(a,w,d['plane'],side,feather)
+        s.kind='VOLUME'
+    mirrored=s.make_pair and not central and abs(dx)>c['diag']*.0001 and (not spec or spec[1])
+    mapping=mirror_mapping(b,c,d) if mirrored else None
+    if mirrored and not np.any((mapping>=0)&(w>0)): raise ValueError('대칭 대응 정점을 찾지 못함. 허용 오차 확인 또는 대칭 등록 해제.')
+    if mirrored and defer and float(w[mapping>=0].sum()/max(w.sum(),1e-30))<.8:
+        raise ValueError('대칭 웨이트 대응률이 80% 미만입니다. 대칭 쌍 등록을 끄거나 대칭 허용 오차를 검토하세요.')
+    token=uid() if mirrored else None
+    cid=new_control(b,d,label,point,w,('.L' if dx>0 else '.R') if mirrored else '',s.kind,token,c['diag'])
+    d['controls'][cid]['region']=s.region
+    if spec: d['controls'][cid].update(volume_side=side,volume_feather=feather,volume_region=s.region)
+    if mirrored:
+        other=list(point); other[0]=2*d['plane']-other[0]
+        pair=new_control(b,d,label,other,core.mirrored_weights(w,mapping),'.R' if dx>0 else '.L',s.kind,token,c['diag'])
+        d['controls'][pair]['region']=s.region
+        d['controls'][cid]['pair']=pair; d['controls'][pair]['pair']=cid
+        if spec: d['controls'][pair].update(volume_side=-side,volume_feather=feather,volume_region=s.region)
+    if spec and s.volume_independent and not defer: s.mirror_move=False; s.mirror_paint=False
+    put(b,d)
+    if defer: return cid
+    select_control(ctx,b,cid); evaluate(b,ctx,True,False)
+    if s.guided and s.region!='CUSTOM':
+        ids=[r[0] for r in REGIONS]; i=ids.index(s.region)
+        if i+1<len(ids): s.region=ids[i+1]
+    return cid
+
+class CK_OT_pick(Operator):
+    bl_idname='ck.pick'; bl_label='표면 클릭하여 기준점 등록'; bl_options={'REGISTER','UNDO'}
+    def invoke(self,ctx,event):
+        try:
+            if ctx.scene.ck.wizard_index>=0:raise ValueError('등록 마법사를 종료한 후 수동 등록하세요.')
+            b=require_body(ctx)
+            if not ctx.area or ctx.area.type!='VIEW_3D': raise ValueError('3D 뷰에서 실행하세요.')
+            if b.mode!='OBJECT': raise ValueError('Object Mode에서 실행하세요.')
+            c=get_cache(b)
+            if any(not np.allclose(arr(local_matrix(o,b)),np.array(c['d']['controls'][i]['rest']),atol=1e-6) for i,o in c['handles'].items()):
+                raise ValueError('기준점 등록은 중립 형태에서만 가능합니다. 전체 초기화 후 다시 시도.')
+            self.body=b; self.tree=BVHTree.FromPolygons([Vector(v) for v in c['base']],c['faces']); self.faces=c['faces']; self.a=c['base']
+            self.region=next((r for r in ctx.area.regions if r.type=='WINDOW'),None); self.rv3d=ctx.space_data.region_3d
+            if not self.region: raise ValueError('3D WINDOW 영역을 찾지 못했습니다.')
+            ctx.window.cursor_modal_set('CROSSHAIR'); ctx.area.header_text_set('Character Kit: 모델 표면을 클릭 / Esc 취소'); ctx.window_manager.modal_handler_add(self); return {'RUNNING_MODAL'}
+        except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
+    def close(self,ctx):
+        ctx.window.cursor_modal_restore(); ctx.area.header_text_set(None)
+    def modal(self,ctx,event):
+        if event.type in {'ESC','RIGHTMOUSE'}: self.close(ctx); return {'CANCELLED'}
+        if event.type=='LEFTMOUSE' and event.value=='PRESS':
+            xy=(event.mouse_x-self.region.x,event.mouse_y-self.region.y)
+            if not (0<=xy[0]<self.region.width and 0<=xy[1]<self.region.height): return {'RUNNING_MODAL'}
+            try:
+                inv=self.body.matrix_world.inverted_safe(); origin=inv @ view3d_utils.region_2d_to_origin_3d(self.region,self.rv3d,xy)
+                direction=(inv.to_3x3() @ view3d_utils.region_2d_to_vector_3d(self.region,self.rv3d,xy)).normalized()
+                loc,normal,face,dist=self.tree.ray_cast(origin,direction)
+                if loc is None: self.report({'WARNING'},'Basis 표면을 클릭하세요.'); return {'RUNNING_MODAL'}
+                seed=min(self.faces[face],key=lambda i: (Vector(self.a[i])-loc).length_squared)
+                register_point(ctx,self.body,list(loc),[seed]); self.close(ctx); return {'FINISHED'}
+            except Exception as e: self.close(ctx); self.report({'ERROR'},str(e)); traceback.print_exc(); return {'CANCELLED'}
+        if event.type in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','NDOF_MOTION'}: return {'PASS_THROUGH'}
+        return {'RUNNING_MODAL'}
+
+class CK_OT_from_selection(SafeOp,Operator):
+    bl_idname='ck.from_selection'; bl_label='선택 정점으로 기준점·영역 등록'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx)
+        if ctx.object==b and b.mode=='EDIT': bpy.ops.object.mode_set(mode='OBJECT')
+        if b.mode!='OBJECT': raise ValueError('Object/Edit Mode에서 실행하세요.')
+        c=get_cache(b)
+        if any(not np.allclose(arr(local_matrix(o,b)),np.array(c['d']['controls'][i]['rest']),atol=1e-6) for i,o in c['handles'].items()): raise ValueError('전체 초기화 후 등록하세요.')
+        ids=[v.index for v in b.data.vertices if v.select and not v.hide]
+        if not ids: raise ValueError('Edit Mode에서 정점을 먼저 선택하세요.')
+        register_point(ctx,b,c['base'][ids].mean(axis=0),ids,True)
+
+class CK_OT_select_control(SafeOp,Operator):
+    bl_idname='ck.select_control'; bl_label='조작점 선택'; bl_options={'REGISTER','UNDO'}
+    control:StringProperty()
+    def run(self,ctx):
+        b=require_body(ctx); cid=self.control or require_control(ctx,b); select_control(ctx,b,cid)
+        if ctx.scene.ck.show_only_selected:apply_visibility(ctx,b,cid)
+
+class CK_OT_settings(SafeOp,Operator):
+    bl_idname='ck.settings'; bl_label='변형·대칭 설정 적용'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); s=ctx.scene.ck
+        if s.plane!=d['plane'] and d['controls']: raise ValueError('조작점 등록 후에는 대칭 평면을 변경할 수 없습니다.')
+        d.update(plane=s.plane,mirror_tol=s.mirror_tol/100,smooth=s.smooth,smooth_mode=s.smooth_mode,iterations=s.iterations,blend_mode=s.blend_mode,quality_guard=s.quality_guard,reject_extreme=s.reject_extreme,follow_shape_keys=s.follow_shape_keys)
+        cid=active_id(ctx,b,d)
+        if cid:
+            d['controls'][cid]['strength']=s.strength; d['controls'][cid]['kind']=s.kind; d['controls'][cid]['enabled']=s.enabled
+            kind_locks(objects_for(b,CID)[cid],s.kind)
+        put(b,d); evaluate(b,ctx,True,False)
+
+class CK_OT_read_settings(SafeOp,Operator):
+    bl_idname='ck.read_settings'; bl_label='선택 설정 불러오기'
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); s=ctx.scene.ck
+        s.plane=d['plane']; s.mirror_tol=d['mirror_tol']*100; s.smooth=d['smooth']; s.smooth_mode=d.get('smooth_mode','LEGACY'); s.iterations=d['iterations']; s.blend_mode=d.get('blend_mode','BALANCED'); s.quality_guard=d.get('quality_guard',True); s.reject_extreme=d.get('reject_extreme',True); s.follow_shape_keys=d.get('follow_shape_keys',True)
+        cid=active_id(ctx,b,d)
+        if cid: s.strength=d['controls'][cid]['strength']; s.kind=d['controls'][cid]['kind']; s.enabled=d['controls'][cid].get('enabled',True)
+
+class CK_OT_paint(SafeOp,Operator):
+    bl_idname='ck.paint'; bl_label='영향 영역 브러시 편집'; bl_options={'REGISTER','UNDO'}
+    protect:BoolProperty(default=False)
+    def run(self,ctx):
+        global PAINT
+        if PAINT: raise ValueError('기존 페인트를 종료하세요.')
+        b=require_body(ctx); d=meta(b); cid=None if self.protect else require_control(ctx,b,d)
+        group=MASK if self.protect else d['controls'][cid]['group']; activate(ctx,b)
+        if not self.protect: ctx.scene.ck.control_group=group
+        g=b.vertex_groups.get(group) or b.vertex_groups.new(name=group); b.vertex_groups.active_index=g.index
+        # CK weights are independent fields, not normalized skin weights.
+        s=ctx.scene.ck; fields=('use_mirror_x','use_mirror_y','use_mirror_z','use_mirror_topology','use_mirror_vertex_groups')
+        old={'mesh':{k:getattr(b.data,k) for k in fields if hasattr(b.data,k)},'normalize':ctx.scene.tool_settings.use_auto_normalize,
+             'locks':{v.name:v.lock_weight for v in b.vertex_groups},'scene':ctx.scene}
+        pair=d['controls'][cid].get('pair') if cid else None
+        native=s.mirror_paint and abs(d['plane'])<1e-8 and (not cid or bool(pair))
+        allowed={group}
+        if native and pair: allowed.add(d['controls'][pair]['group'])
+        try:
+            options={'use_mirror_x':native,'use_mirror_y':False,'use_mirror_z':False,'use_mirror_topology':False,'use_mirror_vertex_groups':bool(native and pair)}
+            for k,v in options.items():
+                if k in old['mesh']: setattr(b.data,k,v)
+            for vg in b.vertex_groups: vg.lock_weight=vg.name not in allowed
+            ctx.scene.tool_settings.use_auto_normalize=False
+            bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
+        except Exception:
+            restore_paint_settings(b,old); raise
+        PAINT=(b,cid,s.mirror_paint,old)
+
+class CK_OT_finish_paint(SafeOp,Operator):
+    bl_idname='ck.finish_paint'; bl_label='페인트 종료 · 대칭 적용'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        if PAINT: finish_paint(ctx)
+        else:
+            b=require_body(ctx)
+            if b.mode!='OBJECT': bpy.ops.object.mode_set(mode='OBJECT')
+            invalidate(b); evaluate(b,ctx,True,False)
+
+class CK_OT_mirror_weights(SafeOp,Operator):
+    bl_idname='ck.mirror_weights'; bl_label='선택 영역 → 반대편 복사'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); cid=require_control(ctx,b); a,n=sync_weights(b,cid); evaluate(b,ctx,True,False); self.report({'INFO'},f'대칭 대응 {a}/{n} 정점 (미대응은 보존)')
+
+class CK_OT_auto_weights(SafeOp,Operator):
+    bl_idname='ck.auto_weights'; bl_label='선택 영역 자동 재생성'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); c=get_cache(b); d=c['d']; cid=require_control(ctx,b,d); p=np.array(d['controls'][cid]['rest'])[:3,3]
+        seed=int(np.argmin(np.linalg.norm(c['base']-p,axis=1)))
+        if 'graph' not in c: c['graph']=core.adjacency(c['base'],c['edges'])
+        w=core.geodesic_weights(c['graph'],[seed],c['diag']*ctx.scene.ck.radius/100,ctx.scene.ck.hardness)
+        info=d['controls'][cid]
+        if info.get('volume_side'): w=volume.restrict_weights(c['base'],w,d['plane'],info['volume_side'],info.get('volume_feather',0))
+        write_weights(b,info['group'],w); invalidate(b)
+        if ctx.scene.ck.mirror_paint and d['controls'][cid].get('pair'): sync_weights(b,cid)
+        evaluate(b,ctx,True,False)
+
+class CK_OT_parent(SafeOp,Operator):
+    bl_idname='ck.parent_control'; bl_label='선택 조작점 계층 연결'; bl_options={'REGISTER','UNDO'}
+    clear:BoolProperty(default=False)
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); h=objects_for(b,CID); cid=require_control(ctx,b,d)
+        parent=None
+        if not self.clear:
+            candidates=[o.get(CID) for o in ctx.selected_objects if o.get(OWNER)==b[OWNER] and o.get(CID) in h and o.get(CID)!=cid]
+            if len(candidates)!=1: raise ValueError('부모 조작점 선택 후 Shift로 자식 조작점을 마지막 선택하세요.')
+            parent=candidates[0]
+        if any(not np.allclose(arr(local_matrix(o,b)),np.array(d['controls'][i]['rest']),atol=1e-6) for i,o in h.items()): raise ValueError('계층 설정 전 전체 초기화하세요.')
+        changes={cid:parent}; pair=d['controls'][cid].get('pair')
+        if pair and ctx.scene.ck.mirror_move: changes[pair]=d['controls'][parent].get('pair') or parent if parent else None
+        for k,p in changes.items(): d['controls'][k]['parent']=p
+        core.depths(d['controls'])
+        for k,p in changes.items(): parent_local(h[k],h[p] if p else b,b,d['controls'][k]['rest'])
+        put(b,d); evaluate(b,ctx,True,False)
+
+class CK_OT_reset(SafeOp,Operator):
+    bl_idname='ck.reset'; bl_label='변형 초기화'; bl_options={'REGISTER','UNDO'}
+    all:BoolProperty(default=True)
+    def invoke(self,ctx,event):
+        return ctx.window_manager.invoke_confirm(self,event) if self.all else self.execute(ctx)
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); h=objects_for(b,CID); levels=core.depths(d['controls'])
+        ids=list(h) if self.all else [require_control(ctx,b,d)]
+        if not self.all and ctx.scene.ck.mirror_move:
+            p=d['controls'][ids[0]].get('pair'); ids+=([p] if p else [])
+        for cid in sorted(ids,key=lambda i:levels[i]):
+            p=d['controls'][cid].get('parent'); rest=Matrix(d['controls'][cid]['rest'])
+            if p and p not in ids: rest=local_matrix(h[p],b) @ Matrix(d['controls'][p]['rest']).inverted_safe() @ rest
+            set_local(h[cid],b,rest)
+        invalidate(b); evaluate(b,ctx,True,False)
+
+class CK_OT_remove_control(SafeOp,Operator):
+    bl_idname='ck.remove_control'; bl_label='선택 조작점 제거'; bl_options={'REGISTER','UNDO'}
+    def invoke(self,ctx,event): return ctx.window_manager.invoke_confirm(self,event)
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); h=objects_for(b,CID); cid=require_control(ctx,b,d)
+        if any(x.get('parent')==cid for x in d['controls'].values()): raise ValueError('하위 조작점의 부모를 먼저 해제하세요.')
+        group=d['controls'][cid]['group']
+        if b.data.shape_keys and any(k.vertex_group==group for k in b.data.shape_keys.key_blocks):raise ValueError('이 그룹을 사용하는 Shape Key를 먼저 해제하세요.')
+        pair=d['controls'][cid].get('pair')
+        if pair: d['controls'][pair]['pair']=None
+        g=b.vertex_groups.get(group)
+        if g: b.vertex_groups.remove(g)
+        del d['controls'][cid]; bpy.data.objects.remove(h[cid],do_unlink=True); put(b,d); activate(ctx,b); evaluate(b,ctx,True,False)
+
+# ---- Part / socket operations -------------------------------------------------
+def socket_indices(b,c,point):
+    b.data.calc_loop_triangles()
+    triangles=[tuple(t.vertices) for t in b.data.loop_triangles]
+    if not triangles: raise ValueError('소켓 생성에 사용할 면이 없습니다.')
+    tree=BVHTree.FromPolygons([Vector(v) for v in c['base']],triangles,all_triangles=True)
+    loc,no,idx,dist=tree.find_nearest(Vector(point))
+    if idx is None: raise ValueError('소켓 표면을 찾지 못했습니다.')
+    tri=triangles[idx]; core.socket_frame(c['base'][list(tri)])
+    return list(tri)
+
+def part_id_for(ctx,b,d):
+    o=ctx.object
+    if o and o.get(OWNER)==b[OWNER] and o.get(PID) in d['parts']: return o[PID]
+    return ctx.scene.ck.part_id if ctx.scene.ck.part_id in d['parts'] else None
+
+def require_part(ctx,b,d):
+    pid=part_id_for(ctx,b,d)
+    if not pid: raise ValueError('등록된 파츠를 선택하세요.')
+    return pid
+
+def duplicate_part(source,b,label,ctx):
+    if not source or source.type!='MESH' or source==b or META in source or GUIDE in source: raise ValueError('별도의 Mesh 파츠를 선택하세요.')
+    if source.mode!='OBJECT': raise ValueError('파츠는 Object Mode여야 합니다.')
+    m=b.matrix_world.inverted_safe() @ source.matrix_world
+    o=source.copy(); o.data=source.data.copy(); o.name='CK Part • '+label
+    coll_for(b).objects.link(o)
+    o.animation_data_clear()
+    for c in list(o.constraints): o.constraints.remove(c)
+    for mod in list(o.modifiers):
+        if mod.type=='SURFACE_DEFORM' and mod.name.startswith('CK_'): o.modifiers.remove(mod)
+    for key in (META,CID,PID,OWNER):
+        if key in o: del o[key]
+    o[OWNER]=b[OWNER]; parent_local(o,b,b,m)
+    return o
+
+def bind_surface(ctx,b,o):
+    activate(ctx,o)
+    mod=o.modifiers.get('CK_Surface')
+    if mod and mod.is_bound:
+        bpy.ops.object.surfacedeform_bind(modifier=mod.name)
+    if mod is None: mod=o.modifiers.new('CK_Surface','SURFACE_DEFORM')
+    mod.target=b
+    bpy.ops.object.surfacedeform_bind(modifier=mod.name)
+    if not mod.is_bound: raise ValueError('Surface Deform 바인딩 실패. 겹친 면/비매니폴드/복잡한 면 구조를 확인하세요.')
+
+def add_part(ctx,b,source,indices,label,mode):
+    c=get_cache(b); d=meta(b)
+    result=evaluate(b,ctx,True,False); result=c.get('visible',result)
+    multi=len(indices)>3 or mode in {'EYE','EYE_SCALE'}
+    if multi:
+        lengths=[]; frame=eye.fit_socket(c['base'][indices],result[indices],mode)
+    else:
+        _,lengths=core.socket_frame(c['base'][indices]); frame,_=core.socket_frame(result[indices],mode=='SCALE',lengths)
+    o=duplicate_part(source,b,label,ctx); pid=uid(); o[PID]=pid
+    try:
+        if mode=='SURFACE': bind_surface(ctx,b,o)
+        p={'label':label,'indices':indices,'mode':mode,'lengths':list(lengths),
+           'offset':(np.linalg.inv(frame) @ arr(local_matrix(o,b))).tolist(),'asset':source.name,'fit':'MULTI' if multi else 'TRIANGLE'}
+        d['parts'][pid]=p; put(b,d); ctx.scene.ck.part_id=pid; activate(ctx,o)
+        evaluate(b,ctx,True,False); return pid
+    except Exception:
+        bpy.data.objects.remove(o,do_unlink=True); d['parts'].pop(pid,None); put(b,d); raise
+
+class CK_OT_attach(SafeOp,Operator):
+    bl_idname='ck.attach'; bl_label='파츠 복제 및 소켓 연결'; bl_options={'REGISTER','UNDO'}
+    selected_socket:BoolProperty(default=False)
+    def run(self,ctx):
+        b=require_body(ctx); s=ctx.scene.ck; source=s.part_source
+        if b.mode=='EDIT': bpy.ops.object.mode_set(mode='OBJECT')
+        c=get_cache(b)
+        if self.selected_socket:
+            ids=[v.index for v in b.data.vertices if v.select and not v.hide]
+            if len(ids)<3: raise ValueError('Edit Mode에서 소켓 정점을 3개 이상 선택하세요.')
+            if s.part_mode in {'EYE','EYE_SCALE'} and not 6<=len(ids)<=256: raise ValueError('안구 소켓은 안와 주변의 분산된 정점 6~256개를 선택하세요 (6~24개 권장).')
+            if len(ids)>3 or s.part_mode in {'EYE','EYE_SCALE'}: eye.fit_socket(c['base'][ids],c['base'][ids],s.part_mode)
+            else: core.socket_frame(c['base'][ids])
+        else:
+            cid=next((i for i,v in c['d']['controls'].items() if v['group']==s.control_group),None) or require_control(ctx,b,c['d']); p=np.array(c['d']['controls'][cid]['rest'])[:3,3]
+            if s.part_mode in {'EYE','EYE_SCALE'}:
+                raise ValueError('안구는 Edit Mode에서 안와 주변 정점 6~24개를 선택한 뒤 선택 정점 소켓을 사용하세요.')
+            ids=socket_indices(b,c,p)
+        add_part(ctx,b,source,ids,s.part_name.strip() or (source.name if source else 'Part'),s.part_mode)
+
+class CK_OT_pick_part(SafeOp,Operator):
+    bl_idname='ck.pick_part'; bl_label='파츠 선택'; bl_options={'REGISTER','UNDO'}
+    part:StringProperty()
+    def run(self,ctx):
+        b=require_body(ctx); pid=self.part or require_part(ctx,b,meta(b)); ctx.scene.ck.part_id=pid
+        activate(ctx,objects_for(b,PID)[pid])
+
+class CK_OT_capture_offset(SafeOp,Operator):
+    bl_idname='ck.capture_offset'; bl_label='현재 파츠 보정값 저장'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]; o=objects_for(b,PID)[pid]
+        if p['mode'] in {'SURFACE','CURVE_FIT'}: raise ValueError('표면 연동 파츠는 재바인딩 기능으로 보정하세요.')
+        current=arr(local_matrix(o,b)); result=evaluate(b,ctx,True,False); c=get_cache(b); frame=socket_pose(c,c.get('visible',result),p)
+        p['offset']=(np.linalg.inv(frame) @ current).tolist(); put(b,d); evaluate(b,ctx,True,False)
+
+class CK_OT_refit_eye(SafeOp,Operator):
+    bl_idname='ck.refit_eye'; bl_label='선택 안구 소켓 재등록 (현재 위치 유지)'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
+        mode=ctx.scene.ck.part_mode
+        if mode not in {'EYE','EYE_SCALE'} or p['mode'] in {'SURFACE','CURVE_FIT'}: raise ValueError('안구 연동 모드를 선택하세요. 표면 바인딩 파츠는 별도로 등록하세요.')
+        if b.mode=='EDIT': bpy.ops.object.mode_set(mode='OBJECT')
+        ids=[v.index for v in b.data.vertices if v.select and not v.hide]
+        if not 6<=len(ids)<=256: raise ValueError('안와 주변 정점 6~256개를 선택하세요.')
+        o=objects_for(b,PID)[pid]; current=arr(local_matrix(o,b)); result=evaluate(b,ctx,True,False)
+        c=get_cache(b); frame=eye.fit_socket(c['base'][ids],c.get('visible',result)[ids],mode)
+        old=dict(p); p.pop('socket',None); p.update(indices=ids,mode=mode,lengths=[],fit='MULTI',offset=(np.linalg.inv(frame) @ current).tolist())
+        try:
+            put(b,d); evaluate(b,ctx,True,False); activate(ctx,o)
+        except Exception:
+            d['parts'][pid]=old; put(b,d); evaluate(b,ctx,True,False); raise
+
+class CK_OT_eye_clearance(SafeOp,Operator):
+    bl_idname='ck.eye_clearance'; bl_label='선택 눈꺼풀-안구 간격 검사'; bl_options={'REGISTER'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
+        if p['mode'] not in {'EYE','EYE_SCALE'}: raise ValueError('안구 모드 파츠를 먼저 선택하세요.')
+        if b.mode=='EDIT': bpy.ops.object.mode_set(mode='OBJECT')
+        ids=[v.index for v in b.data.vertices if v.select and not v.hide]
+        if not ids: raise ValueError('Edit Mode에서 눈꺼풀 가장자리 정점을 선택하세요.')
+        result=evaluate(b,ctx,True,False); ctx.view_layer.update()
+        o=objects_for(b,PID)[pid]; dg=ctx.evaluated_depsgraph_get(); ev=o.evaluated_get(dg); mesh=ev.to_mesh()
+        try:
+            coords=np.array([tuple(b.matrix_world.inverted_safe() @ ev.matrix_world @ v.co) for v in mesh.vertices])
+            q=eye.clearance(get_cache(b).get('visible',result)[ids],coords)
+        finally: ev.to_mesh_clear()
+        msg=f"안구 구형 근사 오차 {q['sphere_residual']:.1%} / 안쪽 {q['inside']}/{q['count']} / 바깥 {q['outside']}/{q['count']} / 최소 간격 {q['min_gap']:.1%} (반경 기준, 실제 관통 판정 아님)"
+        ctx.scene.ck.status=msg; self.report({'INFO'},msg)
+
+class CK_OT_rebind(SafeOp,Operator):
+    bl_idname='ck.rebind_surface'; bl_label='표면 파츠 재바인딩'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
+        if p['mode']!='SURFACE': raise ValueError('표면 연동 파츠만 재바인딩 가능합니다.')
+        bind_surface(ctx,b,objects_for(b,PID)[pid]); invalidate(b)
+
+class CK_OT_mirror_part(SafeOp,Operator):
+    bl_idname='ck.mirror_part'; bl_label='선택 파츠 대칭 복제'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); c=get_cache(b); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
+        if p['mode'] in {'SURFACE','CURVE_FIT'}: raise ValueError('표면 파츠는 반대편에 별도로 바인딩하세요.')
+        if p.get('socket'): raise ValueError('계층 소켓 파츠는 반대편 소켓에 별도로 연결하세요.')
+        evaluate(b,ctx,True,False); mapping=mirror_mapping(b,c,d); ids=[int(mapping[i]) for i in p['indices']]
+        if min(ids)<0 or len(set(ids))!=len(ids): raise ValueError('대칭 소켓 대응 실패. 수동 소켓 등록을 사용하세요.')
+        source=objects_for(b,PID)[pid]; label=p['label']+'_Mirror'; o=duplicate_part(source,b,label,ctx); new=uid(); o[PID]=new
+        try:
+            m=core.reflect_matrix(d['plane']) @ arr(local_matrix(source,b))
+            # Mirrored geometry via negative local scale; retain sign explicitly.
+            set_local(o,b,m)
+            lengths=[] if p.get('fit')=='MULTI' else list(core.socket_frame(c['base'][ids])[1])
+            mirrored=dict(p,indices=ids,lengths=lengths)
+            frame=socket_pose(c,c.get('visible',c['result']),mirrored)
+            d['parts'][new]={'label':label,'indices':ids,'mode':p['mode'],'lengths':lengths,'offset':(np.linalg.inv(frame) @ arr(local_matrix(o,b))).tolist(),'asset':p.get('asset',source.name),'fit':p.get('fit','TRIANGLE')}
+            put(b,d); ctx.scene.ck.part_id=new; activate(ctx,o); evaluate(b,ctx,True,False)
+            self.report({'INFO'},'대칭 파츠 생성. 음수 스케일의 FBX 호환성은 출력 전에 확인하세요.')
+        except Exception:
+            bpy.data.objects.remove(o,do_unlink=True); d['parts'].pop(new,None); put(b,d); raise
+
+class CK_OT_replace_part(SafeOp,Operator):
+    bl_idname='ck.replace_part'; bl_label='선택 파츠를 새 에셋으로 교체'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]; old=objects_for(b,PID)[pid]
+        source=ctx.scene.ck.part_source
+        if p['mode']=='CURVE_FIT': raise ValueError('굴곡 파츠 교체는 새 파츠를 연결하고 표면 피팅을 다시 등록하세요.')
+        if not source or source==old: raise ValueError('새 파츠 원본을 지정하세요.')
+        oldm=local_matrix(old,b).copy(); o=duplicate_part(source,b,p['label'],ctx)
+        try:
+            set_local(o,b,oldm)
+            if p['mode']=='SURFACE': bind_surface(ctx,b,o)
+            original_asset=p.get('asset',old.name)
+            del old[PID]; o[PID]=pid; p['asset']=source.name
+            try:
+                put(b,d); activate(ctx,o); evaluate(b,ctx,True,False)
+            except Exception:
+                if PID in o: del o[PID]
+                old[PID]=pid; p['asset']=original_asset; put(b,d); activate(ctx,old)
+                raise
+            bpy.data.objects.remove(old,do_unlink=True)
+        except Exception:
+            if o.name in bpy.data.objects: bpy.data.objects.remove(o,do_unlink=True)
+            invalidate(b)
+            raise
+
+class CK_OT_remove_part(SafeOp,Operator):
+    bl_idname='ck.remove_part'; bl_label='선택 파츠 제거'; bl_options={'REGISTER','UNDO'}
+    def invoke(self,ctx,event): return ctx.window_manager.invoke_confirm(self,event)
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); o=objects_for(b,PID)[pid]
+        del d['parts'][pid]; bpy.data.objects.remove(o,do_unlink=True); put(b,d); activate(ctx,b); evaluate(b,ctx,True,False)
+
+# ---- Local library / preset persistence --------------------------------------
+def version_folder(ctx,category,name):
+    p=root(ctx)/category/core.safe_name(name)/(time.strftime('%Y%m%d_%H%M%S')+'_'+uid()[:6]); p.mkdir(parents=True,exist_ok=False); return p
+
+def write_blend(path,blocks):
+    temp=path.with_name('.'+path.stem+'_'+uid()+'.blend')
+    try:
+        bpy.data.libraries.write(str(temp),set(blocks),path_remap='ABSOLUTE',fake_user=True,compress=True)
+        if not temp.exists(): raise IOError('Blend 라이브러리 파일을 생성하지 못했습니다.')
+        os.replace(temp,path)
+    finally:
+        if temp.exists(): temp.unlink()
+
+def write_kit(ctx,b,category):
+    if ctx.scene.ck.wizard_index>=0:raise ValueError('등록 마법사를 종료한 후 저장하세요.')
+    result=evaluate(b,ctx,True,False)
+    if result is None: raise ValueError('Object Mode에서 저장하세요.')
+    d=meta(b); c=get_cache(b); name=ctx.scene.ck.kit_name.strip() or d['label']; p=version_folder(ctx,category,name)
+    try:
+        collection=coll_for(b); write_blend(p/'kit.blend',[collection])
+        core.atomic_json(p/'settings.json',d)
+        # The manifest is the commit marker. A partial save never looks like a loadable kit.
+        core.atomic_json(p/'manifest.json',{'schema':core.SCHEMA,'addon':VERSION,'name':name,'collection':collection.name,'template':d['template'],'topology':d['topology'],'created':time.strftime('%Y-%m-%d %H:%M:%S'),'controls':len(d['controls']),'parts':len(d['parts']),'type':category,'file':'kit.blend'})
+    except Exception:
+        import shutil
+        shutil.rmtree(p,ignore_errors=True)
+        raise
+    return p
+
+class CK_OT_save_kit(SafeOp,Operator):
+    bl_idname='ck.save_kit'; bl_label='마스터 버전 저장'; bl_options={'REGISTER'}
+    character:BoolProperty(default=False)
+    def run(self,ctx):
+        b=require_body(ctx)
+        if b.mode!='OBJECT': raise ValueError('페인트/Edit Mode를 먼저 종료하세요.')
+        p=write_kit(ctx,b,'Characters' if self.character else 'Masters')
+        self.report({'INFO'},str(p))
+
+class CK_OT_load_kit(SafeOp,Operator,ImportHelper):
+    bl_idname='ck.load_kit'; bl_label='저장된 마스터 / 캐릭터 불러오기'; bl_options={'REGISTER','UNDO'}
+    filename_ext='.blend'; filter_glob:StringProperty(default='*.blend',options={'HIDDEN'})
+    reset:BoolProperty(name='중립 형태로 시작',default=False)
+    def invoke(self,ctx,event):
+        folder=root(ctx)/'Masters'; folder.mkdir(parents=True,exist_ok=True); self.filepath=str(folder)+os.sep; ctx.window_manager.fileselect_add(self); return {'RUNNING_MODAL'}
+    def run(self,ctx):
+        if ctx.scene.ck.wizard_index>=0:raise ValueError('등록 마법사를 종료한 후 불러오세요.')
+        path=Path(self.filepath); manifest_path=path.parent/'manifest.json'
+        if not manifest_path.is_file(): raise ValueError('Character Kit manifest.json이 있는 kit.blend를 선택하세요.')
+        with manifest_path.open(encoding='utf-8') as f: manifest=json.load(f)
+        if manifest.get('schema')!=core.SCHEMA or path.name!=manifest.get('file') or manifest.get('type') not in {'Masters','Characters'} or not all(isinstance(manifest.get(k),str) and manifest[k] for k in ('collection','template','topology','name')): raise ValueError('지원하지 않는 패키지 규격입니다.')
+        with bpy.data.libraries.load(str(path),link=False) as (src,dst):
+            name=manifest['collection']
+            if name not in src.collections: raise ValueError('패키지 컬렉션 누락')
+            dst.collections=[name]
+        collection=dst.collections[0]
+        if not collection: raise ValueError('컬렉션 로드 실패')
+        s=ctx.scene.ck; previous=s.body; previous_active=ctx.object
+        previous_settings={k:getattr(s,k) for k in ('kit_name','plane','mirror_tol','smooth','smooth_mode','iterations','control_group','part_id','socket_id','socket_parent_id','blend_mode','quality_guard','reject_extreme','follow_shape_keys','section')}
+        b=None
+        try:
+            ctx.scene.collection.children.link(collection)
+            bodies=[o for o in collection.objects if META in o]
+            if len(bodies)!=1: raise ValueError('패키지 내 마스터 모델은 하나여야 합니다.')
+            b=bodies[0]; old=b.get(OWNER); new=uid(); collection[KIT]=new
+            for o in collection.objects:
+                if o.get(OWNER)==old: o[OWNER]=new
+            ctx.scene.ck.body=b; activate(ctx,b); invalidate(b)
+            c=get_cache(b)
+            if c['d']['template']!=manifest['template'] or c['d']['topology']!=manifest['topology']: raise ValueError('Manifest와 모델 불일치')
+            s.kit_name=manifest['name']; s.plane=c['d']['plane']; s.mirror_tol=c['d']['mirror_tol']*100; s.smooth=c['d']['smooth']; s.smooth_mode=c['d'].get('smooth_mode','LEGACY'); s.iterations=c['d']['iterations']; s.control_group=''; s.part_id=''; s.socket_id=''; s.socket_parent_id=''; s.blend_mode=c['d'].get('blend_mode','BALANCED'); s.quality_guard=c['d'].get('quality_guard',True); s.reject_extreme=c['d'].get('reject_extreme',True); s.follow_shape_keys=c['d'].get('follow_shape_keys',True); s.section='MORPH'
+            if self.reset:
+                h=c['handles']; d=c['d']; levels=core.depths(d['controls'])
+                for cid in sorted(h,key=lambda i:levels[i]): set_local(h[cid],b,d['controls'][cid]['rest'])
+                for key in b.data.shape_keys.key_blocks:
+                    if key.name!=KEY: key.value=0
+            evaluate(b,ctx,True,False)
+            s.control_search='';s.show_only_selected=False;s.control_page=1
+            first=next(iter(c['d']['controls'].values()),None)
+            s.control_filter=wizard.classify(first,REGION_LABELS) if first else 'ALL';apply_visibility(ctx,b)
+        except Exception:
+            # Remove the failed imported collection only; never delete existing assets.
+            if b is not None: invalidate(b)
+            imported=list(collection.objects)
+            bpy.data.collections.remove(collection,do_unlink=True)
+            for o in imported:
+                if not o.users_collection: bpy.data.objects.remove(o,do_unlink=True)
+            s.body=previous
+            for k,v in previous_settings.items(): setattr(s,k,v)
+            if previous_active and ctx.view_layer.objects.get(previous_active.name)==previous_active:
+                activate(ctx,previous_active)
+            raise
+
+class CK_OT_save_part(SafeOp,Operator):
+    bl_idname='ck.save_part'; bl_label='파츠 에셋 라이브러리 저장'; bl_options={'REGISTER'}
+    def run(self,ctx):
+        source=ctx.scene.ck.part_source or ctx.object
+        if not source or source.type!='MESH' or META in source: raise ValueError('메시 파츠를 선택하세요.')
+        name=ctx.scene.ck.part_name.strip() or source.name; p=version_folder(ctx,'Parts',name)
+        # Save geometry as a standalone asset; do not serialize the entire parent kit.
+        o=source.copy(); o.data=source.data.copy(); o.name='CKAsset_'+core.safe_name(name)
+        o.parent=None; o.matrix_world=Matrix.Identity(4); o.animation_data_clear()
+        if o.data.shape_keys and o.data.shape_keys.key_blocks.get(CURVE_KEY): o.shape_key_remove(o.data.shape_keys.key_blocks[CURVE_KEY])
+        for x in list(o.constraints): o.constraints.remove(x)
+        for x in list(o.modifiers):
+            if x.type in {'ARMATURE','SURFACE_DEFORM','MESH_DEFORM','HOOK','SHRINKWRAP','LATTICE'}: o.modifiers.remove(x)
+        for key in (META,CID,PID,OWNER):
+            if key in o: del o[key]
+        try:
+            write_blend(p/'part.blend',[o]); core.atomic_json(p/'manifest.json',{'schema':core.SCHEMA,'name':name,'object':o.name,'file':'part.blend','type':'Parts','source_scale':list(source.scale)})
+        finally: bpy.data.objects.remove(o,do_unlink=True)
+        self.report({'INFO'},str(p))
+
+class CK_OT_load_part(SafeOp,Operator,ImportHelper):
+    bl_idname='ck.load_part'; bl_label='라이브러리 파츠 불러오기'; bl_options={'REGISTER','UNDO'}
+    filename_ext='.blend'; filter_glob:StringProperty(default='*.blend',options={'HIDDEN'})
+    def invoke(self,ctx,event):
+        folder=root(ctx)/'Parts'; folder.mkdir(parents=True,exist_ok=True); self.filepath=str(folder)+os.sep; ctx.window_manager.fileselect_add(self); return {'RUNNING_MODAL'}
+    def run(self,ctx):
+        path=Path(self.filepath)
+        with (path.parent/'manifest.json').open(encoding='utf-8') as f: d=json.load(f)
+        if d.get('schema')!=core.SCHEMA or d.get('type')!='Parts' or d.get('file')!=path.name: raise ValueError('등록된 part.blend를 선택하세요.')
+        with bpy.data.libraries.load(str(path),link=False) as (src,dst):
+            if d['object'] not in src.objects: raise ValueError('파츠 오브젝트 누락')
+            dst.objects=[d['object']]
+        o=dst.objects[0]; ctx.scene.collection.objects.link(o); o.location=ctx.scene.cursor.location; o.scale=d.get('source_scale',[1,1,1])
+        ctx.scene.ck.part_source=o; ctx.scene.ck.part_name=d['name']; activate(ctx,o)
+
+class CK_OT_save_preset(SafeOp,Operator):
+    bl_idname='ck.save_preset'; bl_label='캐릭터 변형 프리셋 저장'; bl_options={'REGISTER'}
+    def run(self,ctx):
+        b=require_body(ctx)
+        if evaluate(b,ctx,True,False) is None:raise ValueError('Object Mode에서 프리셋을 저장하세요.')
+        c=get_cache(b); d=c['d']
+        p=version_folder(ctx,'Presets',ctx.scene.ck.kit_name)
+        data={'schema':core.SCHEMA,'template':d['template'],'topology':d['topology'],
+              'controls':{cid:matlist(local_matrix(o,b)) for cid,o in c['handles'].items()},
+              'parts':{pid:p['offset'] for pid,p in d['parts'].items() if p['mode'] not in {'SURFACE','CURVE_FIT'}}}
+        core.atomic_json(p/'preset.json',data); self.report({'INFO'},str(p))
+
+class CK_OT_load_preset(SafeOp,Operator,ImportHelper):
+    bl_idname='ck.load_preset'; bl_label='변형 프리셋 불러오기'; bl_options={'REGISTER','UNDO'}
+    filename_ext='.json'; filter_glob:StringProperty(default='*.json',options={'HIDDEN'})
+    def invoke(self,ctx,event):
+        folder=root(ctx)/'Presets'; folder.mkdir(parents=True,exist_ok=True); self.filepath=str(folder)+os.sep; ctx.window_manager.fileselect_add(self); return {'RUNNING_MODAL'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); h=objects_for(b,CID)
+        if b.mode!='OBJECT':raise ValueError('Object Mode에서 프리셋을 불러오세요.')
+        get_cache(b)
+        with open(self.filepath,encoding='utf-8') as f: p=json.load(f)
+        core.validate_preset(p,d['template'],d['topology'],d['controls'],d['parts'])
+        if set(p['controls'])!=set(d['controls']): raise ValueError('프리셋과 조작점 구성이 다릅니다.')
+        levels=core.depths(d['controls']); order=sorted(h,key=lambda i:levels[i])
+        previous=meta(b); matrices={cid:matlist(local_matrix(h[cid],b)) for cid in order}
+        try:
+            for cid in order: set_local(h[cid],b,p['controls'][cid])
+            for pid,m in p['parts'].items(): d['parts'][pid]['offset']=m
+            put(b,d)
+            if evaluate(b,ctx,True,False) is None:raise ValueError('프리셋 갱신 실패')
+        except Exception:
+            for cid in order:set_local(h[cid],b,matrices[cid])
+            put(b,previous)
+            try:evaluate(b,ctx,True,False)
+            except Exception as exc:print('[Character Kit] Preset recovery:',exc)
+            raise
+
+# ---- Validation and non-destructive final mesh ------------------------------
+class CK_OT_refresh(SafeOp,Operator):
+    bl_idname='ck.refresh'; bl_label='데이터 재검사 및 미리보기 갱신'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); invalidate(b)
+        if evaluate(b,ctx,True,False) is None:raise ValueError('Object Mode에서 갱신하세요.')
+        global LAST_ERROR
+        LAST_ERROR=''
+
+class CK_OT_validate(SafeOp,Operator):
+    bl_idname='ck.validate'; bl_label='변형 품질 검사'; bl_options={'REGISTER'}
+    def run(self,ctx):
+        b=require_body(ctx); invalidate(b); result=evaluate(b,ctx,True,False)
+        if result is None:raise ValueError('Object Mode에서 검사하세요.')
+        c=get_cache(b)
+        q=core.quality(c['base'],result,c['edges'],c['faces']); m=mirror_mapping(b,c,c['d'])
+        text=f"정점 {len(result)} / 단축 엣지 {q['short_edges']} / 과신장 {q['long_edges']} / 붕괴 면 {q['collapsed_faces']} / 대칭 {int(np.sum(m>=0))}/{len(m)}"
+        ctx.scene.ck.status=text
+        self.report({'WARNING'} if q['short_edges']+q['long_edges']+q['collapsed_faces'] else {'INFO'},text)
+    def execute(self,ctx):
+        try:
+            if ctx.scene.ck.wizard_index>=0:raise ValueError('등록 마법사를 종료한 후 검사하세요.')
+            self.run(ctx); return {'FINISHED'}
+        except Exception as e: self.report({'ERROR'},str(e)); ctx.scene.ck.status='오류: '+str(e); return {'CANCELLED'}
+
+class CK_OT_bake(SafeOp,Operator):
+    bl_idname='ck.bake'; bl_label='독립 캐릭터 메시 복제 확정'; bl_options={'REGISTER','UNDO'}
+    keep_keys:BoolProperty(name='기존 표정키 근사 유지',default=True)
+    def run(self,ctx):
+        b=require_body(ctx); require_no_mixed_shapes(b); result=evaluate(b,ctx,True,False)
+        if result is None:raise ValueError('Object Mode에서 확정하세요.')
+        c=get_cache(b); d=c['d']; delta=result-c['base']
+        coll=bpy.data.collections.new('Character_'+core.safe_name(ctx.scene.ck.kit_name)); ctx.scene.collection.children.link(coll)
+        o=b.copy(); o.data=b.data.copy(); coll.objects.link(o); o.name=core.safe_name(ctx.scene.ck.kit_name)+'_Body'; o.parent=None; o.matrix_world=b.matrix_world.copy()
+        if o.data.shape_keys==b.data.shape_keys: raise ValueError('독립 Shape Key 복제 실패')
+        if self.keep_keys:
+            sk=o.data.shape_keys
+            for k in sk.key_blocks:
+                if k.name in {KEY,REF_KEY}: continue
+                a=np.empty(len(k.data)*3,dtype=np.float32); k.data.foreach_get('co',a)
+                k.data.foreach_set('co',np.asarray(a.reshape(-1,3)+delta,dtype=np.float32).ravel()); k.value=0
+            o.shape_key_remove(sk.key_blocks[KEY]);
+            if sk.key_blocks.get(REF_KEY): o.shape_key_remove(sk.key_blocks[REF_KEY])
+            o.data.update()
+        else:
+            o.shape_key_clear(); o.data.vertices.foreach_set('co',np.asarray(result,dtype=np.float32).ravel()); o.data.update()
+        preview_name=o.get('ck_preview_subdiv_name','')
+        if preview_name:
+            preview=o.modifiers.get(preview_name)
+            if preview and preview.type=='SUBSURF':o.modifiers.remove(preview)
+            del o['ck_preview_subdiv_name']
+        for k in (META,OWNER,CID,PID):
+            if k in o: del o[k]
+        for g in list(o.vertex_groups):
+            if g.name==MASK or g.name in {v['group'] for v in d['controls'].values()}: o.vertex_groups.remove(g)
+        # Copy rigid parts; for surface parts bake evaluated geometry in local coordinates.
+        ctx.view_layer.update(); dg=ctx.evaluated_depsgraph_get()
+        for pid,p in d['parts'].items():
+            source=c['parts'][pid]; part=source.copy(); coll.objects.link(part)
+            if p['mode'] in {'SURFACE','CURVE_FIT'}:
+                part.data=bpy.data.meshes.new_from_object(source.evaluated_get(dg),preserve_all_data_layers=True,depsgraph=dg)
+                for m in list(part.modifiers): part.modifiers.remove(m)
+            else: part.data=source.data.copy()
+            wm=source.matrix_world.copy(); part.parent=o; part.matrix_parent_inverse=Matrix.Identity(4); part.matrix_basis=o.matrix_world.inverted_safe() @ wm
+            for k in (META,OWNER,CID,PID):
+                if k in part: del part[k]
+        activate(ctx,o)
+        for part in coll.objects: part.select_set(True)
+        self.report({'WARNING'},'독립 메시 생성 완료. 기존 표정키는 위치 델타 근사 유지, 본/웨이트·관통은 수동 검증 필요.')
+
+class CK_OT_open_library(SafeOp,Operator):
+    bl_idname='ck.open_library'; bl_label='라이브러리 폴더 열기'
+    def run(self,ctx):
+        p=root(ctx); p.mkdir(parents=True,exist_ok=True); bpy.ops.wm.path_open(filepath=str(p))
+
+# ---- Facial precision tools -------------------------------------------------
+REF_KEY='CK_REFERENCE'; CURVE_KEY='CK_PART_FIT'
+
+def node_center(base,nodes,sid):
+    node=nodes[sid]
+    if node.get('center') is not None: return np.asarray(node['center'],float)
+    if node.get('indices'): return np.asarray(base)[node['indices']].mean(0)
+    return node_center(base,nodes,node['parent'])
+
+def guide_object(b):
+    return next((o for o in coll_for(b).objects if o.get(GUIDE) and o.get(OWNER)==b.get(OWNER)),None)
+
+def update_socket_guide(b,c,result,selected=''):
+    obj=guide_object(b)
+    if not obj:return
+    nodes=c['d'].get('sockets',{}); frames=face.socket_tree(c['base'],result,nodes); pts=[]; lines=[]; centers={}
+    for sid in nodes:
+        center=face.apply(node_center(c['base'],nodes,sid)[None],frames[sid])[0]
+        centers[sid]=len(pts); pts.append(center.tolist()); size=c['diag']*(.004 if sid==selected else .0025)
+        for axis in np.eye(3):
+            i=len(pts); pts.extend([(center-axis*size).tolist(),(center+axis*size).tolist()]); lines.append((i,i+1))
+    for sid,node in nodes.items():
+        if node.get('parent'):lines.append((centers[sid],centers[node['parent']]))
+    obj.data.clear_geometry(); obj.data.from_pydata(pts,lines,[]); obj.data.update()
+
+class CK_OT_socket_guide(SafeOp,Operator):
+    bl_idname='ck.socket_guide'; bl_label='뷰포트 소켓 연결선 표시/숨김'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); obj=guide_object(b)
+        if obj:
+            mesh=obj.data; bpy.data.objects.remove(obj,do_unlink=True)
+            if not mesh.users:bpy.data.meshes.remove(mesh)
+            return
+        c=get_cache(b); result=evaluate(b,ctx,True,False)
+        mesh=bpy.data.meshes.new('CK Socket Graph'); obj=bpy.data.objects.new('CK Socket Graph',mesh); coll_for(b).objects.link(obj)
+        obj[GUIDE]=True; obj[OWNER]=b[OWNER]; parent_local(obj,b,b,Matrix.Identity(4)); obj.hide_render=True; obj.hide_select=True; obj.show_in_front=True; obj.display_type='WIRE'
+        update_socket_guide(b,c,c.get('visible',result),ctx.scene.ck.socket_id)
+
+class CK_OT_socket_parent_candidate(SafeOp,Operator):
+    bl_idname='ck.socket_parent_candidate'; bl_label='부모 소켓 후보 지정'; bl_options={'REGISTER','UNDO'}
+    socket:StringProperty()
+    def run(self,ctx):
+        b=require_body(ctx); socket_record(meta(b),self.socket); ctx.scene.ck.socket_parent_id=self.socket
+
+class CK_OT_reparent_socket(SafeOp,Operator):
+    bl_idname='ck.reparent_socket'; bl_label='선택 소켓을 지정 부모에 연결'; bl_options={'REGISTER','UNDO'}
+    clear:BoolProperty(default=False)
+    def run(self,ctx):
+        b=require_body(ctx); require_no_mixed_shapes(b); c=get_cache(b); d=meta(b); s=ctx.scene.ck; sid=s.socket_id; node=socket_record(d,sid)
+        result=evaluate(b,ctx,True,False)
+        if not np.allclose(result,c['base'],atol=c['diag']*1e-7,rtol=0): raise ValueError('계층 변경 전 모든 조작점을 초기화하세요.')
+        parent=None if self.clear else s.socket_parent_id
+        if parent:socket_record(d,parent)
+        if not self.clear and not parent:raise ValueError('부모 후보를 먼저 지정하세요.')
+        if not parent and node['mode']=='FOLLOW':raise ValueError('부모 전용 FOLLOW 소켓은 부모 없이 사용할 수 없습니다.')
+        node['parent']=parent; face.socket_tree(c['base'],c['base'],d['sockets']); put(b,d); evaluate(b,ctx,True,False)
+
+class CK_OT_unlink_socket(SafeOp,Operator):
+    bl_idname='ck.unlink_socket'; bl_label='선택 파츠의 계층 소켓 해제 (기존 소켓 복원)'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
+        if not p.get('socket'):raise ValueError('계층 소켓에 연결된 파츠를 선택하세요.')
+        obj=objects_for(b,PID)[pid]; current=arr(local_matrix(obj,b)); result=evaluate(b,ctx,True,False); c=get_cache(b)
+        p.pop('socket'); frame=socket_pose(c,c.get('visible',result),p);p['offset']=(np.linalg.inv(frame) @ current).tolist()
+        put(b,d);evaluate(b,ctx,True,False)
+
+def write_curve_key(obj,coords):
+    if not obj.data.shape_keys: obj.shape_key_add(name='Basis',from_mix=False)
+    sk=obj.data.shape_keys
+    if not sk.use_relative: raise ValueError('굴곡 파츠는 Relative Shape Key만 지원합니다.')
+    key=sk.key_blocks.get(CURVE_KEY) or obj.shape_key_add(name=CURVE_KEY,from_mix=False)
+    key.relative_key=sk.reference_key; key.mute=False; key.data.foreach_set('co',np.asarray(coords,dtype=np.float32).ravel()); key.value=1.; obj.data.update()
+
+def curve_transforms(b,c,result):
+    plans=[]
+    for pid,p in c['d']['parts'].items():
+        if p['mode']!='CURVE_FIT': continue
+        obj=c['parts'][pid]; binding=p['binding']
+        if obj.data.shape_keys and not obj.data.shape_keys.use_relative: raise ValueError('굴곡 파츠의 Shape Key 방식 변경: '+p['label'])
+        if len(obj.data.vertices)!=len(binding['triangles']) or topo(obj)!=p['part_topology'] or base_hash(basis(obj))!=p['part_basis']:
+            raise ValueError('굴곡 파츠 토폴로지/Basis 변경: '+p['label'])
+        body_points=face.surface_points(result,binding)
+        if c['d'].get('reject_extreme',True) and p.get('fit_reference') is not None:
+            e,_=edges_faces(obj); q=face.severe_quality(p['fit_reference'],body_points,e,[])
+            if sum(q.values()): raise ValueError('굴곡 파츠 과도한 변형: '+p['label'])
+        coords=face.apply(body_points,np.linalg.inv(arr(local_matrix(obj,b))))
+        if not np.isfinite(coords).all(): raise ValueError('굴곡 피팅 좌표 오류')
+        plans.append((obj,coords))
+    return plans
+
+def selected_vertices(ctx,b):
+    if b.mode=='EDIT':
+        if ctx.object!=b: raise ValueError('마스터 Edit Mode를 활성화하세요.')
+        bpy.ops.object.mode_set(mode='OBJECT')
+    if b.mode!='OBJECT': raise ValueError('Object/Edit Mode에서 실행하세요.')
+    return [v.index for v in b.data.vertices if v.select and not v.hide]
+
+def socket_record(d,sid):
+    if sid not in d.get('sockets',{}): raise ValueError('소켓을 먼저 선택하세요.')
+    return d['sockets'][sid]
+
+class CK_OT_clip_region(SafeOp,Operator):
+    bl_idname='ck.clip_region'; bl_label='선택 영역에 웨이트 제한'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); cid=require_control(ctx,b,d); ids=selected_vertices(ctx,b); c=get_cache(b)
+        if not ids: raise ValueError('Edit Mode에서 변형 허용 영역을 선택하세요.')
+        mask=np.zeros(len(c['base']),bool); mask[ids]=True
+        name=d['controls'][cid]['group']; w=face.clip_region(weight_array(b,name),c['base'],c['edges'],mask,c['diag']*ctx.scene.ck.patch_feather/100)
+        if not np.any(w>1e-6): raise ValueError('선택 영역과 기존 웨이트가 겹치지 않습니다.')
+        write_weights(b,name,w); invalidate(b)
+        if ctx.scene.ck.mirror_paint and d['controls'][cid].get('pair'): sync_weights(b,cid)
+        evaluate(b,ctx,True,False)
+
+class CK_OT_volume_patch(SafeOp,Operator):
+    bl_idname='ck.volume_patch'; bl_label='선택 영역으로 독립 볼륨 등록'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); s=ctx.scene.ck; ids=selected_vertices(ctx,b); c=get_cache(b); d=meta(b)
+        if any(not np.allclose(arr(local_matrix(o,b)),np.array(d['controls'][i]['rest']),atol=1e-6) for i,o in c['handles'].items()): raise ValueError('전체 초기화 후 볼륨을 등록하세요.')
+        label,paired,_=volume.SPECS[s.volume_region]; side={'POS':1,'NEG':-1,'CENTER':0}[s.volume_side] if paired else 0
+        if paired and not side: raise ValueError('좌우 볼륨은 +X 또는 -X를 선택하세요. 중앙 볼륨은 흉골/흉곽 등으로 등록하세요.')
+        if s.volume_region=='CUSTOM_VOLUME': label=s.custom_name.strip() or label
+        diag=c['diag']; a=c['base']; feather=diag*s.volume_midline/100
+        point,w=volume.selection_patch(a,ids,d['plane'],side,diag*s.volume_pivot_y/100,diag*s.volume_pivot_z/100,diag*s.volume_pivot_x/100)
+        w=face.clip_region(w,a,c['edges'],w>0,diag*s.volume_feather/100)
+        w=volume.restrict_weights(a,w,d['plane'],side,feather)
+        if not np.any(w>1e-4): raise ValueError('영향 영역이 비었습니다. 선택 또는 감쇠 폭을 수정하세요.')
+        pair=bool(side and s.volume_pair); other_w=None
+        if pair:
+            mapping=mirror_mapping(b,c,d); other_w=volume.restrict_weights(a,core.mirrored_weights(w,mapping),d['plane'],-side,feather)
+            matched=float(w[mapping>=0].sum()/w.sum())
+            if matched<.95: raise ValueError(f'대칭 웨이트 대응률 {matched:.1%}. 대칭 허용 오차를 검토하거나 반대편을 따로 등록하세요.')
+        token=uid(); cid=new_control(b,d,label,point,w,'.L' if side>0 else '.R' if side<0 else '', 'VOLUME',token)
+        d['controls'][cid].update(volume_side=side,volume_feather=feather,volume_region=s.volume_region)
+        if pair:
+            other=point.copy();other[0]=2*d['plane']-other[0]
+            pid=new_control(b,d,label,other,other_w,'.R' if side>0 else '.L','VOLUME',token)
+            d['controls'][pid].update(volume_side=-side,volume_feather=feather,volume_region=s.volume_region,pair=cid);d['controls'][cid]['pair']=pid
+        if s.volume_independent: s.mirror_move=False; s.mirror_paint=False
+        put(b,d);select_control(ctx,b,cid);evaluate(b,ctx,True,False)
+
+class CK_OT_face_radius(SafeOp,Operator):
+    bl_idname='ck.face_radius'; bl_label='얼굴 부위별 권장 반경'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        s=ctx.scene.ck
+        sizes={'ORBIT':3.,'EYE_IN':1.1,'EYE_OUT':1.1,'EYE_UP':1.2,'EYE_LOW':1.2,'BROW':1.8,'BROW_IN':1.,'BROW_OUT':1.,'BROW_ARCH':1.3,'NOSE_ROOT':1.6,'NOSE_BRIDGE':1.8,'NOSE':1.5,'NOSTRIL':.9,'NOSE_WING':1.2,'COLUMELLA':.7,'PHILTRUM':1.1,'MOUTH_CENTER':2.5,'MOUTH':1.5,'LIP':1.1,'LIP_UP':.9,'LIP_LOW':.9,'LIP_BOW':.65,'LIP_EDGE':.8,'CHIN_CREASE':1.2,'CHIN':3.,'JAW':3.5,'JAW_HINGE':4.,'CHEEK':3.5,'CHEEK_PAD':3.,'NASOLABIAL':1.3,'TEMPLE':3.,'FOREHEAD':3.,'EYE_BAG':1.3}
+        if s.region in volume.SPECS:
+            s.radius=volume.SPECS[s.region][2]; s.hardness=.15; s.kind='VOLUME'; return
+        if s.region not in sizes: raise ValueError('얼굴 또는 볼륨 부위를 선택하세요.')
+        s.radius=sizes[s.region]; s.hardness=.15
+        if s.region in {'ORBIT','MOUTH_CENTER'}: s.kind='SCALE'
+        elif s.region=='JAW_HINGE': s.kind='FREE'
+        else: s.kind='SURFACE'
+
+class CK_OT_add_socket(SafeOp,Operator):
+    bl_idname='ck.add_socket'; bl_label='선택 정점으로 계층 소켓 등록'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); s=ctx.scene.ck; d=meta(b); ids=selected_vertices(ctx,b); c=get_cache(b)
+        parent=s.socket_id if s.socket_child else None
+        if parent: socket_record(d,parent)
+        if s.socket_child and not parent: raise ValueError('부모 소켓을 먼저 선택하세요.')
+        if s.socket_mode!='FOLLOW' and not 3<=len(ids)<=256: raise ValueError('분산된 정점 3~256개를 선택하세요.')
+        if s.socket_mode=='FOLLOW' and not parent: raise ValueError('FOLLOW 모드는 부모가 필요합니다.')
+        sid=uid(); nodes=d.setdefault('sockets',{}); label=s.socket_name.strip()
+        if not label: raise ValueError('소켓 이름을 입력하세요.')
+        if any(v['label']==label for v in nodes.values()): raise ValueError('같은 이름의 소켓이 있습니다.')
+        center=(c['base'][ids].mean(0) if 0<len(ids)<=256 else node_center(c['base'],nodes,parent))
+        nodes[sid]={'label':label,'parent':parent,'mode':s.socket_mode,'indices':ids if s.socket_mode!='FOLLOW' else [],'center':center.tolist(),'pair':None}
+        face.socket_tree(c['base'],c['base'],nodes)
+        result=evaluate(b,ctx,True,False); face.socket_tree(c['base'],c.get('visible',result),nodes)
+        put(b,d); s.socket_id=sid; evaluate(b,ctx,True,False)
+
+class CK_OT_select_socket(SafeOp,Operator):
+    bl_idname='ck.select_socket'; bl_label='소켓 선택'; bl_options={'REGISTER','UNDO'}
+    socket:StringProperty()
+    def run(self,ctx):
+        b=require_body(ctx); socket_record(meta(b),self.socket); ctx.scene.ck.socket_id=self.socket
+        c=get_cache(b); update_socket_guide(b,c,c.get('visible',c['result']),self.socket)
+
+class CK_OT_socket_anchors(SafeOp,Operator):
+    bl_idname='ck.socket_anchors'; bl_label='소켓 기준점 확인 (Edit Mode)'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); node=socket_record(d,ctx.scene.ck.socket_id)
+        while node['mode']=='FOLLOW': node=socket_record(d,node['parent'])
+        activate(ctx,b); ids=set(node['indices'])
+        for v in b.data.vertices: v.select=v.index in ids
+        bpy.ops.object.mode_set(mode='EDIT')
+
+class CK_OT_mirror_socket(SafeOp,Operator):
+    bl_idname='ck.mirror_socket'; bl_label='선택 소켓 좌우 대칭 복제'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); s=ctx.scene.ck; d=meta(b); c=get_cache(b); sid=s.socket_id; node=socket_record(d,sid); nodes=d['sockets']
+        if node.get('pair'): raise ValueError('이미 대칭 쌍이 있습니다.')
+        parent=node.get('parent')
+        if parent:
+            parent_node=nodes[parent]
+            if parent_node.get('pair'): parent=parent_node['pair']
+            else:
+                p=parent_node
+                while p['mode']=='FOLLOW': p=nodes[p['parent']]
+                center=c['base'][p['indices']].mean(0)
+                if abs(center[0]-d['plane'])>c['diag']*.002: raise ValueError('부모 소켓을 먼저 대칭 복제하세요.')
+        mapping=mirror_mapping(b,c,d); ids=[int(mapping[i]) for i in node['indices']]
+        if any(i<0 for i in ids) or len(ids)!=len(set(ids)): raise ValueError('대칭 대응 정점 누락')
+        new=uid(); center=node_center(c['base'],nodes,sid).copy(); center[0]=2*d['plane']-center[0]
+        nodes[new]=dict(node,label=node['label']+'_Mirror',parent=parent,indices=ids,center=center.tolist(),pair=sid); node['pair']=new
+        face.socket_tree(c['base'],c['base'],nodes); result=evaluate(b,ctx,True,False); face.socket_tree(c['base'],c.get('visible',result),nodes)
+        put(b,d); s.socket_id=new; evaluate(b,ctx,True,False)
+
+class CK_OT_link_socket(SafeOp,Operator):
+    bl_idname='ck.link_socket'; bl_label='선택 파츠를 선택 소켓에 연결 (현재 위치 유지)'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); sid=ctx.scene.ck.socket_id; node=socket_record(d,sid); pid=require_part(ctx,b,d); p=d['parts'][pid]
+        if p['mode'] in {'SURFACE','CURVE_FIT'}: raise ValueError('표면 파츠에는 별도 피팅을 사용하세요.')
+        o=objects_for(b,PID)[pid]; current=arr(local_matrix(o,b)); result=evaluate(b,ctx,True,False); c=get_cache(b)
+        frame=face.socket_tree(c['base'],c.get('visible',result),d['sockets'])[sid]
+        p['socket']=sid; p['offset']=(np.linalg.inv(frame) @ current).tolist()
+        # Preserve legacy index/mode data for explicit eye-clearance and fallback.
+        put(b,d); evaluate(b,ctx,True,False); activate(ctx,o)
+
+class CK_OT_remove_socket(SafeOp,Operator):
+    bl_idname='ck.remove_socket'; bl_label='선택 소켓 삭제 (참조 없을 때만)'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); d=meta(b); sid=ctx.scene.ck.socket_id; node=socket_record(d,sid); nodes=d['sockets']
+        if any(n.get('parent')==sid for n in nodes.values()) or any(p.get('socket')==sid for p in d['parts'].values()): raise ValueError('하위 소켓 또는 연결된 파츠를 먼저 해제/재등록하세요.')
+        if node.get('pair') in nodes: nodes[node['pair']]['pair']=None
+        del nodes[sid]; ctx.scene.ck.socket_id=''; put(b,d); evaluate(b,ctx,True,False)
+
+class CK_OT_fit_curve(SafeOp,Operator):
+    bl_idname='ck.fit_curve'; bl_label='선택 얼굴 영역에 파츠 굴곡 피팅'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); s=ctx.scene.ck; d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]; obj=objects_for(b,PID)[pid]
+        ids=set(selected_vertices(ctx,b)); c=get_cache(b)
+        if obj.data.shape_keys and (not obj.data.shape_keys.use_relative or any(k.name !=obj.data.shape_keys.reference_key.name and not (k.name==CURVE_KEY and p['mode']=='CURVE_FIT') for k in obj.data.shape_keys.key_blocks)): raise ValueError('굴곡 피팅 파츠는 다른 Shape Key가 없는 메시로 등록하세요.')
+        if any(m.name!='CK_Surface' for m in obj.modifiers): raise ValueError('굴곡 피팅 파츠의 다른 Modifier를 먼저 적용하거나 제거하세요.')
+        desired=arr(local_matrix(obj,b)); key=obj.data.shape_keys.key_blocks.get(CURVE_KEY) if obj.data.shape_keys else None
+        if key and p['mode']=='CURVE_FIT':
+            a=np.empty(len(key.data)*3,np.float32); key.data.foreach_get('co',a); a=a.reshape(-1,3)
+        else: a=basis(obj)
+        if any(abs(k.value)>1e-6 and not k.mute for k in b.data.shape_keys.key_blocks if k.name not in {KEY,b.data.shape_keys.reference_key.name}): raise ValueError('굴곡 피팅 전 다른 몸체 Shape Key 값을 0으로 설정하세요.')
+        result=evaluate(b,ctx,True,False)
+        b.data.calc_loop_triangles(); triangles=[tuple(t.vertices) for t in b.data.loop_triangles if all(i in ids for i in t.vertices)]
+        if not triangles: raise ValueError('눈썹이 놓일 얼굴 표면의 면을 Edit Mode에서 선택하세요.')
+        # Restrict nearest point search to the selected patch to avoid opposite eyelid/side.
+        tree=BVHTree.FromPolygons([Vector(v) for v in result],triangles,all_triangles=True)
+        points=face.apply(a,desired); nearest=[tree.find_nearest(Vector(v)) for v in points]
+        if not nearest or any(q[2] is None or q[3]>c['diag']*s.curve_range/100 for q in nearest): raise ValueError('선택 표면에서 너무 멀리 떨어진 파츠 정점이 있습니다. 위치/거리 제한을 조정하세요.')
+        tri=[triangles[q[2]] for q in nearest]; close=[tuple(q[0]) for q in nearest]
+        binding=face.bind_surface(points,result,tri,close,c['diag']*s.curve_gap/100,s.curve_strength,s.curve_depth,normal_triangles=triangles)
+        fitted=face.surface_points(result,binding); face.surface_points(c['base'],binding)
+        ep,_=edges_faces(obj); q=core.quality(points,fitted,ep)
+        if q['short_edges'] or q['long_edges']: raise ValueError('피팅 시 과도한 엣지 왜곡. 영역/거리/밀착 강도를 조정하세요.')
+        coords=face.apply(fitted,np.linalg.inv(desired)); old=dict(p)
+        p.update(mode='CURVE_FIT',binding=binding,part_topology=topo(obj),part_basis=base_hash(basis(obj)),fit_reference=fitted.tolist()); p.pop('socket',None)
+        # Mutate after the expensive checks. Existing Blender undo covers changes.
+        mod=obj.modifiers.get('CK_Surface')
+        if mod: obj.modifiers.remove(mod)
+        set_local(obj,b,desired); write_curve_key(obj,coords); put(b,d); evaluate(b,ctx,True,False); activate(ctx,obj)
+
+class CK_OT_shape_reference(SafeOp,Operator):
+    bl_idname='ck.shape_reference'; bl_label='현재 중립/표정 기준 스냅샷 저장'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); require_no_mixed_shapes(b); result=evaluate(b,ctx,True,False)
+        if result is None: raise ValueError('Object Mode에서 실행하세요.')
+        key=b.data.shape_keys.key_blocks.get(REF_KEY) or b.shape_key_add(name=REF_KEY,from_mix=False)
+        key.relative_key=b.data.shape_keys.reference_key; key.data.foreach_set('co',np.asarray(result,np.float32).ravel()); key.value=0; key.mute=True; b.data.update()
+
+class CK_OT_capture_shape(SafeOp,Operator):
+    bl_idname='ck.capture_shape'; bl_label='현재 조작값을 표준 Shape Key로 저장'; bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx); require_no_mixed_shapes(b); s=ctx.scene.ck; name=s.shape_name.strip()
+        if not name or name.startswith('CK_') or name==b.data.shape_keys.reference_key.name: raise ValueError('예약되지 않은 쉐이프키 이름을 입력하세요.')
+        if b.data.shape_keys.key_blocks.get(name): raise ValueError('이미 같은 이름의 쉐이프키가 있습니다.')
+        result=evaluate(b,ctx,True,False)
+        if result is None: raise ValueError('Object Mode에서 실행하세요.')
+        a=basis(b); ref=None
+        if s.shape_delta:
+            k=b.data.shape_keys.key_blocks.get(REF_KEY)
+            if not k: raise ValueError('먼저 기준 스냅샷을 저장하세요.')
+            ref=np.empty(len(k.data)*3,np.float32); k.data.foreach_get('co',ref); ref=ref.reshape(-1,3)
+        coords=face.shape_coordinates(a,result,ref); key=b.shape_key_add(name=name,from_mix=False); key.relative_key=b.data.shape_keys.reference_key
+        key.data.foreach_set('co',np.asarray(coords,np.float32).ravel()); key.value=0; b.data.update()
+        if s.shape_reset and not s.shape_delta:
+            try:
+                if bpy.ops.ck.reset('EXEC_DEFAULT',all=True)!={'FINISHED'}:raise ValueError('조작점 초기화 실패')
+            except Exception as exc:
+                self.report({'WARNING'},'Shape Key는 저장했지만 초기화에 실패했습니다: '+str(exc))
+        self.report({'INFO'},'몸체 Shape Key 저장 (값 0). 파츠는 별도이며, 스냅샷 차이 모드는 현재 조작점 유지.')
+
+
+# ---- User interface ----------------------------------------------------------
+# ---- Guided registration and clean viewport ----------------------------------
+REGION_LABELS={v[1]:v[0] for v in REGIONS}
+WIZ_MARK='ck_wizard_preview'
+
+def wizard_body(ctx):
+    s=ctx.scene.ck; b=s.wizard_owner
+    if s.wizard_index<0 or not b or META not in b or ctx.scene.objects.get(b.name)!=b:
+        raise ValueError('등록 마법사를 먼저 시작하세요.')
+    return b
+
+def wizard_geometry(b):
+    key=b.as_pointer(); g=WIZ_GEOM.get(key)
+    d=meta(b)
+    if g is not None:
+        if topo(b)!=d['topology'] or base_hash(basis(b))!=d['basis_hash']:
+            WIZ_GEOM.pop(key,None); raise ValueError('등록 중 Basis/토폴로지를 변경할 수 없습니다.')
+        return g
+    c=get_cache(b)
+    g={k:c[k] for k in ('base','edges','faces','diag')}
+    for k in ('graph','mirror'):
+        if k in c:g[k]=c[k]
+    WIZ_GEOM[key]=g
+    return g
+
+def region_of(info):
+    return info.get('region') or info.get('volume_region') or REGION_LABELS.get(info.get('label','').removesuffix('.L').removesuffix('.R'))
+
+def wizard_step(s):
+    steps=wizard.steps(s.wizard_profile)
+    return steps[s.wizard_index] if 0<=s.wizard_index<len(steps) else None
+
+def clear_marker(ctx):
+    s=ctx.scene.ck; o=s.wizard_marker
+    if o and o.get(WIZ_MARK):bpy.data.objects.remove(o,do_unlink=True)
+    s.wizard_marker=None
+
+def apply_visibility(ctx,b,select=None):
+    s=ctx.scene.ck; d=meta(b); h=objects_for(b,CID)
+    cid=select or active_id(ctx,b,d)
+    ids=set(wizard.filter_ids(d['controls'],REGION_LABELS,s.control_filter,s.control_search))
+    if s.show_only_selected:ids={cid} if cid in ids else set()
+    if s.wizard_index>=0 and s.wizard_owner==b:ids=set()
+    cached=CACHE.get(b.as_pointer()) or WIZ_GEOM.get(b.as_pointer())
+    diag=cached['diag'] if cached else max(float(np.linalg.norm(np.ptp(basis(b),axis=0))),1e-6)
+    previous=ctx.object
+    for key,o in h.items():
+        show=key in ids
+        if not show and o.select_get():o.select_set(False)
+        if o.hide_get()==show:o.hide_set(not show)
+        o.show_name=bool(s.show_labels and show)
+        region=region_of(d['controls'][key]); group=wizard.group(region)
+        o.empty_display_size=max(diag*(.0035 if group in {'FACE','EYES','NOSE','MOUTH'} else .006)*s.handle_size,.0001)
+    if previous in h.values() and previous.hide_get():activate(ctx,b)
+
+def wizard_end(ctx,b=None):
+    s=ctx.scene.ck;b=b if b is not None else s.wizard_owner
+    marker=s.wizard_marker;was_active=s.wizard_index>=0
+    # Release the state lock BEFORE optional cleanup or evaluation. Recovery must
+    # still work if the preview/owner was deleted or the mesh became invalid.
+    s.wizard_index=-1;s.wizard_owner=None;s.wizard_marker=None
+    if was_active:s.live=s.wizard_saved_live
+    warnings=[]
+    try:
+        if marker and marker.get(WIZ_MARK):bpy.data.objects.remove(marker,do_unlink=True)
+    except Exception as exc:warnings.append('미리보기 정리: '+str(exc))
+    try:
+        if b and META in b and ctx.scene.objects.get(b.name)==b:
+            WIZ_GEOM.pop(b.as_pointer(),None);invalidate(b);activate(ctx,b)
+            apply_visibility(ctx,b);evaluate(b,ctx,True,False)
+        else:
+            WIZ_GEOM.clear()
+    except Exception as exc:
+        warnings.append('등록 모델 갱신: '+str(exc))
+    for message in warnings:print('[Character Kit] Wizard recovery:',message)
+    return warnings
+
+def wizard_preview(ctx,b):
+    s=ctx.scene.ck;d=meta(b); steps=wizard.steps(s.wizard_profile)
+    existing={region_of(v) for v in d['controls'].values()}
+    # Resume existing masters without duplicating registered logical regions.
+    while s.wizard_index<len(steps) and steps[s.wizard_index][0] in existing:s.wizard_index+=1
+    if s.wizard_index>=len(steps):
+        wizard_end(ctx,b);s.section='MORPH';return
+    region,label,group,paired,_,_,radius,kind=steps[s.wizard_index]
+    previous_group=s.control_filter
+    g=wizard_geometry(b);point=wizard.suggest(g['base'],d['plane'],region,s.wizard_head_only,-1 if s.wizard_front=='NEG' else 1,s.wizard_head_fraction)
+    s.region=region;s.radius=radius;s.kind=kind;s.make_pair=paired;s.hardness=.15;s.control_filter=group
+    o=s.wizard_marker
+    if not o or not o.get(WIZ_MARK):
+        o=bpy.data.objects.new('CK • 등록 미리보기',None);ctx.scene.collection.objects.link(o);o[WIZ_MARK]=True;o[OWNER]=b[OWNER];s.wizard_marker=o
+    o.name='CK • 다음: '+label;o.empty_display_type='SPHERE';o.empty_display_size=max(g['diag']*.008,.0001);o.show_in_front=True;o.show_name=True;o.hide_render=True;o.color=(1.,.65,.12,1.)
+    parent_local(o,b,b,Matrix.Translation(Vector(point)));o.lock_location=(not paired,False,False);o.lock_rotation=(True,)*3;o.lock_scale=(True,)*3
+    apply_visibility(ctx,b);activate(ctx,o)
+    if s.wizard_auto_focus and (s.wizard_index==0 or previous_group!=group):
+        ctx.view_layer.update();wizard_frame(ctx,b)
+
+def wizard_frame(ctx,b):
+    if not ctx.area or ctx.area.type!='VIEW_3D':return
+    s=ctx.scene.ck;o=s.wizard_marker
+    if not o:return
+    rv=ctx.space_data.region_3d;g=wizard_geometry(b);step=wizard_step(s)
+    if not rv or not step:return
+    rv.view_location=o.matrix_world.translation
+    world_scale=max(b.matrix_world.to_3x3().col[i].length for i in range(3))
+    rv.view_distance=max(g['diag']*world_scale*(.30 if step[2] in {'FACE','EYES','NOSE','MOUTH'} and not s.wizard_head_only else .85),.001)
+
+class WizardOp(SafeOp):
+    # RNA may expose the registered operator as CK_OT_*, not ck.*.
+    wizard_safe = True
+
+class CK_OT_wizard_start(WizardOp,Operator):
+    bl_idname='ck.wizard_start';bl_label='단계별 자동 등록 시작';bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        s=ctx.scene.ck;b=require_body(ctx)
+        if s.wizard_index>=0:raise ValueError('현재 등록 마법사를 먼저 종료하세요.')
+        if b.mode!='OBJECT':raise ValueError('Object Mode에서 시작하세요.')
+        if s.wizard_head_only and s.wizard_profile not in {'FACE','QUICK_FACE'}:s.wizard_profile='QUICK_FACE'
+        require_no_mixed_shapes(b);c=get_cache(b)
+        if any(not np.allclose(arr(local_matrix(o,b)),np.array(c['d']['controls'][i]['rest']),atol=1e-6) for i,o in c['handles'].items()):raise ValueError('중립 형태에서 등록하세요. 기존 변형을 저장하고 전체 초기화 후 시작.')
+        s.wizard_saved_live=s.live;s.live=False;s.wizard_owner=b;s.wizard_index=0
+        try:wizard_preview(ctx,b)
+        except Exception:
+            wizard_end(ctx,b);raise
+
+class CK_OT_wizard_next(WizardOp,Operator):
+    bl_idname='ck.wizard_next';bl_label='확정하고 다음';bl_options={'REGISTER','UNDO'}
+    skip:BoolProperty(default=False)
+    def run(self,ctx):
+        b=wizard_body(ctx);s=ctx.scene.ck;step=wizard_step(s)
+        if not step:raise ValueError('유효한 등록 단계가 없습니다.')
+        if b.mode!='OBJECT':raise ValueError('Object Mode에서 확정하세요.')
+        if not self.skip:
+            o=s.wizard_marker
+            if not o or not o.get(WIZ_MARK) or o.parent!=b:raise ValueError('미리보기를 다시 추천하세요.')
+            g=wizard_geometry(b);p=np.array(local_matrix(o,b).translation,dtype=float,copy=True);a=g['base'];d=meta(b)
+            region,label,group,paired,_,_,_,_=step;s.region=region
+            if not paired:p[0]=d['plane'];s.make_pair=False
+            if paired and s.make_pair and abs(p[0]-d['plane'])<=g['diag']*.0001:raise ValueError('좌우 부위는 중앙선 바깥에 배치하세요.')
+            if s.wizard_snap and s.kind not in {'JOINT','VOLUME'}:
+                if 'bvh' not in g:g['bvh']=BVHTree.FromPolygons([Vector(v) for v in a],g['faces'])
+                closest=g['bvh'].find_nearest(Vector(p))[0]
+                if closest is not None:p=np.array(closest,dtype=float,copy=True)
+                if not paired:p[0]=d['plane']
+            if paired and s.make_pair and abs(p[0]-d['plane'])<=g['diag']*.0001:raise ValueError('표면 맞춤 후 중앙선에 위치합니다. 점을 옆으로 옮기거나 대칭 등록을 끄세요.')
+            seed=int(np.argmin(np.linalg.norm(a-p,axis=1)))
+            # All confirmed controls are neutral. Build their weights without evaluating the entire kit at every click.
+            register_point(ctx,b,p,[seed],geometry=g,defer=True)
+        s.wizard_index+=1;wizard_preview(ctx,b)
+
+class CK_OT_wizard_stop(WizardOp,Operator):
+    bl_idname='ck.wizard_stop';bl_label='등록 종료 (확정한 점 유지)';bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        # Stop is a recovery operation: do not require a valid owner/preview.
+        warnings=wizard_end(ctx)
+        if warnings:self.report({'WARNING'},'등록 잠금 해제 완료. '+' / '.join(warnings))
+
+class CK_OT_wizard_resuggest(WizardOp,Operator):
+    bl_idname='ck.wizard_resuggest';bl_label='현재 점 다시 추천';bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):wizard_preview(ctx,wizard_body(ctx))
+
+class CK_OT_wizard_focus(WizardOp,Operator):
+    bl_idname='ck.wizard_focus';bl_label='현재 부위 확대'
+    def run(self,ctx):
+        b=wizard_body(ctx);o=ctx.scene.ck.wizard_marker
+        if not o:raise ValueError('미리보기 점이 없습니다.')
+        activate(ctx,o);wizard_frame(ctx,b)
+
+class CK_OT_filter_controls(SafeOp,Operator):
+    bl_idname='ck.filter_controls';bl_label='뷰포트 표시 적용';bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):apply_visibility(ctx,require_body(ctx))
+
+class CK_OT_center_repair(SafeOp,Operator):
+    bl_idname='ck.center_repair';bl_label='선택 중앙점의 기존 대칭 쌍 통합';bl_options={'REGISTER','UNDO'}
+    def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
+    def run(self,ctx):
+        b=require_body(ctx);d=meta(b);h=objects_for(b,CID);cid=require_control(ctx,b,d);info=d['controls'][cid];pair=info.get('pair');r=region_of(info)
+        if not wizard.centered(r) or not pair or pair not in h:raise ValueError('잘못 대칭 등록된 중앙 부위의 조작점을 선택하세요.')
+        if any(v.get('parent') in {cid,pair} for v in d['controls'].values()) or info.get('parent') or d['controls'][pair].get('parent'):raise ValueError('먼저 부모/하위 연결을 해제하세요.')
+        if any(not np.allclose(arr(local_matrix(o,b)),np.array(d['controls'][i]['rest']),atol=1e-6) for i,o in h.items()):raise ValueError('전체 초기화 후 중앙점 통합을 실행하세요.')
+        if h[pair].children or h[cid].children:raise ValueError('연결된 오브젝트를 먼저 해제하세요.')
+        pair_group=d['controls'][pair]['group']
+        if b.data.shape_keys and any(k.vertex_group==pair_group for k in b.data.shape_keys.key_blocks):raise ValueError('대칭 그룹을 사용하는 Shape Key를 먼저 해제하세요.')
+        # Explicit action, never silently delete an existing user's control.
+        w=np.maximum(weight_array(b,info['group']),weight_array(b,d['controls'][pair]['group']))
+        center=(np.array(info['rest'])[:3,3]+np.array(d['controls'][pair]['rest'])[:3,3])*.5;center[0]=d['plane']
+        m=Matrix.Translation(Vector(center));write_weights(b,info['group'],w);set_local(h[cid],b,m)
+        g=b.vertex_groups.get(d['controls'][pair]['group'])
+        if g:b.vertex_groups.remove(g)
+        bpy.data.objects.remove(h[pair],do_unlink=True);del d['controls'][pair]
+        info.update(pair=None,rest=matlist(m),label=info['label'].removesuffix('.L').removesuffix('.R'),region=r)
+        h[cid].name='CK • '+info['label'];put(b,d);select_control(ctx,b,cid);evaluate(b,ctx,True,False);apply_visibility(ctx,b,cid)
+
+
+class CK_OT_smooth_settings(SafeOp,Operator):
+    bl_idname='ck.smooth_settings';bl_label='스무딩 적용';bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx);d=meta(b);s=ctx.scene.ck;old=d.copy()
+        if b.mode!='OBJECT':raise ValueError('Object Mode에서 실행하세요.')
+        d.update(smooth=s.smooth,iterations=s.iterations,smooth_mode=s.smooth_mode)
+        put(b,d)
+        try:
+            if evaluate(b,ctx,True,False) is None:raise ValueError('변형 갱신을 완료하지 못했습니다.')
+        except Exception:
+            put(b,old);raise
+
+class CK_OT_shade_smooth(SafeOp,Operator):
+    bl_idname='ck.shade_smooth';bl_label='부드러운 셰이딩';bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx)
+        if b.mode!='OBJECT':raise ValueError('Object Mode에서 실행하세요.')
+        for p in b.data.polygons:p.use_smooth=True
+        b.data.update()
+
+class CK_OT_preview_subdiv(SafeOp,Operator):
+    bl_idname='ck.preview_subdiv';bl_label='세분화 미리보기 적용';bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx);level=ctx.scene.ck.preview_subdiv
+        if b.mode!='OBJECT':raise ValueError('Object Mode에서 실행하세요.')
+        name=b.get('ck_preview_subdiv_name','');mod=b.modifiers.get(name) if name else None
+        if mod and mod.type!='SUBSURF':raise ValueError('미리보기 modifier 이름 충돌')
+        if level==0:
+            if mod:b.modifiers.remove(mod)
+            if 'ck_preview_subdiv_name' in b:del b['ck_preview_subdiv_name']
+            return
+        if not mod:
+            if any(m.type=='SUBSURF' for m in b.modifiers):raise ValueError('기존 Subdivision modifier를 사용하세요. 중복 추가하지 않습니다.')
+            mod=b.modifiers.new('CK Preview Subdivision','SUBSURF');b['ck_preview_subdiv_name']=mod.name
+        mod.levels=level;mod.render_levels=0;mod.show_render=False;mod.show_viewport=True
+
+def fold(layout,s,prop,title,icon='NONE'):
+    row=layout.row(align=True);row.prop(s,prop,text=title,icon='TRIA_DOWN' if getattr(s,prop) else 'TRIA_RIGHT',emboss=False)
+    return layout.box() if getattr(s,prop) else None
+
+def status_box(l,s):
+    message=LAST_ERROR or s.status
+    if not message:return
+    row=l.row();row.alert=bool(LAST_ERROR or message.startswith('오류:'))
+    row.label(text=message[:95],icon='ERROR' if row.alert else 'INFO')
+    if LAST_ERROR: l.operator('ck.refresh',text='오류 해결 후 다시 계산',icon='FILE_REFRESH')
+
+def draw_advanced_morph(l,s,b):
+    box=l.box();box.label(text='수동 등록 / 정밀 설정');box.prop(s,'region')
+    if s.region in {'CUSTOM','CUSTOM_VOLUME'}:box.prop(s,'custom_name')
+    box.prop(s,'kind');box.operator('ck.face_radius');box.prop(s,'radius');box.prop(s,'hardness')
+    if not wizard.centered(s.region):box.prop(s,'make_pair')
+    else:box.label(text='중앙 부위: 대칭 쌍 없음')
+    box.prop(s,'guided');box.operator('ck.pick',icon='EYEDROPPER');box.operator('ck.from_selection',icon='VERTEXSEL')
+    box=l.box();box.label(text='독립 볼륨 / 선택 영역');box.prop(s,'volume_region');box.prop(s,'volume_side');box.prop(s,'volume_pair');box.prop(s,'volume_independent');box.prop(s,'volume_feather');box.prop(s,'volume_midline');box.prop(s,'volume_pivot_x');box.prop(s,'volume_pivot_y');box.prop(s,'volume_pivot_z');box.operator('ck.volume_patch',icon='VERTEXSEL')
+    box=l.box();box.label(text='웨이트 및 계층');box.prop(s,'mirror_paint');box.operator('ck.paint',text='보호 마스크 칠하기',icon='MOD_MASK').protect=True;box.operator('ck.auto_weights');box.operator('ck.mirror_weights');box.prop(s,'patch_feather');box.operator('ck.clip_region');box.operator('ck.parent_control');box.operator('ck.parent_control',text='부모 해제').clear=True;box.operator('ck.remove_control',icon='TRASH')
+    box=l.box();box.label(text='변형 설정');box.prop(s,'plane');box.prop(s,'mirror_tol');box.prop(s,'strength');box.prop(s,'enabled');box.prop(s,'smooth');box.prop(s,'iterations');box.prop(s,'blend_mode');box.prop(s,'quality_guard');box.prop(s,'reject_extreme');box.prop(s,'follow_shape_keys');box.operator('ck.read_settings');box.operator('ck.settings')
+
+def draw_advanced_parts(l,s,b,d,pid):
+    sockets=l.box();sockets.label(text='중심 / 하위 다점 소켓');sockets.prop(s,'socket_name');sockets.prop(s,'socket_mode');sockets.prop(s,'socket_child');sockets.operator('ck.add_socket',icon='ADD')
+    for sid,node in d.get('sockets',{}).items():
+        parent=d.get('sockets',{}).get(node.get('parent'),{}).get('label','')
+        row=sockets.row(align=True);row.operator('ck.select_socket',text=(parent+' → ' if parent else '')+node['label'],depress=s.socket_id==sid).socket=sid;row.operator('ck.socket_parent_candidate',text='부모',depress=s.socket_parent_id==sid).socket=sid
+    sockets.operator('ck.socket_guide');sockets.operator('ck.socket_anchors');sockets.operator('ck.mirror_socket');sockets.operator('ck.reparent_socket');sockets.operator('ck.reparent_socket',text='부모 해제').clear=True;sockets.operator('ck.link_socket');sockets.operator('ck.unlink_socket');sockets.operator('ck.remove_socket')
+    fit=l.box();fit.label(text='눈썹 / 속눈썹 굴곡 피팅');fit.prop(s,'curve_gap');fit.prop(s,'curve_range');fit.prop(s,'curve_strength');fit.prop(s,'curve_depth');fit.operator('ck.fit_curve',icon='MOD_SHRINKWRAP')
+    if pid:
+        box=l.box();box.operator('ck.refit_eye');box.operator('ck.eye_clearance');box.operator('ck.rebind_surface');box.operator('ck.mirror_part',icon='MOD_MIRROR')
+
+def draw_wizard(l,s):
+    step=wizard_step(s);total=len(wizard.steps(s.wizard_profile))
+    box=l.box();box.label(text=f'등록 {min(s.wizard_index+1,total)} / {total}',icon='TRACKING')
+    if step:
+        box.label(text=step[1]+' · '+('좌우' if step[3] else '중앙'),icon='EMPTY_AXIS')
+        box.label(text='G로 점 이동 → 확정')
+        if not s.wizard_marker:box.label(text='추천점 없음: 다시 추천',icon='ERROR')
+        row=box.row(align=True);row.scale_y=1.6;row.operator('ck.wizard_next',text='확정 · 다음',icon='CHECKMARK');row.operator('ck.wizard_next',text='건너뛰기').skip=True
+        row=box.row(align=True);row.operator('ck.wizard_focus',text='점 선택');row.operator('ck.wizard_resuggest',text='다시 추천')
+        box.prop(s,'radius',text='영향 반경 (%)')
+        if step[3]:box.prop(s,'make_pair',text='좌우 함께 등록')
+        sub=fold(box,s,'ui_registration','추천 상세')
+        if sub:
+            if s.wizard_marker:sub.prop(s.wizard_marker,'location',text='위치')
+            sub.prop(s,'wizard_snap')
+            sub.prop(s,'kind');sub.prop(s,'hardness');sub.prop(s,'wizard_front');sub.prop(s,'wizard_head_fraction')
+    box.operator('ck.wizard_stop',text='등록 종료 · 점 유지',icon='X')
+    if s.status:l.label(text=s.status[:95],icon='INFO')
+
+def draw_setup(l,s,b,d):
+    box=l.box();box.label(text='기준점 등록',icon='EMPTY_AXIS');box.prop(s,'wizard_profile');box.prop(s,'wizard_head_only')
+    row=box.row();row.scale_y=1.6;row.operator('ck.wizard_start',text='등록 마법사 시작',icon='PLAY')
+    if d['controls']:box.label(text=f"확정한 조작점 {len(d['controls'])}개 · 이어서 등록 가능")
+    sub=fold(box,s,'ui_registration','추천 상세')
+    if sub:
+        sub.prop(s,'wizard_front');sub.prop(s,'wizard_auto_focus')
+        if not s.wizard_head_only:sub.prop(s,'wizard_head_fraction')
+    sub=fold(l,s,'advanced','수동 등록 · 고급 설정')
+    if sub:draw_advanced_morph(sub,s,b)
+
+def draw_morph(l,s,b,d,ctx):
+    if not d['controls']:
+        l.label(text='먼저 등록 탭에서 기준점을 만드세요.',icon='INFO');return
+    l.prop(s,'control_filter',text='작업 부위')
+    sub=fold(l,s,'ui_display','표시·검색')
+    if sub:
+        sub.prop(s,'control_search',text='검색');sub.prop(s,'show_labels');sub.prop(s,'show_only_selected');sub.prop(s,'handle_size');sub.operator('ck.filter_controls',text='표시 새로고침')
+    ids=wizard.filter_ids(d['controls'],REGION_LABELS,s.control_filter,s.control_search)
+    cid=active_id(ctx,b,d)
+    if ids:
+        page=max(1,min(s.control_page,(len(ids)+5)//6));box=l.box();box.label(text=f'조작점 {len(ids)}개 · {page}/{(len(ids)+5)//6}')
+        if len(ids)>6:box.prop(s,'control_page',text='페이지')
+        for key in ids[(page-1)*6:page*6]:box.operator('ck.select_control',text=d['controls'][key]['label'],depress=key==cid).control=key
+    else:l.label(text='해당 부위의 조작점 없음')
+    if cid:
+        h=objects_for(b,CID).get(cid);info=d['controls'][cid];box=l.box();box.label(text=info['label'],icon='EMPTY_AXIS')
+        box.label(text='뷰포트 G 이동 · S 크기 · R 회전 (유형별)')
+        row=box.row(align=True);row.operator('ck.paint',text='영향 브러시',icon='BRUSH_DATA');row.operator('ck.reset',text='선택 초기화').all=False
+        if wizard.centered(region_of(info)) and info.get('pair'):box.operator('ck.center_repair',icon='MOD_MIRROR')
+        if s.advanced and h:
+            box.prop(h,'location')
+            if info['kind'] in {'ROTATION','FREE'}:box.prop(h,'rotation_euler')
+            if info['kind'] in {'VOLUME','SCALE','FREE'}:box.prop(h,'scale')
+    row=l.row(align=True);row.prop(s,'live',text='실시간');row.prop(s,'mirror_move',text='대칭')
+    row=l.row(align=True);row.operator('ck.refresh',text='갱신');row.operator('ck.reset',text='전체 초기화').all=True
+    sub=fold(l,s,'ui_surface','표면 스무딩')
+    if sub:
+        sub.label(text='적용: '+('국소 스무딩' if d.get('smooth_mode','LEGACY')=='LOCAL' else '기존 보정'));sub.prop(s,'smooth_mode');sub.prop(s,'smooth');sub.prop(s,'iterations');sub.operator('ck.smooth_settings');sub.operator('ck.shade_smooth');sub.prop(s,'preview_subdiv');sub.operator('ck.preview_subdiv')
+    sub=fold(l,s,'ui_shape','쉐이프키 제작')
+    if sub:
+        sub.prop(s,'shape_name');sub.operator('ck.capture_shape',icon='SHAPEKEY_DATA')
+        if s.advanced:sub.operator('ck.shape_reference');sub.prop(s,'shape_delta');sub.prop(s,'shape_reset')
+    sub=fold(l,s,'advanced','고급 변형 설정')
+    if sub:draw_advanced_morph(sub,s,b)
+
+def draw_parts(l,s,b,d,ctx):
+    box=l.box();box.label(text='파츠 장착',icon='LINKED');box.prop(s,'part_source');box.prop(s,'part_name');box.prop(s,'part_mode');box.prop_search(s,'control_group',b,'vertex_groups',text='연결 그룹')
+    if s.part_mode in {'EYE','EYE_SCALE'}:
+        box.label(text='안와 정점 6~24개를 선택한 후 연결')
+        box.operator('ck.attach',text='선택 정점에 안구 연결',icon='LINKED').selected_socket=True
+    else:box.operator('ck.attach',icon='LINKED')
+    row=box.row(align=True);row.operator('ck.save_part',text='에셋 저장');row.operator('ck.load_part',text='불러오기')
+    pid=part_id_for(ctx,b,d)
+    if d['parts']:
+        box=l.box();box.label(text=f"장착 파츠 {len(d['parts'])}개")
+        for key,p in d['parts'].items():box.operator('ck.pick_part',text=p['label'],depress=key==pid).part=key
+        if pid:
+            row=box.row(align=True);row.operator('ck.capture_offset',text='보정 저장');row.operator('ck.replace_part',text='교체');row.operator('ck.remove_part',text='삭제')
+    sub=fold(l,s,'advanced','소켓·굴곡 상세 설정')
+    if sub:
+        sub.operator('ck.attach',text='선택 정점으로 연결').selected_socket=True
+        draw_advanced_parts(sub,s,b,d,pid)
+
+def draw_library(l,s):
+    l.prop(s,'kit_name');box=l.box();box.label(text='저장 / 불러오기',icon='FILE_FOLDER');box.operator('ck.save_kit',text='마스터 저장');box.operator('ck.save_kit',text='캐릭터 저장').character=True;box.operator('ck.load_kit',text='불러오기');box.operator('ck.load_kit',text='중립 상태로 불러오기').reset=True
+    box=l.box();box.label(text='최종 메시',icon='MESH_DATA');box.operator('ck.validate',text='데이터 검사');box.operator('ck.bake',text='독립 메시 생성')
+    sub=fold(l,s,'ui_library','경로·프리셋')
+    if sub:sub.prop(s,'library');sub.operator('ck.open_library');sub.operator('ck.save_preset');sub.operator('ck.load_preset')
+
+class CK_PT_main(Panel):
+    bl_label='Character Kit 0.2.0'; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
+    def draw(self,ctx):
+        l=self.layout;s=ctx.scene.ck
+        if s.wizard_index>=0:draw_wizard(l,s);return
+        if PAINT:
+            l.label(text='영향 영역 페인트 중',icon='BRUSH_DATA');l.operator('ck.finish_paint',text='페인트 종료 · 적용',icon='CHECKMARK');return
+        try:b=body_for(ctx)
+        except (RuntimeError,ReferenceError):b=None
+        if not b:
+            l.label(text='베이스 메시를 선택하세요.',icon='MESH_DATA');l.operator('ck.register_model',text='복제하여 등록',icon='ADD');l.operator('ck.load_kit',text='마스터 불러오기',icon='FILE_FOLDER')
+            sub=fold(l,s,'ui_registration','등록 옵션')
+            if sub:sub.prop(s,'hide_source');sub.prop(s,'library')
+            status_box(l,s);return
+        try:d=meta(b)
+        except Exception:l.label(text='마스터 설정 손상',icon='ERROR');return
+        l.label(text=f"{b.name} · 점 {len(d['controls'])} / 파츠 {len(d['parts'])}")
+        l.prop(s,'section',expand=True)
+        if s.section=='SETUP':
+            if ctx.object and ctx.object.type=='MESH' and META not in ctx.object and OWNER not in ctx.object:l.operator('ck.register_model',text='선택 모델 새로 등록',icon='ADD')
+            draw_setup(l,s,b,d)
+        elif s.section=='MORPH':draw_morph(l,s,b,d,ctx)
+        elif s.section=='PARTS':draw_parts(l,s,b,d,ctx)
+        else:draw_library(l,s)
+        status_box(l,s)
+
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_filter_controls,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+
+def register():
+    for cls in CLASSES: bpy.utils.register_class(cls)
+    bpy.types.Scene.ck=PointerProperty(type=CK_Settings)
+    for handler in (bpy.app.handlers.load_post,bpy.app.handlers.undo_post,bpy.app.handlers.redo_post):
+        if clear_cache not in handler: handler.append(clear_cache)
+    if not bpy.app.timers.is_registered(timer): bpy.app.timers.register(timer,first_interval=.2,persistent=True)
+
+def unregister():
+    global PAINT
+    for scene in bpy.data.scenes:
+        if hasattr(scene,'ck') and scene.ck.wizard_index>=0:
+            marker=scene.ck.wizard_marker
+            if marker and marker.get(WIZ_MARK):bpy.data.objects.remove(marker,do_unlink=True)
+            scene.ck.wizard_marker=None;scene.ck.wizard_index=-1;scene.ck.wizard_owner=None;scene.ck.live=scene.ck.wizard_saved_live
+    if PAINT:
+        try: finish_paint(bpy.context)
+        except Exception: PAINT=None
+    if bpy.app.timers.is_registered(timer): bpy.app.timers.unregister(timer)
+    for handler in (bpy.app.handlers.load_post,bpy.app.handlers.undo_post,bpy.app.handlers.redo_post):
+        if clear_cache in handler: handler.remove(clear_cache)
+    invalidate()
+    if hasattr(bpy.types.Scene,'ck'): del bpy.types.Scene.ck
+    for cls in reversed(CLASSES): bpy.utils.unregister_class(cls)

@@ -1,5 +1,12 @@
 # Changelog
 
+## Character Kit 0.2.0
+
+- Publish the complete add-on in a dedicated source folder with Korean and English instructions, installable ZIP builder, and reproducible tests.
+- Guided landmark registration, independent face/body morphing, hierarchical sockets, surface fitting, local smoothing, shape key capture and library operations.
+- Consolidate release verification in a dedicated Blender 5.3.1 workflow; exclude temporary benchmarks, private assets and generated logs from the main branch.
+- Preserve existing footwear and hair tools and their historical changes.
+
 ## Unreleased
 
 - Consolidate the bilingual repository documentation and keep the existing per-tool guides and regression tests.

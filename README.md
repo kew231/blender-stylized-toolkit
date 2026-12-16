@@ -1,45 +1,43 @@
 # Blender Stylized Toolkit
 
-Small, local Python tools for stylized character production in Blender.
+Experimental, local-first Blender tools for stylized character production. No AI model, online API, or private project assets are required.
 
-**Status: experimental.** These tools reduce repetitive modeling tasks, but generated geometry and materials may require manual correction. Test on a copy of your project first.
-
-[한국어 안내](README.ko.md) · [Changes](CHANGELOG.md) · [Privacy and security](SECURITY.md)
+[한국어 안내](README.ko.md) · [Changelog](CHANGELOG.md) · [Security and privacy](SECURITY.md)
 
 ## Tools
 
 | Tool | Purpose | Guide |
 | --- | --- | --- |
-| Boot generator (detailed and plain) | Editable boot meshes, fit, sole, laces, panels and starter UVs | [Footwear](scripts/footwear/README.md) |
-| Hair strip generator | Tapered strips from open edge guides, optional closed back and UVs | [Hair geometry](scripts/hair_geometry/README.md) |
-| MToon hair materials | Set up VRM hair colors and assign materials to selected faces | [Hair materials](scripts/hair_materials/README.md) |
+| Character Kit 0.2.0 | Reusable character base meshes, guided morph controls, face/body shaping, attachment sockets and shape keys | [Character Kit](character-kit/README.md) |
+| Footwear 2.5 | Adjustable stylized boot geometry and starter UVs | [Footwear](scripts/footwear/README.md) |
+| Hair Strip 1.4 | Editable hair geometry from guide edges | [Hair geometry](scripts/hair_geometry/README.md) |
+| Hair MToon | Assign and configure VRM hair materials | [Hair materials](scripts/hair_materials/README.md) |
 
-## Getting started
+## Get started
 
-Open the relevant Python script in Blender's Scripting workspace and follow its guide. The detailed boot generator also supports legacy add-on installation in compatible Blender versions. Hair geometry uses selected guide edges in Edit Mode. The MToon material tool requires a compatible [VRM Add-on for Blender](https://vrm-addon-for-blender.info/).
+- Character Kit: run `python character-kit/build_zip.py` from the repository root, then install the generated ZIP in Blender via Preferences > Add-ons > Install from Disk. The sidebar is named Character Kit. [Download CI build](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/character-kit.yml) when a successful run is available.
+- Footwear and hair: follow each tool's guide. Back up your project before executing scripts.
+- MToon requires a compatible VRM Add-on for Blender. Existing material assignments are preserved by default.
 
-Original Korean UI labels are retained. No external AI service or model is bundled.
+## Repository
+
+```text
+character-kit/      Character Kit add-on, guides, build script and tests
+scripts/            Footwear, hair geometry and hair material tools
+tests/              Regression checks for the original tools
+viewer/             Offline geometry preview
+tools/              Source privacy checks
+.github/workflows/  Automated verification
+```
 
 ## Verification
 
-- Run `python -m unittest discover -s tests -v` from the repository root (Python 3.10+).
-- [Blender runtime CI](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml) runs headless Blender 5.3.1 geometry checks. Successful runs include downloadable sample meshes, orthographic previews and an offline topology viewer.
-- Results are numerical/runtime checks, not certification of visual quality, VRM export, or compatibility with every Blender release.
+Run `python -m unittest discover -s tests -v` for the original tools. Character Kit requires NumPy for standalone tests; see [its testing guide](character-kit/TESTING.md).
 
-## Project layout
+[Character Kit CI](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/character-kit.yml) · [Geometry CI and sample viewer](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)
 
-```text
-scripts/footwear/       Boot modeling tools
-scripts/hair_geometry/  Hair strip modeling
-scripts/hair_materials/ Hair materials
-tests/                  Regression tests for the tools
-viewer/                 Offline mesh preview
-tools/                  Source-only privacy checks
-.github/workflows/      Automated verification
-```
+The tools are experimental. Blender 5.3.1 is the primary runtime target; individual scripts may support earlier versions. Numerical tests are not a guarantee of artistic quality, collision-free geometry, or compatibility with every Blender release. Test copies before production use.
 
-## Contributing and licensing
+## License
 
-Bug reports and improvements are welcome; include the Blender version and reproduction steps. Use non-confidential sample geometry only. Run `python tools/privacy_check.py --local-details` before committing. Do not commit game assets, personal information, original character art or credentials.
-
-GPL-3.0-or-later; see [LICENSE](LICENSE). External Blender and VRM software retain their own licenses.
+GPL-3.0-or-later; see [LICENSE](LICENSE). Original art, personal assets, credentials and generated binaries are excluded from the tracked source. Independent project, not an official Blender or OpenAI product.

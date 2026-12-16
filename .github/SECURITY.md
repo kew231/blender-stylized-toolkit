@@ -1,5 +1,7 @@
 # Security and privacy policy
 
+[한국어](SECURITY.ko.md)
+
 This is a public, source-only toolkit. Never publish private project assets, personal contact details, local home paths, credentials, API keys, or screenshots/logs containing account information.
 
 ## Report a security issue

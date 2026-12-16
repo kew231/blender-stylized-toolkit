@@ -2,7 +2,7 @@
 
 Experimental, local-first Blender tools for stylized character production. No AI model, online API, or private project assets are required.
 
-[한국어 안내](README.ko.md) · [Changelog](CHANGELOG.md) · [Security and privacy](SECURITY.md)
+[한국어 안내](README.ko.md) · [Changelog](CHANGELOG.md) · [Security and privacy](.github/SECURITY.md)
 
 ## Tools
 
@@ -21,6 +21,8 @@ Experimental, local-first Blender tools for stylized character production. No AI
 
 ## Repository
 
+Each tool has English (`README.md`) and Korean (`README.ko.md`) documentation. These guides share the same maintained source code; Blender UI labels may still be in the original language.
+
 ```text
 character-kit/      Character Kit add-on, guides, build script and tests
 scripts/            Footwear, hair geometry and hair material tools
@@ -31,6 +33,8 @@ tools/              Source privacy checks
 ```
 
 ## Verification
+
+[Tests](tests/README.md) · [Offline viewer](viewer/README.md) · [Privacy tools](tools/README.md)
 
 Run `python -m unittest discover -s tests -v` for the original tools. Character Kit requires NumPy for standalone tests; see [its testing guide](character-kit/TESTING.md).
 

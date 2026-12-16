@@ -1,4 +1,6 @@
-# Hair material tools / 머리카락 재질 도구
+# Hair material tools
+
+[한국어](README.ko.md)
 
 [VTuber_Hair_MToon.py](VTuber_Hair_MToon.py) is an experimental VRM MToon material helper for existing hair meshes. It does not generate hair geometry or use an AI model.
 
@@ -9,7 +11,5 @@ Requirements: Blender 5.x target and a compatible [VRM Add-on for Blender](https
 - Adjust HEX color constants to customize the look. Subsequent setup runs preserve face assignments when toolkit slots already exist.
 
 Blender/VRM runtime and export compatibility remain unverified. This utility is intended as a convenience helper, not a replacement for manual material setup.
-
-기존 머리카락 메시에 재질을 설정하는 실험적 편의 도구입니다. 머리카락 모델링 자체를 자동으로 수행하지 않습니다. 복사본에서 먼저 테스트하세요.
 
 [Back to toolkit](../../README.md)

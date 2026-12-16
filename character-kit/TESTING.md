@@ -1,5 +1,7 @@
 # Testing
 
+[한국어](TESTING.ko.md) · [Usage](README.md)
+
 Run from `character-kit/`.
 
 ```sh

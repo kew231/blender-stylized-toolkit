@@ -8,5 +8,6 @@ output = root / "Character_Kit_0.2.0.zip"
 with ZipFile(output, "w", ZIP_DEFLATED) as archive:
     for path in sorted(package.glob("*.py")):
         archive.write(path, path.relative_to(root).as_posix())
+    archive.write(root / "README.md", "character_kit/README_EN.md")
     archive.write(root / "README.ko.md", "character_kit/README_KO.md")
 print(output)

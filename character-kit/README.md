@@ -1,22 +1,37 @@
 # Character Kit | Morph Rig v0.2.0
 
-An experimental, local-first Blender add-on for reusing custom stylized character base meshes. It does not generate models from AI or require an online API.
+[한국어 사용법](README.ko.md) · [Testing](TESTING.md) · [Toolkit](../README.md)
 
-[한국어 사용법](README.ko.md)
-
-## Features
-- Guided landmark registration, central and paired controls, regional visibility and weight painting.
-- Hierarchical attachment sockets and surface-bound parts; independent eye and body-volume controls.
-- Local displacement smoothing, optional smooth shading and non-destructive subdivision preview.
-- Shape key capture, reusable master/character libraries and independent mesh output.
+An experimental, local-first Blender add-on for reusing custom stylized character base meshes. No AI model or online API is required. The primary tested target is Blender 5.3.1 on Linux. Back up existing .blend files and master libraries before updating.
 
 ## Install
-From this directory run `python build_zip.py`; install the generated ZIP through Blender Preferences > Add-ons > Install from Disk, then enable Character Kit. Open the sidebar with N. Select a single mesh in Object Mode and register a duplicate. Existing projects should be backed up first.
 
-The verified target is Blender 5.3.1 on Linux. Windows manual UI interaction, all extreme deformations, multi-object master registration and clothing collision are not guaranteed. Recommendations are geometry-based; anatomy landmarks may need adjustment. Keep base topology fixed after registration.
+From this directory, run `python build_zip.py` (or `python character-kit/build_zip.py` from the repository root). Install the generated ZIP via Blender Edit > Preferences > Add-ons > Install from Disk. Disable/remove older versions and restart Blender before updating. Enable Character Kit and open the 3D View sidebar with N. Current add-on labels are primarily Korean; the Korean names below help locate the controls.
 
-## Development
-Source lives in `character_kit/`. Pure Python tests require NumPy. Run `python -m unittest discover -s character_kit/tests -q`. See [TESTING.md](TESTING.md) for full add-on integration commands.
+## Workflow
 
-## License and privacy
-This folder is intended for the existing toolkit's GPL-3.0-or-later source distribution. See the repository root LICENSE. No private character models, original artwork, project assets, credentials, generated logs or Blender binaries are included. Independent experimental project; not an official Blender or OpenAI product.
+1. In Object Mode select a single base mesh and choose **Duplicate and Register (복제하여 등록)**. This creates a master separate from the original. Hair, eyes and rigging need not be present.
+2. In **Setup (등록)** start the registration wizard. Move the suggested marker with G, confirm and advance. Paired regions can be registered on both sides; the chin, nose and mouth center use single central controls. Ending the wizard keeps confirmed points.
+3. In **Morph (변형)** choose a working region, select a handle and use G for movement, S for scale, R for rotation where the handle type permits. Edit influence weights with the brush. Full reset requires confirmation.
+4. Expand Surface Smoothing, Shape Keys, Display/Search or Advanced settings only when needed.
+5. In **Parts (파츠)** select an independent mesh and attach it. For eye mode, select 6–24 eye-socket vertices on the master in Edit Mode, then attach the eye to selected vertices. This is not automatic anatomical recognition.
+6. In **Library/Output (보관/출력)** save a master or character, load it, or create an independent mesh. Expand paths/presets for storage location and preset management.
+
+## Smoothing
+
+Local smoothing defaults to strength 0.65 and six iterations. Existing masters keep their previous settings. Shade Smooth and Subdivision preview are separate functions. Preview subdivision is non-destructive; do not apply topology-changing modifiers after registration. Excessive movement may be rejected by the quality guard. Reduce the movement and refresh.
+
+## Recovery
+
+- Ending the wizard keeps confirmed points, even if its temporary marker is missing.
+- Identical failed live-update states are not repeatedly evaluated. Move a handle or use Refresh to retry.
+- Failed preset application is designed to restore previous matrices and part offsets.
+- Read the status message; use Refresh, End Registration or Finish Paint when appropriate.
+
+## Testing and limitations
+
+Pure Python regression tests need NumPy. Run `python -m unittest discover -s character_kit/tests -q` from this directory. The repository source includes `character_kit/RUN_BLENDER_TESTS.bat` for seven integration checks on Windows; the small installation ZIP does not include test scripts. See [testing instructions](TESTING.md).
+
+Geometry-based landmark recommendations require manual confirmation. Keep the master topology fixed after registration. Windows manual UI interaction, extreme deformation, multi-object master registration, clothing collision, and artistic quality are not guaranteed.
+
+GPL-3.0-or-later; see [LICENSE](../LICENSE). No private character models, artwork, project assets, credentials, generated logs or Blender binaries are included.

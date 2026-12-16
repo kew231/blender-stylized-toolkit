@@ -1,4 +1,6 @@
-# Footwear tools / 신발 모델링 도구
+# Footwear tools
+
+[한국어](README.ko.md)
 
 Experimental workflow helpers for generating editable stylized boot meshes. These are not finished footwear assets; check fit, topology and UVs manually.
 
@@ -9,9 +11,9 @@ Experimental workflow helpers for generating editable stylized boot meshes. Thes
 
 Open the desired script in Blender's Text Editor, save a backup of your project, enter Object Mode, position the 3D cursor and run the script. Headless Blender runtime status is available under GitHub Actions. Visual quality still requires inspection.
 
-반복 모델링 작업을 줄이기 위한 테스트 단계의 편의 도구입니다. 블렌더 텍스트 편집기에서 실행하며 결과물의 형태, UV, 토폴로지는 직접 확인하고 보정해야 합니다.
-
 [Back to toolkit](../../README.md)
+
+The detailed add-on's original sidebar label is Korean: **원화 부츠**.
 
 ## v2.4 shape update
 

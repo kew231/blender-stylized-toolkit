@@ -1,5 +1,7 @@
 # Changelog
 
+[한국어](CHANGELOG.ko.md)
+
 ## Character Kit 0.2.0
 
 - Publish the complete add-on in a dedicated source folder with Korean and English instructions, installable ZIP builder, and reproducible tests.
@@ -8,6 +10,8 @@
 - Preserve existing footwear and hair tools and their historical changes.
 
 ## Unreleased
+
+- Provide paired English and Korean guides across the toolkit and bundle both languages in the Character Kit install ZIP.
 
 - Consolidate the bilingual repository documentation and keep the existing per-tool guides and regression tests.
 

@@ -2,16 +2,16 @@
 
 블렌더 캐릭터 제작의 반복 작업을 줄이는 실험적 로컬 도구 모음입니다. 외부 AI 모델이나 유료 API를 사용하지 않습니다.
 
-[English](README.md) · [변경 기록](CHANGELOG.md) · [보안 및 개인정보](SECURITY.md)
+[English](README.md) · [변경 기록](CHANGELOG.ko.md) · [보안 및 개인정보](.github/SECURITY.ko.md)
 
 ## 도구
 
 | 도구 | 주요 기능 | 사용법 |
 | --- | --- | --- |
 | Character Kit 0.2.0 | 마스터 캐릭터, 얼굴·몸체 변형, 등록 마법사, 소켓, 쉐이프키 | [한글 안내](character-kit/README.ko.md) |
-| Footwear 2.5 | 부츠 형상 및 기본 UV 생성 | [신발 도구](scripts/footwear/README.md) |
-| Hair Strip 1.4 | 가이드 엣지 기반 머리카락 메시 | [머리카락 형상](scripts/hair_geometry/README.md) |
-| Hair MToon | VRM 머리카락 재질 보조 | [머리카락 재질](scripts/hair_materials/README.md) |
+| Footwear 2.5 | 부츠 형상 및 기본 UV 생성 | [신발 도구](scripts/footwear/README.ko.md) |
+| Hair Strip 1.4 | 가이드 엣지 기반 머리카락 메시 | [머리카락 형상](scripts/hair_geometry/README.ko.md) |
+| Hair MToon | VRM 머리카락 재질 보조 | [머리카락 재질](scripts/hair_materials/README.ko.md) |
 
 ## 설치 및 실행
 
@@ -20,6 +20,8 @@ Character Kit은 저장소 루트에서 `python character-kit/build_zip.py`를 �
 나머지 도구는 각 폴더의 실행 안내를 참고하세요. MToon 도구에는 호환되는 VRM 애드온이 필요합니다. 실행 전 작업 파일을 백업하세요.
 
 ## 저장소 구조
+
+각 도구에는 영문(README.md)과 한글(README.ko.md) 안내가 있습니다. 실행 소스는 하나로 관리하며, Blender 내부 UI는 기존 언어를 유지합니다.
 
 ```text
 character-kit/      캐릭터 애드온 및 독립 테스트
@@ -32,7 +34,9 @@ tools/              소스 개인정보 검사
 
 ## 검증 및 제한
 
-[Character Kit 검증 안내](character-kit/TESTING.md) · [기존 도구 및 모델 뷰어](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)
+[기존 테스트](tests/README.ko.md) · [오프라인 뷰어](viewer/README.ko.md) · [개인정보 보호 도구](tools/README.ko.md)
+
+[Character Kit 검증 안내](character-kit/TESTING.ko.md) · [기존 도구 및 모델 뷰어](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)
 
 Blender 5.3.1을 주요 검증 대상으로 합니다. 실험적 도구이므로 모든 모델과 운영체제에서의 동작, 완성된 시각 품질, 관통 방지까지 보장하지 않습니다.
 

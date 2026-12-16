@@ -1,12 +1,16 @@
 # Character Kit 0.2.0 — 간단한 사용법
 
+[English](README.md) · [검증 안내](TESTING.ko.md) · [도구 모음](../README.ko.md)
+
 Blender 5.3.1 대상. 이전 데이터 스키마 유지. 업데이트 전 작업 `.blend` 및 마스터 라이브러리를 백업하세요.
 
 ## 설치
+이 폴더에서 `python build_zip.py`를 실행하거나 저장소 루트에서 `python character-kit/build_zip.py`를 실행해 설치 ZIP을 생성합니다.
+
 기존 버전 비활성화/제거 → Blender 재시작 → Edit > Preferences > Add-ons > Install from Disk에서 ZIP 설치 → 활성화 → 3D View에서 N > Character Kit.
 
 ## 작업 순서
-1. 베이스 메시를 Object Mode에서 선택하고 **복제하여 등록**. 원본과 분리된 마스터가 생깁니다.
+1. 베이스 메시를 Object Mode에서 선택하고 **복제하여 등록**. 원본과 분리된 마스터가 생깁니다. 머리카락, 안구, 리깅은 처음부터 없어도 됩니다.
 2. **등록** 탭의 등록 마법사 시작. 추천점이 나오면 G로 이동한 뒤 확정·다음. 양쪽 부위는 좌우 함께 등록을 켤 수 있습니다. 턱·코·입 중앙은 단일점입니다. 종료하면 확정한 점만 유지됩니다.
 3. **변형** 탭의 작업 부위를 선택. 조작점을 클릭하고 G 이동, S 크기, R 회전(조작점 유형별). 영향 브러시로 웨이트 수정. 전체 초기화는 확인 후 실행합니다.
 4. 표면 스무딩, 쉐이프키, 표시·검색, 고급 설정은 필요한 경우 펼칩니다.
@@ -23,4 +27,7 @@ Blender 5.3.1 대상. 이전 데이터 스키마 유지. 업데이트 전 작업
 - 오류 표시가 뜨면 상태 문구를 확인하고, 갱신·등록 종료·페인트 종료를 활용하세요.
 
 ## 별도 통합 테스트
-ZIP을 별도 폴더에 압축 해제한 후 `character_kit/RUN_BLENDER_TESTS.bat` 실행(Windows). 설치된 blender.exe를 찾거나 경로를 입력합니다. 사용자 프로젝트를 열거나 덮어쓰지 않고 매번 factory startup의 백그라운드 Blender에서 검사합니다. 종료 시 로그가 메모장으로 열립니다. `tests/`에는 순수 Python 및 실제 Blender 통합 검증 스크립트가 포함되어 있습니다.
+저장소 전체 소스를 내려받은 후 이 폴더의 `character_kit/RUN_BLENDER_TESTS.bat` 실행(Windows). 설치 전용 ZIP에는 테스트가 포함되지 않습니다. 설치된 blender.exe를 찾거나 경로를 입력합니다. 사용자 프로젝트를 열거나 덮어쓰지 않고 매번 factory startup의 백그라운드 Blender에서 검사합니다. 종료 시 로그가 메모장으로 열립니다. `tests/`에는 순수 Python 및 실제 Blender 통합 검증 스크립트가 포함되어 있습니다.
+
+## 제한 및 라이선스
+Linux Blender 5.3.1을 주요 검증 대상으로 합니다. Windows 수동 UI 조작, 극단적인 변형, 여러 오브젝트의 마스터 등록, 의상 충돌 및 시각 품질을 보장하지 않습니다. 추천 위치는 기하학 기반이므로 직접 확인하세요. GPL-3.0-or-later([라이선스](../LICENSE)). 개인 모델, 원본 자료, 인증정보, 생성 로그와 Blender 실행 파일은 포함하지 않습니다.

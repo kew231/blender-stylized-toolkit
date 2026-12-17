@@ -94,7 +94,7 @@ def measured_leg_center(a,p,k,an,mask):
     def basis(u):
         u=np.asarray(u);g=u*(1-u)
         return np.column_stack((g,g*(2*u-1),g*(2*u-1)**2))
-    M=basis(samples);coeff=np.linalg.solve(M.T@M+.025*np.eye(3),M.T@np.asarray(offset))
+    M=basis(samples);coeff=np.linalg.solve(M.T @ M+.025*np.eye(3),M.T @ np.asarray(offset))
     correction=basis(np.clip(t,0.,1.))@coeff
     correction=np.clip(correction,-.055*length,.055*length)
     return prior+correction

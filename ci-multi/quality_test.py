@@ -173,6 +173,19 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                         for k,f in metrics['reference']['channel_factors'].items():assert metrics['channel_factors'][k]>=f-1e-9
                     key.value=1.;ck.evaluate(b,ctx,True,False);np.testing.assert_allclose(ck.get_cache(b)['visible'],x,atol=1e-7,rtol=0)
                     key.value=0.;ck.evaluate(b,ctx,True,False);np.testing.assert_array_equal(ck.basis(b),a)
+                    # Independent direct-field render is explicitly diagnostic:
+                    # it may be rejected by the solver; never write it as a key.
+                    if preset=='STOCKY':
+                        from character_kit import large_body_field
+                        plan=ck.large_body_quality.prepare(a,c['d']['controls'],c['d']['plane'],c['weights'],ck.weight_graph(c,True))[1]
+                        values=np.array([params.get(n,0.) for n in ck.large_body.NAMES])/100.
+                        fixed=ck.detail_fixed(c)
+                        raw=large_body_field.deform(a,plan,values,fixed,c['seam_batches'])
+                        assert np.isfinite(raw).all()
+                        metrics['direct_field_raw_sample_contacts']=[len(ck.overlap_query(c,True)(a+(raw-a)*u)) for u in ck.large_body_quality.SAMPLES]
+                        for view in ('front','side','rear'):
+                            render(raw,faces,name+'_diagnostic_raw_anatomical_'+view,head,front,full=True,view=view)
+                        render(raw,faces,name+'_diagnostic_raw_anatomical_front_wire',head,front,full=True,view='front',wire=True)
                     row['large_body'][preset]=metrics
                     render(x,faces,name+'_large_'+preset,head,front,full=True)
                     for view in ('front','side','rear'):

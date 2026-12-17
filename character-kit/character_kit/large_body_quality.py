@@ -650,10 +650,17 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                                       'chosen':best is not old_best,
                                       'metrics':None if candidate is None else candidate[1]})
         if large_body_field.large_body_profiles.soft_mass_request(values*f2):
-            for chord in (False,True):
-                raw=large_body_field.deform(a,new,values*f2,protect,seams,balanced=True,chord=chord)
-                method='anatomical_balanced_chord' if chord else 'anatomical_balanced'
-                candidate=attempt(raw,f2,method)
+            for mode in ('balanced','chord','directional','clearance','clearance_polished'):
+                # Independent generation alternatives. The conservative
+                # field reuses the verified support scheme, not its old mesh.
+                if mode.startswith('clearance'):
+                    raw=large_body_field.compatibility_balanced(a,new,values*f2,protect,seams,arm_mode=1)
+                else:
+                    raw=large_body_field.deform(a,new,values*f2,protect,seams,balanced=True,chord=mode=='chord',directional=mode=='directional')
+                method={'balanced':'anatomical_balanced','chord':'anatomical_balanced_chord',
+                        'directional':'anatomical_balanced_directional','clearance':'clearance_balanced_axial',
+                        'clearance_polished':'clearance_balanced_axial_polished'}[mode]
+                candidate=attempt(raw,f2,method,polish=mode=='clearance_polished')
                 old_best=best;best=choose_balanced(best,candidate,active)
                 structural_trials.append({'method':method,'passed':candidate is not None,
                                           'chosen':best is not old_best,

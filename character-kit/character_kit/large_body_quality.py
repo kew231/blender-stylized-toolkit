@@ -1028,14 +1028,16 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                         yield 'surface',target,[]
                         if winner is None and weight==.85 and not dense:
                             chain='legs' if region=='knee' else 'arms'
-                            fitted,coef=large_body_integrity.constrained_restore(
-                                a,seed,new,integrity_specs,protect,seams,chain,strain_specs,poses,
-                                front=front,pose_tol=.01,target=target,reverse_tol=.01,strain_tol=(.02,.02))
-                            yield 'constrained',fitted,coef
+                            for objective in (4.,0.):
+                                fitted,coef=large_body_integrity.constrained_restore(
+                                    a,seed,new,integrity_specs,protect,seams,chain,strain_specs,poses,
+                                    front=front,pose_tol=.01,target=target,reverse_tol=.01,strain_tol=(.02,.02),pose_objective=objective)
+                                yield 'objective' if objective else 'constrained',fitted,coef
+                                if winner is not None:break
                     for kind,proposal,coef in proposals():
                         for amount in (1.,.75,.50,.30):
                             x=(seed+(proposal-seed)*amount).astype(np.float32).astype(float)
-                            method='surface_redistribute_'+region+('_constrained' if kind=='constrained' else '')
+                            method='surface_redistribute_'+region+('_'+kind if kind!='surface' else '')
                             if not valid(x):reject('strain');continue
                             mm=metrics(x,fit_target,f3,method)
                             if mm is None:reject('target');continue

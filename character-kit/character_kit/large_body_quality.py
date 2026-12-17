@@ -435,7 +435,7 @@ def choose(baseline,candidate,active,joint_guard=True):
     if b['normalized_roughness']<a['normalized_roughness']*.995:return candidate
     return baseline
 
-def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_query=None,front=0):
+def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_query=None,front=0,allow_clearance_pose=True):
     a=np.asarray(base,float);values=np.asarray(values,float);fixed=np.asarray(protect)>1e-8
     active=np.abs(values)>1e-8
     if not active.any():raise ValueError('neutral request')
@@ -553,7 +553,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     # masked by arm-to-torso leakage. Try the smallest explicit clearance
     # pose before reducing a requested compound body channel.
     clearance_requests={}
-    if (best is None or best[1]['factor']<.999) and values[5]>0 and values[1]>=0:
+    if allow_clearance_pose and (best is None or best[1]['factor']<.999) and values[5]>0 and values[1]>=0:
         raw=large_body_field.deform(a,new,values,protect,seams)
         for angle in (4.,6.,8.,10.,12.,16.):
             target=large_body_field.arm_clearance_pose(a,raw,new,protect,seams,angle)
@@ -690,7 +690,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     # alternatives and the verified field are separate starting conditions.
     pre_fit=best
     clearance_info=None
-    if clearance_requests:
+    if clearance_requests and pre_fit[1]['method'].startswith('arm_clearance_'):
         # The selected clearance angle is reported even if later local
         # refinement changes the method label.
         method=next(iter(clearance_requests))

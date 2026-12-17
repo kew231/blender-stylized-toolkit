@@ -307,6 +307,60 @@ def fullness_deficit(metrics):
     # An explicit soft-mass style objective, not a universal anatomical ideal.
     return sum(max(0.,.86-v)**2+max(0.,v-1.12)**2 for j in metrics.values() for v in j.values())
 
+def prominence_metrics(x,specs):
+    """Absolute two-band chord residual in normalized transverse widths.
+    Positive residuals are bulges, negative residuals notches. Unlike the
+    rest-relative strain metric, this also detects amplified source peaks.
+    """
+    out={}
+    for name,(axis1,axis2,bands) in specs.items():
+        spans=[];rest=[]
+        for b in bands:
+            if b is None:spans.append([np.nan,np.nan]);rest.append([np.nan,np.nan]);continue
+            ids,s=b;rest.append(s)
+            spans.append([np.ptp(np.percentile(x[ids]@axis,[5,95])) for axis in (axis1,axis2)])
+        spans=np.array(spans);rest=np.array(rest)
+        if np.isfinite(spans).sum()<14:continue
+        scale=np.nanmedian(rest,axis=0)
+        norm=spans/np.maximum(scale,1e-12)
+        res=norm[2:-2]-.5*(norm[:-4]+norm[4:])
+        if not np.isfinite(res).any():continue
+        out[name]=dict(peak_p95=float(np.nanpercentile(np.maximum(res,0.),95)),
+                       notch_p95=float(np.nanpercentile(np.maximum(-res,0.),95)),
+                       mean_scale=float(np.nanmean(spans/rest)))
+    return out
+
+def choose_balanced(baseline,candidate,active):
+    """Require lower absolute contour defects, without trading away safety,
+    mean limb expansion, or a disproportionate local geometry regression.
+    """
+    if candidate is None:return baseline
+    if baseline is None:return candidate
+    a,b=baseline[1],candidate[1]
+    fa=np.array([a['channel_factors'][k] for k in NAMES])[active]
+    fb=np.array([b['channel_factors'][k] for k in NAMES])[active]
+    if np.any(fb<fa-1e-9):return baseline
+    if b['normalized_roughness']>a['normalized_roughness']*1.12+1e-12:return baseline
+    if b['normalized_transition_p95']>a['normalized_transition_p95']*1.15+1e-12:return baseline
+    for field,keys,tol in (
+        ('joint_quality',('compression_p95','strain_p95','compression_p99'),.035),
+        ('joint_face_quality',('area_compression_p95','aspect_loss_p95'),.045),
+        ('chain_profile',('width_bend_p95','depth_bend_p95'),.05),
+        ('limb_contour',('bend_p95','step_p95'),.05)):
+        for name in a.get(field,{}):
+            if name not in b.get(field,{}):return baseline
+            if any(b[field][name][k]>a[field][name][k]+tol for k in keys):return baseline
+    old=a.get('prominence',{});new=b.get('prominence',{})
+    if not old or old.keys()!=new.keys():return baseline
+    for name in old:
+        u,v=old[name],new[name]
+        # The new profile may redistribute thickness, not quietly weaken it.
+        if v['mean_scale']<u['mean_scale']-.035:return baseline
+        if v['mean_scale']>u['mean_scale']+.08:return baseline
+        if any(v[k]>u[k]+.035 for k in ('peak_p95','notch_p95')):return baseline
+    score=lambda m:sum(v['peak_p95']+v['notch_p95'] for v in m.values())
+    return candidate if score(new)<.88*score(old) else baseline
+
 def choose_structural(baseline,candidate,active,mass=False):
     """Same safety checks, favor lower whole-chain directional discontinuity.
     Never accept a worse active channel or severe joint/face regression."""
@@ -435,7 +489,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             if ids.sum()<6:continue
             width=lambda y:float(np.percentile(y[ids,0],95)-np.percentile(y[ids,0],5))
             sections[name]={'base_mm':width(a)*1000,'target_mm':width(r)*1000,'actual_mm':width(x)*1000}
-        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)),chain_profile=chain_profile_metrics(x,chain_profiles),joint_fullness=joint_fullness_metrics(x,fullness))
+        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)),chain_profile=chain_profile_metrics(x,chain_profiles),joint_fullness=joint_fullness_metrics(x,fullness),prominence=prominence_metrics(x,chain_profiles))
     def accept(x,r,f,method):
         x=np.asarray(x,np.float32).astype(float)
         if not valid(x):return None
@@ -595,6 +649,15 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             structural_trials.append({'method':method,'passed':candidate is not None,
                                       'chosen':best is not old_best,
                                       'metrics':None if candidate is None else candidate[1]})
+        if large_body_field.large_body_profiles.soft_mass_request(values*f2):
+            for chord in (False,True):
+                raw=large_body_field.deform(a,new,values*f2,protect,seams,balanced=True,chord=chord)
+                method='anatomical_balanced_chord' if chord else 'anatomical_balanced'
+                candidate=attempt(raw,f2,method)
+                old_best=best;best=choose_balanced(best,candidate,active)
+                structural_trials.append({'method':method,'passed':candidate is not None,
+                                          'chosen':best is not old_best,
+                                          'metrics':None if candidate is None else candidate[1]})
         if np.array_equal(f2,f):break
     x,m=best
     ok,reason=audit(x,full_query)

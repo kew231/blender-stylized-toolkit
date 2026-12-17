@@ -1,7 +1,7 @@
 name: Character Kit multi-asset quality regression
 on:
   push:
-    branches: [release/character-kit-v0.9.0-rc]
+    branches: [release/character-kit-v0.10.0-rc]
     paths: ['ci-multi/**','character-kit/**','.github/workflows/character-kit-multi.yml']
 permissions:
   contents: read
@@ -44,6 +44,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Character-Kit-0.9.0-multi-model
+          name: Character-Kit-0.10.0-multi-model
           path: multi-results/
           if-no-files-found: error

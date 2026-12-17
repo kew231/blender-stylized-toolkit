@@ -20,6 +20,9 @@ RECIPES = (
  ('lid_lower_inner','아랫눈꺼풀 안쪽 보조','EYES',('EYE_IN',),('EYE_LOW',),True,1,False),
  ('lid_lower_outer','아랫눈꺼풀 바깥 보조','EYES',('EYE_LOW',),('EYE_OUT',),True,1,False),
  ('eye_brow','눈썹 아래 연결','EYES',('EYE_UP','ORBIT'),('BROW',),True,1,False),
+ ('eye_inner_brow','미간·눈 안쪽 연결','EYES',('EYE_IN',),('BROW_IN','BROW'),True,0,False),
+ ('eye_lower_cheek','눈 밑·광대 연결','EYES',('EYE_LOW',),('CHEEK',),True,0,False),
+ ('eye_outer_brow','눈꼬리·눈썹 연결','EYES',('EYE_OUT',),('BROW_OUT','BROW'),True,0,False),
  ('nose_upper','콧대 위쪽 보조','NOSE',('NOSE_ROOT',),('NOSE_BRIDGE',),False,0,False),
  ('nose_lower','콧대 아래쪽 보조','NOSE',('NOSE_BRIDGE',),('NOSE',),False,0,False),
  ('nose_side','코끝·콧볼 연결','NOSE',('NOSE',),('NOSE_WING',),True,1,False),
@@ -41,6 +44,9 @@ RECIPES = (
  ('calf_upper','종아리 상부 연결','LIMBS',('KNEE',),('CALF_VOLUME','ANKLE'),True,0,True),
  ('calf_lower','종아리 하부 연결','LIMBS',('CALF_VOLUME',),('ANKLE',),True,0,True),
  ('ankle_foot','발목·발 연결','LIMBS',('ANKLE',),('FOOT',),True,1,False),
+ ('chest_waist','가슴 아래·허리','TORSO',('CHEST_VOLUME',),('WAIST',),True,0,True),
+ ('pelvis_glute','골반·둔부','TORSO',('HIP_SIDE','PELVIS_VOLUME'),('GLUTE',),True,0,False),
+ ('abdomen_pelvis','하복부 연결','TORSO',('ABDOMEN','WAIST'),('PELVIS_VOLUME',),False,0,False),
 )
 # Interior facial patches: unlike edge midpoints, these use three anatomical
 # anchors and a constrained surface search. Coefficients sum to one.
@@ -67,6 +73,7 @@ CHEEK_DETAIL={'cheek_mouth','cheek_eye','temple','lower_cheek','cheek_front','ch
 def scope_allows(scope,key,group):
     if scope=='FACE':return group in FACE_GROUPS
     if scope=='BODY':return group not in FACE_GROUPS
+    if scope in {'EYES','TORSO','LIMBS'}:return group==scope
     if scope=='CONTOUR':return group=='FACE'
     if scope=='JAW_DETAIL':return key in JAW_DETAIL
     if scope=='CHEEK_DETAIL':return key in CHEEK_DETAIL

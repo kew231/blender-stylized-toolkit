@@ -121,6 +121,16 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                 assert abs(row['proportion']['height_after']-row['proportion']['height_before']-row['proportion']['expected_height_delta'])<.0001
                 render(a,faces,name+'_body_original',head,front,full=True);render(x,faces,name+'_body_length',head,front,full=True)
             except Exception as ex:row['proportion']={'error':repr(ex)}
+        if not head:
+            row['body_detail']={}
+            for region in ('TORSO','UPPER_ARM','FOREARM','THIGH','CALF'):
+                try:
+                    assert bpy.ops.ck.body_detail_shape('EXEC_DEFAULT',name='Detail_'+region,region=region,amount=10)=={'FINISHED'}
+                    x=ck.key_coords(b.data.shape_keys.key_blocks['Detail_'+region]);c=ck.get_cache(b)
+                    assert np.isfinite(x).all() and not ck.overlap_query(c,True)(x)
+                    row['body_detail'][region]=c['body_detail_metrics']
+                    render(x,faces,name+'_detail_'+region,head,front,full=True)
+                except Exception as ex:row['body_detail'][region]={'error':repr(ex)}
         # Public eye meshes: heuristic rim candidates only; no hand-annotated eyelid ground truth.
         row['eyes']=[]
         for eye_name,ep,ef in eye_fixtures:
@@ -158,6 +168,13 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                 for k,h in c['handles'].items():ck.set_local(h,b,orig[k])
                 ctx.view_layer.update();ck.evaluate(b,ctx,True,False)
             except Exception as ex:row['eye_test_error']=repr(ex)
+        try:
+            assert bpy.ops.ck.eye_detail_shape('EXEC_DEFAULT',name='EyeDetail',width=5,upper=10,lower=3,tilt=2)=={'FINISHED'}
+            c=ck.get_cache(b);x=ck.key_coords(b.data.shape_keys.key_blocks['EyeDetail'])
+            assert not ck.overlap_query(c,True)(x)
+            row['eye_detail']=c['eye_detail_metrics']
+            render(x,faces,name+'_eye_detail',head,front,eye_geometry=[(ep,ef) for _,ep,ef in eye_fixtures])
+        except Exception as ex:row['eye_detail']={'error':repr(ex)}
         # Independent full BVH equivalence and warm local query timings.
         c=ck.get_cache(b);local=ck.overlap_query(c);full=ck.overlap_query(c,True)
         candidates=[a+(raw-a)*f for f in (.71,.83,.97,1.08)]
@@ -169,6 +186,7 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
             times.append([m1,m2])
         row['overlap_ms']={'local':float(np.median(np.array(times)[:,0])),'full':float(np.median(np.array(times)[:,1])),'equivalent':True}
         row['pass']=row['max_morph_mm']>.1 and len(row['profiles'])==3 and all('error' not in p for p in row['profiles'].values()) and (head or 'error' not in row.get('proportion',{'error':'missing'})) and len(row['eyes'])==2 and all('pid' in e for e in row['eyes']) and 'eye_test_error' not in row and 'error' not in row.get('silhouette',{'error':'missing'})
+        row['pass']=row['pass'] and 'error' not in row['eye_detail'] and (head or all('error' not in v for v in row['body_detail'].values()))
         if not row['pass']:row['error']='one or more required acceptance gates failed; see component results'
     except Exception as ex:
         row['pass']=False;row['error']=repr(ex);traceback.print_exc()

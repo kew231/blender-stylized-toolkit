@@ -39,3 +39,30 @@ def soft_mass_request(values):
     """
     v=np.asarray(values,float)
     return bool(v[2]>=.15 and v[3]>=.10 and (v[5]>=.15 or v[6]>=.15) and np.min(v[7:11])<=-.10)
+
+def balanced_gain(a,t,mask,axes,amount):
+    """Redistribute added thickness from broad bulges toward narrow sections.
+    Directional measurements are combined using the geometric mean. The
+    source is untouched at zero request. Preserve mean requested added radius
+    over the sampled sections before the final interpolation and end fade.
+    """
+    pos,rad=sample_sections(a,t,mask,axes)
+    if amount<=0 or len(rad)<7:return np.ones(len(a))
+    # Broad local-linear trend avoids flattening the normal endpoint taper.
+    distance=pos[:,None]-pos[None,:]
+    w=np.exp(-.5*(distance/.14)**2)
+    sw=w.sum(axis=1);sx=(w*distance).sum(axis=1);sxx=(w*distance**2).sum(axis=1)
+    sy=w @ rad;sxy=(w*distance) @ rad
+    trend=(sxx*sy-sx*sxy)/np.maximum(sw*sxx-sx*sx,1e-15)
+    reference=float(np.percentile(rad,60))
+    desired=.30*rad+.70*reference+2.2*(trend-rad)
+    target=rad.sum()
+    lo=.42*rad;hi=1.85*rad
+    left=-2*reference;right=2*reference
+    for _ in range(32):
+        mid=.5*(left+right)
+        if np.clip(desired+mid,lo,hi).sum()<target:left=mid
+        else:right=mid
+    gain=np.clip(desired+.5*(left+right),lo,hi)/rad
+    tt=np.clip(np.asarray(t,float),pos[0],pos[-1]);w=np.exp(-.5*((tt[:,None]-pos[None,:])/.055)**2)
+    return (w @ gain)/np.maximum(w.sum(axis=1),1e-15)

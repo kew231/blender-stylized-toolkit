@@ -274,7 +274,40 @@ def chain_profile_metrics(x,specs):
                        'depth_bend_p95':float(np.nanpercentile(second[:,1],95))}
     return out
 
-def choose_structural(baseline,candidate,active):
+def joint_fullness_specs(base,plan):
+    """Three fixed source bands at and around each joint. Compare actual
+    absolute cross-section ratios, not only deformation relative to rest."""
+    a=np.asarray(base,float);out={}
+    def add(name,p,j,q,mask,axis):
+        l=np.linalg.norm(j-p);m=np.linalg.norm(q-j)
+        if min(l,m)<1e-8:return
+        axis=axis/max(np.linalg.norm(axis),1e-12)
+        front=np.array([0.,1.,0.]);front-=axis*np.dot(front,axis)
+        n=np.linalg.norm(front)
+        if n<1e-8:return
+        front/=n;other=np.cross(axis,front)
+        path=(a-j)@axis;span=min(l,m)
+        bands=[np.flatnonzero((np.abs(path-c*span)<.07*span)&(mask>.75)) for c in (-.27,0.,.27)]
+        if min(map(len,bands))>=8:out[name]=(other,front,bands)
+    for i,(p,j,q,mask) in enumerate(plan['legs']):
+        add('knee_'+str(i),p,j,q,mask,np.array([0.,0.,-1.]))
+    for i,(p,j,q,mask) in enumerate(plan['arms']):
+        add('elbow_'+str(i),p,j,q,mask,q-p)
+    return out
+
+def joint_fullness_metrics(x,specs):
+    out={}
+    for name,(u,v,bands) in specs.items():
+        widths=np.array([[np.ptp(np.percentile(x[ids]@ax,[5,95])) for ax in (u,v)] for ids in bands])
+        ratios=widths[1]/np.maximum(np.sqrt(widths[0]*widths[2]),1e-12)
+        out[name]={'width_ratio':float(ratios[0]),'depth_ratio':float(ratios[1])}
+    return out
+
+def fullness_deficit(metrics):
+    # An explicit soft-mass style objective, not a universal anatomical ideal.
+    return sum(max(0.,.86-v)**2+max(0.,v-1.12)**2 for j in metrics.values() for v in j.values())
+
+def choose_structural(baseline,candidate,active,mass=False):
     """Same safety checks, favor lower whole-chain directional discontinuity.
     Never accept a worse active channel or severe joint/face regression."""
     if candidate is None:return baseline
@@ -293,6 +326,17 @@ def choose_structural(baseline,candidate,active):
         for name in a.get(field,{}):
             if name not in b.get(field,{}):return baseline
             if any(b[field][name][k]>a[field][name][k]+tol for k in keys):return baseline
+    if mass:
+        old=a.get('joint_fullness',{});new=b.get('joint_fullness',{})
+        if old and old.keys()==new.keys():
+            # No extra deep notch may be traded for improvement elsewhere.
+            for name in old:
+                for k in old[name]:
+                    if new[name][k]<old[name][k]-.025:return baseline
+            da=fullness_deficit(old);db=fullness_deficit(new)
+            if da>1e-8 and db<da*.85:return candidate
+        # A style-specific candidate must actually improve its style metric.
+        return baseline
     sa=sum(sum(v.values()) for v in a.get('chain_profile',{}).values())
     sb=sum(sum(v.values()) for v in b.get('chain_profile',{}).values())
     if sa>1e-10 and sb<sa*.92:return candidate
@@ -351,6 +395,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     joint_cache={};face_cache={}
     contour=contour_specs(a,new)
     chain_profiles=chain_profile_specs(a,new)
+    fullness=joint_fullness_specs(a,new)
     def specs(f):
         key=tuple(f)
         if key not in joint_cache:joint_cache[key]=joint_targets(a,new,values*f,reference)
@@ -390,7 +435,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             if ids.sum()<6:continue
             width=lambda y:float(np.percentile(y[ids,0],95)-np.percentile(y[ids,0],5))
             sections[name]={'base_mm':width(a)*1000,'target_mm':width(r)*1000,'actual_mm':width(x)*1000}
-        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)),chain_profile=chain_profile_metrics(x,chain_profiles))
+        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)),chain_profile=chain_profile_metrics(x,chain_profiles),joint_fullness=joint_fullness_metrics(x,fullness))
     def accept(x,r,f,method):
         x=np.asarray(x,np.float32).astype(float)
         if not valid(x):return None
@@ -537,11 +582,14 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     structural_trials=[]
     for f2 in (np.ones(len(values)),f):
         if np.array_equal(f2,f) and not np.array_equal(f,np.ones(len(values))) and best[1]['factor']>=.999:continue
-        for measured,method in ((False,'anatomical_c2'),(True,'anatomical_measured')):
-            raw=large_body_field.deform(a,new,values*f2,protect,seams,measured=measured)
+        variants=[(False,False,'anatomical_c2'),(True,False,'anatomical_measured')]
+        if large_body_field.large_body_profiles.soft_mass_request(values*f2):
+            variants.append((True,True,'anatomical_soft_mass'))
+        for measured,mass,method in variants:
+            raw=large_body_field.deform(a,new,values*f2,protect,seams,measured=measured,mass=mass)
             candidate=attempt(raw,f2,method)
             old_best=best
-            best=choose_structural(best,candidate,active)
+            best=choose_structural(best,candidate,active,mass=mass)
             structural_trials.append({'method':method,'passed':candidate is not None,
                                       'chosen':best is not old_best,
                                       'metrics':None if candidate is None else candidate[1]})

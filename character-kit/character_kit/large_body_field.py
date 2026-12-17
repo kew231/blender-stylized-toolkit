@@ -3,7 +3,7 @@ No mesh smoothing, per-segment bulge sums, remeshing or post-shape patching.
 The existing solver remains the safety/compatibility comparator.
 """
 import numpy as np
-from . import large_body as core, final_solver
+from . import large_body as core, final_solver, large_body_profiles
 
 def quintic(t):
     t=np.clip(np.asarray(t,float),0.,1.)
@@ -125,7 +125,7 @@ def section_clearance(z,x,dx,mask,sign,plane,lo,hi):
         power+=((r/peak)*(1-quintic((np.abs(t-c)-.055)/.16)))**8
     return sign*peak*power**.125
 
-def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2):
+def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2,radial_gain=1.):
     """One arm coordinate, joint-continuous axial mapping and anisotropic radius."""
     u=e-s;v=w-e;l=np.linalg.norm(u);m=np.linalg.norm(v)
     if min(l,m)<1e-8:raise ValueError('invalid arm chain')
@@ -148,13 +148,14 @@ def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2):
     normal/=np.maximum(np.linalg.norm(normal,axis=1),1e-12)[:,None]
     radial_depth=np.sum(radial*normal,axis=1)[:,None]*normal
     gate=quintic(path/(.48*l))*quintic((l+m-path)/(.48*m))
-    return displacement+gate[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
+    return displacement+(gate*np.asarray(radial_gain))[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
 
-def deform(base,plan,values,protect,seams,measured=False):
+def deform(base,plan,values,protect,seams,measured=False,mass=False):
     """Single partition-of-unity torso/leg/arm field from anatomical sections.
     Scale existing radial offsets rather than generating new muscle peaks.
     """
     a=np.asarray(base,float);v=np.asarray(values,float)
+    if mass:measured=True
     if v.shape!=core.LIMITS.shape or not np.isfinite(v).all() or np.any(np.abs(v)>core.LIMITS+1e-9):raise ValueError('invalid large body values')
     shoulder,chest,waist,hip,depth,ar,lr,upper,fore,thigh,calf,torso,neck=v
     k=plan['k'];h=plan['h'];plane=plan['plane'];levels=plan['levels'];z=a[:,2]
@@ -179,8 +180,9 @@ def deform(base,plan,values,protect,seams,measured=False):
         # No per-segment fades at the knee. A long taper reaches the ankle
         # and the pelvis blend handles the upper endpoint.
         fade=quintic((z-an[2])/max((kn[2]-an[2])*.52,1e-8))
-        dx=(p[0]-plane)*hip+(a[:,0]-cx)*lr*fade
-        dy=(p[1]-plan['cy'][0])*depth+(a[:,1]-cy)*lr*(1+.15*depth)*fade
+        gain=large_body_profiles.mass_gain(a,(z-an[2])/(p[2]-an[2]),mask,(np.array([1.,0.,0.]),np.array([0.,1.,0.]))) if mass and lr>0 else 1.
+        dx=(p[0]-plane)*hip+(a[:,0]-cx)*lr*fade*gain
+        dy=(p[1]-plan['cy'][0])*depth+(a[:,1]-cy)*lr*(1+.15*depth)*fade*gain
         if measured:dx+=section_clearance(z,a[:,0],dx,mask,np.sign(p[0]-plane),plane,an[2],p[2])
         # Feet translate rigidly, including in depth.
         weight=side if p[0]>plane else 1-side
@@ -218,5 +220,12 @@ def deform(base,plan,values,protect,seams,measured=False):
     for (sh,el,wr,mask),weight in zip(plan['arms'],arm_weights):
         sy=float(centerline(np.array([sh[2]]),levels,plan['cy'])[0])
         shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,axial_map(np.array([sh[2]]),zz,sc)[0]])
-        d+=(shift+arm_field(a,sh,el,wr,upper,fore,ar,depth,axial_map))*(weight/norm)[:,None]
+        gain=1.
+        if mass and ar>0:
+            axis=wr-sh;length=np.linalg.norm(axis);axis/=max(length,1e-12)
+            front=np.array([0.,1.,0.]);front-=axis*np.dot(front,axis);n=np.linalg.norm(front)
+            if n>1e-8:
+                front/=n;other=np.cross(axis,front)
+                gain=large_body_profiles.mass_gain(a,(a-sh)@axis/length,mask,(front,other))
+        d+=(shift+arm_field(a,sh,el,wr,upper,fore,ar,depth,axial_map,gain))*(weight/norm)[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)

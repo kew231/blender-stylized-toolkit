@@ -287,3 +287,27 @@ def compatibility_balanced(base,plan,values,protect,seams,arm_mode=0,amount=1.):
         return rad*(1+amount*(gain-1))[:,None]
     field=core.arm_delta_axial if arm_mode else core.arm_delta
     return core.deform_clearance(base,plan,values,protect,seams,arm_field=field,leg_field=leg)
+
+def arm_clearance_pose(base,raw,plan,protect,seams,degrees):
+    """Minimal explicit A-pose clearance rotation around mapped shoulders.
+
+    This is an alternate requested pose, not reduced limb growth or a
+    body-mask leak. Full-weight distal vertices undergo rigid rotation.
+    Root transitions use the already validated arm support. No remote
+    torso/leg vertex is moved by this operation.
+    """
+    a=np.asarray(base,float);x=np.asarray(raw,float)
+    if not 0<=degrees<=16:raise ValueError('clearance angle outside supported range')
+    if degrees==0:return x.copy()
+    d=np.zeros_like(x);active=np.zeros(len(a),bool)
+    theta=np.deg2rad(degrees);c=np.cos(theta);s=np.sin(theta)
+    for sh,el,wr,mask in plan['arms']:
+        side=np.sign(sh[0]-plan['plane'])
+        if side==0:continue
+        dist=np.linalg.norm(a-sh,axis=1);near=np.argsort(dist)[:min(64,len(a))]
+        w=np.exp(-(dist[near]/max(.035*plan['h'],1e-8))**2);w/=max(w.sum(),1e-15)
+        pivot=sh+np.sum((x[near]-a[near])*w[:,None],axis=0)
+        r=x-pivot;axis=np.array([0.,-side,0.])
+        rot=(c-1)*r+s*np.cross(axis,r)+(1-c)*(r @ axis)[:,None]*axis
+        d+=rot*np.clip(mask,0.,1.)[:,None];active|=mask>1e-8
+    return final_solver.share_correction(x,x+d,active&(np.asarray(protect)<=1e-8),seams)

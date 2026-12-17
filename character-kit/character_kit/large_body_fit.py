@@ -5,7 +5,7 @@ must still pass the independent solver's full collision and strain audit.
 import numpy as np
 from . import large_body_field as field, final_solver
 
-def basis(base,plan,region,protect,seams):
+def basis(base,plan,region,protect,seams,detailed=False):
     a=np.asarray(base,float);n=len(a);blocks=[]
     for p,j,q,mask in plan[region]:
         if region=='legs':
@@ -27,8 +27,8 @@ def basis(base,plan,region,protect,seams):
             axes=(front,np.cross(axis,front))
         if not .1<joint<.9:continue
         gate=field.quintic(t/.17)*field.quintic((1-t)/.19)*np.clip(mask,0.,1.)
-        centers=np.linspace(.14,.86,7)
-        shapes=np.exp(-.5*((t[:,None]-centers)/.13)**2)
+        centers=np.linspace(.12,.88,9 if detailed else 7)
+        shapes=np.exp(-.5*((t[:,None]-centers)/(.105 if detailed else .13))**2)
         shapes/=np.maximum(shapes.sum(axis=1),1e-15)[:,None]
         shapes*=gate[:,None]
         arr=[]
@@ -81,23 +81,23 @@ def strain_rows(x,b,specs):
         rows.append(jac*weight[:,None]);res.append(err*weight)
     return (np.concatenate(rows),np.concatenate(res)) if rows else (np.empty((0,b.shape[2])),np.empty(0))
 
-def fit(base,raw,plan,protect,seams,chain_specs,joint_specs,strength=1.,strain_weight=.35):
+def fit(base,raw,plan,protect,seams,chain_specs,joint_specs,strength=1.,strain_weight=.35,detailed=False):
     a=np.asarray(base,float);raw=np.asarray(raw,float);result=raw.copy();report={}
     for region,prefix,joint_prefix in (('legs','leg','knee'),('arms','arm','elbow')):
         cs={k:v for k,v in chain_specs.items() if k.startswith(prefix)}
         js={k:v for k,v in joint_specs.items() if k.startswith(joint_prefix)}
         if not cs or not js:continue
-        b=basis(a,plan,region,protect,seams);p=b.shape[2]
+        b=basis(a,plan,region,protect,seams,detailed);p=b.shape[2]
         if not p:continue
         coefficients=np.zeros(p);start=result.copy();_,_,_,mean0=width_rows(start,b,cs)
         bound=np.r_[np.full(p-3,.25),np.full(3,.28)]*strength
         # Fit the fixed source-coordinate basis by bounded Gauss-Newton steps.
-        for _ in range(3):
+        for _ in range(5 if detailed else 3):
             x=start+np.einsum('ijk,k->ij',b,coefficients)
             w,r,m,mean=width_rows(x,b,cs);j,e=strain_rows(x,b,js)
             if not len(w):break
-            ww=1/np.sqrt(len(w));mw=3./np.sqrt(max(len(m),1));rw=.035
-            mat=np.concatenate((w*ww,j*strain_weight,m*mw,np.eye(p)*rw))
+            ww=np.sqrt(1+3*np.minimum(np.abs(r)/max(float(np.median(np.abs(r))),.025),3.))/np.sqrt(len(w)) if detailed else np.ones(len(w))/np.sqrt(len(w));mw=3./np.sqrt(max(len(m),1));rw=.035
+            mat=np.concatenate((w*ww[:,None],j*strain_weight,m*mw,np.eye(p)*rw))
             rhs=-np.concatenate((r*ww,e*strain_weight,(mean-mean0)*mw,coefficients*rw))
             delta=np.linalg.lstsq(mat,rhs,rcond=1e-6)[0]
             coefficients=np.clip(coefficients+.75*delta,-bound,bound)

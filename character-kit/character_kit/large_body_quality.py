@@ -2,7 +2,7 @@
 with a lower-retention or rougher alternative. All acceptance is discrete.
 """
 import numpy as np
-from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit,large_body_v2,large_body_bridge,large_body_integrity
+from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit,large_body_v2,large_body_bridge,large_body_integrity,large_body_redistribute
 NAMES=modern.NAMES
 SAMPLES=(.125,.25,.375,.5,.625,.75,.875,1.)
 GROUPS=((0,1,2,3,4),(5,6),(7,8),(9,10,11,12))
@@ -947,17 +947,62 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 except (ValueError,np.linalg.LinAlgError) as ex:
                     diagnostics.append(dict(method='anti_crush_'+region+'_'+label,failure=str(ex)))
             if chosen is not None:best=chosen
+    # Vertex redistribution on the actual accepted surface is distinct
+    # from radial reconstruction. Improve posed triangle compactness while
+    # retaining shape and the independently established request reference.
+    before_redistribute=best
+    pose_reference=large_body_v2.pose_metrics(a,a,poses)
+    pose_before_redistribute=large_body_v2.pose_metrics(best[0],a,poses)
+    def pose_excess(m,region):
+        return sum(max(0.,v[k]-pose_reference[n][k])
+                   for n,v in m.items() if n.startswith(region) and n in pose_reference
+                   and (front==0 or int(n.rsplit('_',1)[1])*front>0)
+                   for k in ('compression','shape'))
+    if large_body_field.large_body_profiles.soft_mass_request(values*f3) and poses:
+        for region in ('knee','elbow'):
+            seed=best[0];pm=large_body_v2.pose_metrics(seed,a,poses);im=integrity_measure(seed)
+            js={k:v for k,v in specs(f3).items() if k.startswith(region)}
+            ps={k:v for k,v in poses.items() if k.startswith(region)}
+            if not js or not ps or pose_excess(pm,region)<.03:continue
+            for weight in (.45,.85):
+                try:
+                    x=large_body_redistribute.optimize(a,seed,reference[2],js,ps,protect,seams,h,front,weight)
+                    x=x.astype(np.float32).astype(float)
+                    method='surface_redistribute_'+region
+                    if not valid(x):continue
+                    mm=metrics(x,fit_target,f3,method)
+                    if mm is None:continue
+                    pv=large_body_v2.pose_metrics(x,a,poses)
+                    if pv.keys()!=pm.keys():continue
+                    if pose_excess(pv,region)>=.96*pose_excess(pm,region):continue
+                    if any(pv[n][k]>pm[n][k]+.015 for n in pm for k in ('compression','shape')):continue
+                    if any(pv[n][k]>pose_before_redistribute[n][k]+.02 for n in pm for k in ('compression','shape')):continue
+                    nm=integrity_measure(x)
+                    if any(nm[k].keys()!=im[k].keys() for k in nm):continue
+                    if any(nm[k][n][v]>im[k][n][v]+.012 for k in ('sections','polar') for n in im[k] for v in ('notch99','area95')):continue
+                    if any(abs(nm[k][n]['mean_area']/max(im[k][n]['mean_area'],1e-12)-1)>.02 for k in ('sections','polar') for n in im[k]):continue
+                    if any(nm['strain'][n][k]>im['strain'][n][k]+.025 for n in im['strain'] for k in im['strain'][n]):continue
+                    if mm['normalized_roughness']>best[1]['normalized_roughness']*1.12:continue
+                    if mm['normalized_transition_p95']>best[1]['normalized_transition_p95']*1.12:continue
+                    if choose_balanced(best,(x,mm),active,improvement=-.025) is best:continue
+                    candidate=accept(x,fit_target,f3,method)
+                    if candidate is None:continue
+                    best=candidate
+                    structural_trials.append(dict(method=method,passed=True,chosen=True,pose_weight=weight,metrics=candidate[1],pose_before=pm,pose_after=pv))
+                    break
+                except (ValueError,np.linalg.LinAlgError) as ex:
+                    diagnostics.append(dict(method='surface_redistribute_'+region,failure=str(ex)))
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
         # A failed full-BVH check of the new candidate must not discard the
         # original winner; it can be better than the legacy reference.
         fallback=None
-        for previous in (before_integrity,before_bridge,before_v2,pre_fit,previous_engine,verified_winner,baseline):
+        for previous in (before_redistribute,before_integrity,before_bridge,before_v2,pre_fit,previous_engine,verified_winner,baseline):
             if previous is None or previous is best:continue
             if audit(previous[0],full_query)[0]:
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,anti_crush_before=integrity_reference,anti_crush=integrity_measure(x),bridge=large_body_bridge.metrics(x,bridge_specs,h),bridge_before=bridge_reference,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,pose_reference=pose_reference,pose_before_redistribute=pose_before_redistribute,anti_crush_before=integrity_reference,anti_crush=integrity_measure(x),bridge=large_body_bridge.metrics(x,bridge_specs,h),bridge_before=bridge_reference,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

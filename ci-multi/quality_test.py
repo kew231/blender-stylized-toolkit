@@ -23,7 +23,7 @@ for name in names:
 bpy.ops.wm.read_factory_settings(use_empty=True);character_kit.register()
 out=pathlib.Path('multi-results');out.mkdir(exist_ok=True)
 report=[]
-def render(coords,faces,name,head,front,full=False,eye_geometry=()):
+def render(coords,faces,name,head,front,full=False,eye_geometry=(),view=None,wire=False):
     scene=bpy.context.scene
     for o in list(scene.objects):o.hide_render=True
     me=bpy.data.meshes.new(name);me.from_pydata(coords.tolist(),[],faces);me.update()
@@ -34,12 +34,29 @@ def render(coords,faces,name,head,front,full=False,eye_geometry=()):
         em=bpy.data.meshes.new('render eye');em.from_pydata(ep.tolist(),[],ef);em.update();eo=bpy.data.objects.new('render eye',em);scene.collection.objects.link(eo);extras.append(eo)
         for f in em.polygons:f.use_smooth=True
     scene.render.engine='BLENDER_WORKBENCH';scene.display.shading.light='STUDIO';scene.display.shading.color_type='SINGLE';scene.display.shading.single_color=(.67,.73,.80);scene.display.shading.show_cavity=True;scene.display.shading.cavity_type='BOTH';scene.display.shading.background_type='WORLD'
+    wire_object=None
+    if wire:
+        # Render the actual mesh edge network without modifying the tested mesh.
+        # A separate transient wireframe shell gives the same perspective and occlusion.
+        scene.display.shading.color_type='OBJECT';scene.display.shading.show_cavity=False
+        ob.color=(.67,.73,.80,1.0)
+        wire_object=bpy.data.objects.new(name+'_wire',me);scene.collection.objects.link(wire_object)
+        wire_object.color=(.045,.06,.08,1.0)
+        mod=wire_object.modifiers.new('Diagnostic edge overlay','WIREFRAME')
+        mod.thickness=.0007;mod.offset=1.;mod.use_even_offset=False;mod.use_boundary=True;mod.use_replace=True
     scene.world=scene.world or bpy.data.worlds.new('World');scene.world.color=(.08,.08,.08)
     scene.render.resolution_x=480;scene.render.resolution_y=640;scene.render.resolution_percentage=100;scene.render.image_settings.file_format='PNG'
     c=bpy.data.cameras.new(name+'Camera');cam=bpy.data.objects.new(name+'Camera',c);scene.collection.objects.link(cam);scene.camera=cam;c.type='ORTHO';c.ortho_scale=2.30 if full else (.40 if head else .46)
-    target=Vector((0,0,.94 if full else (.175 if head else 1.60)));cam.location=target+Vector((.6,front*3,0.02));cam.rotation_euler=(target-cam.location).to_track_quat('-Z','Y').to_euler()
+    target=Vector((0,0,.94 if full else (.175 if head else 1.60)))
+    direction={'front':(0,front*3,0),'side':(3,0,0),'rear':(0,-front*3,0)}.get(view,(.6,front*3,.02))
+    if view is not None:
+        scene.render.resolution_x=720;scene.render.resolution_y=960
+    cam.location=target+Vector(direction);cam.rotation_euler=(target-cam.location).to_track_quat('-Z','Y').to_euler()
     scene.render.filepath=str((out/(name+'.png')).resolve());bpy.ops.render.render(write_still=True)
+    if wire_object is not None:bpy.data.objects.remove(wire_object,do_unlink=True)
     bpy.data.objects.remove(ob,do_unlink=True);bpy.data.objects.remove(cam,do_unlink=True)
+    if me.users==0:bpy.data.meshes.remove(me)
+    if c.users==0:bpy.data.cameras.remove(c)
     for eo in extras:bpy.data.objects.remove(eo,do_unlink=True)
 for name,a,faces,head,front,frac,eye_fixtures in fixtures:
     row={'name':name,'vertices':len(a),'faces':len(faces),'head_only':head,'front':front,'head_fraction':frac}
@@ -136,6 +153,10 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                 except Exception as ex:row['body_detail'][region]={'error':repr(ex)}
         if not head:
             row['large_body']={}
+            for view in ('front','side','rear'):
+                render(a,faces,name+'_body_original_'+view,head,front,full=True,view=view,wire=False)
+            for view in ('front','side'):
+                render(a,faces,name+'_body_original_'+view+'_wire',head,front,full=True,view=view,wire=True)
             cases={
               'ATHLETIC':dict(shoulder=35,chest=30,waist=-25,hip=10,depth=20,arm_radius=30,leg_radius=25,upper_arm=10,forearm=5,thigh=15,calf=15,torso=-10,neck=5),
               'SLENDER':dict(shoulder=-20,chest=-25,waist=-35,hip=-15,depth=-25,arm_radius=-25,leg_radius=-25,upper_arm=20,forearm=15,thigh=30,calf=25,torso=-15,neck=10),
@@ -154,6 +175,10 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                     key.value=0.;ck.evaluate(b,ctx,True,False);np.testing.assert_array_equal(ck.basis(b),a)
                     row['large_body'][preset]=metrics
                     render(x,faces,name+'_large_'+preset,head,front,full=True)
+                    for view in ('front','side','rear'):
+                        render(x,faces,name+'_large_'+preset+'_'+view,head,front,full=True,view=view)
+                    for view in ('front','side'):
+                        render(x,faces,name+'_large_'+preset+'_'+view+'_wire',head,front,full=True,view=view,wire=True)
                 except Exception as ex:row['large_body'][preset]={'error':repr(ex)}
         # Public eye meshes: heuristic rim candidates only; no hand-annotated eyelid ground truth.
         row['eyes']=[]

@@ -57,4 +57,13 @@ class Selection(unittest.TestCase):
         self.assertTrue(np.array_equal(out[[0,3]],raw[[0,3]]))
         self.assertLessEqual(np.max(np.linalg.norm(out-raw,axis=1)),.006+1e-10)
         self.assertLess(q.joint_metrics(out,specs)['knee_0']['compression_p95'],q.joint_metrics(raw,specs)['knee_0']['compression_p95'])
+    def test_joint_patch_preserves_joint_translation(self):
+        a=np.array([[0.,0.,0.],[.02,0.,0.],[.04,0.,0.],[.06,0.,0.]])
+        x=a+np.array([.01,0.,0.])
+        donor=x+np.array([[.2,0.,0.],[.21,0.,0.],[.19,0.,0.],[.2,0.,0.]])
+        specs={'knee_0':(np.array([[1,2]]),np.array([.02]),np.ones(1),np.array([0.,1.,1.,0.]))}
+        out=q.joint_patch(a,x,donor,specs,np.zeros(4),[])
+        self.assertTrue(np.array_equal(out[[0,3]],x[[0,3]]))
+        self.assertTrue(np.allclose(out[[1,2]].mean(axis=0),x[[1,2]].mean(axis=0)))
+        self.assertFalse(np.array_equal(out,x))
 if __name__=='__main__':unittest.main()

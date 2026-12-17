@@ -163,4 +163,21 @@ class Selection(unittest.TestCase):
         self.assertLess(max(uniform.values()),1e-10)
         b[:,:2]=(b[:,:2]-[.15,0.])*(1-.5*np.exp(-((a[:,2]-.5)/.045)**2))[:,None]+[.15,0.]
         self.assertGreater(max(q.chain_profile_metrics(b,specs)['leg_0'].values()),.03)
+    def test_c2_axial_monotonic_at_extreme_requests(self):
+        import itertools
+        field=q.large_body_field
+        k=np.array([0.,.22,.52,.85,1.])
+        x=np.linspace(-.1,1.1,4001)
+        for scales in itertools.product((.6,1.,1.4),repeat=4):
+            scales=np.asarray(scales)
+            y=x+field.axial_c2(x,k,scales)
+            self.assertTrue(np.all(np.diff(y)>0))
+            expected=k[0]+np.r_[0.,np.cumsum(np.diff(k)*scales)]
+            np.testing.assert_allclose(k+field.axial_c2(k,k,scales),expected,atol=1e-12)
+    def test_c2_axial_shared_slope_and_curvature(self):
+        field=q.large_body_field;k=np.array([0.,.4,1.]);s=[.6,1.4]
+        eps=1e-4;x=.4+eps*np.arange(-2,3)
+        p=x+field.axial_c2(x,k,s)
+        self.assertLess(abs(p[2]-2*p[1]+p[0])/eps**2,.04)
+        self.assertLess(abs(p[4]-2*p[3]+p[2])/eps**2,.04)
 if __name__=='__main__':unittest.main()

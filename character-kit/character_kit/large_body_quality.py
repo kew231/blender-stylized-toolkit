@@ -742,12 +742,12 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     if mm is None:continue
                     proposal=(x,mm)
                     if choose_balanced(pre_fit,proposal,active,improvement=.06) is pre_fit:continue
-                    old=best[1]['exact_prominence'];newm=mm['exact_prominence']
-                    if old.keys()!=newm.keys() or not old:continue
-                    if any(newm[n]['mean_scale']<old[n]['mean_scale']-.035 or newm[n]['mean_scale']>old[n]['mean_scale']+.06 for n in old):continue
-                    if any(newm[n][k]>old[n][k]+.025 for n in old for k in ('peak_p95','notch_p95')):continue
+                    prior_exact=best[1]['exact_prominence'];newm=mm['exact_prominence']
+                    if prior_exact.keys()!=newm.keys() or not prior_exact:continue
+                    if any(newm[n]['mean_scale']<prior_exact[n]['mean_scale']-.035 or newm[n]['mean_scale']>prior_exact[n]['mean_scale']+.06 for n in prior_exact):continue
+                    if any(newm[n][k]>prior_exact[n][k]+.025 for n in prior_exact for k in ('peak_p95','notch_p95')):continue
                     score=lambda m:sum(v['peak_p95']+v['notch_p95'] for v in m.values())
-                    if score(newm)>=score(old)*.93:continue
+                    if score(newm)>=score(prior_exact)*.93:continue
                     if choose_balanced(best,proposal,active,improvement=-.02) is best:continue
                     candidate=accept(x,x,f3,'section_fit_exact')
                     if candidate is None:continue

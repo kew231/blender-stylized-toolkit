@@ -92,13 +92,29 @@ def deform(base,plan,values,protect,seams):
         dy=(p[1]-plan['cy'][0])*depth+(a[:,1]-cy)*lr*(1+.15*depth)*fade
         # Feet translate rigidly, including in depth.
         weight=side if p[0]>plane else 1-side
+        # Below the groin the two legs are disconnected: use the confirmed
+        # component rather than blending opposite axes through the inner skin.
+        isolated=1-quintic((z-(levels[0]-.10*h))/(.10*h))
+        weight=(1-isolated)*weight+isolated*np.clip(mask,0.,1.)
         leg_total[:,0]+=weight*dx;leg_total[:,1]+=weight*dy
     # Smoothly attenuate only inward motion; no arbitrary notch at the knee.
     leg_total[:,0]=core.limit_medial_motion(a[:,0],leg_total[:,0],plane)
+    # Preserve each foot as a rigid translation, with conservative clearance
+    # when a narrower pelvis moves it medially. Fade over the ankle above it.
+    for p,kn,an,mask in plan['legs']:
+        foot=(mask>.95)&(z<=an[2])
+        if not foot.any():continue
+        sign=np.sign(p[0]-plane)
+        shift=(p[0]-plane)*hip
+        clearance=max(float(np.min(sign*(a[foot,0]-plane))),0.)
+        if sign*shift<0:shift=sign*max(-.75*clearance,sign*shift)
+        w=(1-quintic((z-an[2])/max(.25*(kn[2]-an[2]),1e-8)))*np.clip(mask,0.,1.)
+        leg_total[:,0]=(1-w)*leg_total[:,0]+w*shift
+        leg_total[:,1]=(1-w)*leg_total[:,1]+w*(p[1]-plan['cy'][0])*depth
     body=(1-blend[:,None])*trunk+blend[:,None]*leg_total
     medial=1-quintic((z-levels[0])/max(levels[1]-levels[0],1e-8))
     safe=core.limit_medial_motion(a[:,0],body[:,0],plane)
-    body[:,0]+=(safe-body[:,0])*medial
+    body[:,0]+=(safe-body[:,0])*medial*quintic((z-k[0])/(.025*h))
     # Normalize overlapping arm supports, leaving the rest to the trunk.
     arm_weights=[np.clip(mask,0.,1.) for _,_,_,mask in plan['arms']]
     total=np.sum(arm_weights,axis=0)

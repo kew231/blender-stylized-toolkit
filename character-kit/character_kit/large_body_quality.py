@@ -12,6 +12,72 @@ def prepare(base,controls,plane,weights,graph):
     new=modern.prepare(base,controls,plane,weights,graph)
     return old,new
 
+def joint_targets(base,plan,values,reference):
+    """Reference-relative, anatomy-local directional edge targets.
+    These are strain proxies, not measurements of enclosed joint volume.
+    Compare with requested anisotropic scales rather than forcing rest lengths.
+    """
+    a=np.asarray(base,float); e,length,_,_=reference
+    v=np.asarray(values,float); h=plan['h']; specs={}
+    def add(name,center,axis,mask,radial,axial):
+        axis=np.asarray(axis,float); n=np.linalg.norm(axis)
+        if n<1e-12:return
+        axis=axis/n
+        t=np.abs((a-center)@axis)
+        w=np.clip((1-t/(.075*h))*2,0.,1.)
+        w=w*w*(3-2*w)*np.clip((mask-.55)/.4,0.,1.)
+        ew=np.minimum(w[e[:,0]],w[e[:,1]])
+        ids=np.flatnonzero(ew>.05)
+        if len(ids)<8:return
+        edges=e[ids]; d=a[edges[:,1]]-a[edges[:,0]]
+        along=(d@axis)[:,None]*axis
+        target=np.linalg.norm(radial*(d-along)+axial*along,axis=1)
+        specs[name]=(edges,target,ew[ids],w)
+    harmonic=lambda u,v:2*u*v/(u+v)
+    for i,(p,k,an,mask) in enumerate(plan['legs']):
+        add('knee_'+str(i),k,[0.,0.,1.],mask,1+v[6],harmonic(1+v[9],1+v[10]))
+    for i,(sh,el,wr,mask) in enumerate(plan['arms']):
+        u=el-sh; vv=wr-el
+        axis=u/max(np.linalg.norm(u),1e-12)+vv/max(np.linalg.norm(vv),1e-12)
+        add('elbow_'+str(i),el,axis,mask,1+v[5],harmonic(1+v[7],1+v[8]))
+    return specs
+
+def joint_metrics(x,specs):
+    """Separate compression and absolute strain; report each joint."""
+    out={}
+    for name,(e,target,weight,w) in specs.items():
+        length=np.linalg.norm(x[e[:,1]]-x[e[:,0]],axis=1)
+        log=np.log(np.maximum(length/np.maximum(target,1e-15),1e-12))
+        out[name]={'compression_p95':float(np.percentile(np.maximum(-log,0.),95)),
+                   'strain_p95':float(np.percentile(np.abs(log),95)),
+                   'compression_p99':float(np.percentile(np.maximum(-log,0.),99))}
+    return out
+
+def joint_polish(base,raw,specs,protect,seams,h):
+    """Bounded local edge projections; only propose, never bypass audits."""
+    a=np.asarray(base,float); r=np.asarray(raw,float); x=r.copy()
+    movable=(np.asarray(protect)<=1e-8)&np.any(r!=a,axis=1)
+    freedom=np.zeros(len(a),float)
+    for _,_,_,w in specs.values():np.maximum(freedom,w,out=freedom)
+    freedom*=movable
+    if not np.any(freedom):return x
+    for _ in range(8):
+        sums=np.zeros_like(x); count=np.zeros(len(a))
+        for e,target,weight,w in specs.values():
+            d=x[e[:,1]]-x[e[:,0]]; length=np.linalg.norm(d,axis=1)
+            goal=np.clip(length,.85*target,1.18*target)
+            direction=np.divide(d,length[:,None],out=np.zeros_like(d),where=length[:,None]>1e-15)
+            m=freedom[e]; denom=np.maximum(m.sum(axis=1),1.)
+            correction=(length-goal)[:,None]*direction*weight[:,None]/denom[:,None]
+            for j,sign in ((0,1.),(1,-1.)):
+                np.add.at(sums,e[:,j],sign*correction*m[:,j,None])
+                np.add.at(count,e[:,j],weight*m[:,j])
+        x+=.65*sums/np.maximum(count,1.)[:,None]
+        d=x-r; length=np.linalg.norm(d,axis=1)
+        d*=np.minimum(1.,h*.006*freedom/np.maximum(length,1e-30))[:,None]
+        x=final_solver.share_correction(r,r+d,freedom>0,seams)
+    return x
+
 def choose(baseline,candidate,active):
     if baseline is None:return candidate
     if candidate is None:return baseline
@@ -23,8 +89,18 @@ def choose(baseline,candidate,active):
     transition_a=a.get('normalized_transition_p95',a['normalized_roughness'])
     transition_b=b.get('normalized_transition_p95',b['normalized_roughness'])
     if transition_b>transition_a*1.12+1e-12:return baseline
+    ja=a.get('joint_quality',{});jb=b.get('joint_quality',{})
+    common=ja.keys()&jb.keys()
+    # A smoother whole-body field must not hide worse local compression.
+    for name in common:
+        for key in ('compression_p95','strain_p95','compression_p99'):
+            if jb[name][key]>ja[name][key]+.025:return baseline
     if np.mean(fb)>np.mean(fa)+1e-9:
         return candidate if b['normalized_roughness']<=a['normalized_roughness']*1.15+1e-12 else baseline
+    if common:
+        sa=sum(ja[n]['compression_p95']+ja[n]['strain_p95'] for n in common)
+        sb=sum(jb[n]['compression_p95']+jb[n]['strain_p95'] for n in common)
+        if sb<sa*.95-1e-9 and b['normalized_roughness']<=a['normalized_roughness']*1.08+1e-12:return candidate
     if b['normalized_roughness']<a['normalized_roughness']*.995:return candidate
     return baseline
 
@@ -36,7 +112,14 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     z=a[:,2];h=old['h'];transition=(z>old['k'][2]-.09*h)&(z<old['levels'][1]+.015*h)
     for sh,el,wr,mask in old['arms']:
         transition|=(mask>.05)&((np.linalg.norm(a-el,axis=1)<h*.085)|(np.linalg.norm(a-sh,axis=1)<h*.09))
+    for p,kn,an,mask in new['legs']:
+        transition|=(mask>.55)&(np.abs(z-kn[2])<h*.075)
     transition&=~fixed
+    joint_cache={}
+    def specs(f):
+        key=tuple(f)
+        if key not in joint_cache:joint_cache[key]=joint_targets(a,new,values*f,reference)
+        return joint_cache[key]
     dense=len(a)>=40000;calls=0;attempts=0;diagnostics=[]
     def counted(x):
         nonlocal calls
@@ -68,7 +151,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             if ids.sum()<6:continue
             width=lambda y:float(np.percentile(y[ids,0],95)-np.percentile(y[ids,0],5))
             sections[name]={'base_mm':width(a)*1000,'target_mm':width(r)*1000,'actual_mm':width(x)*1000}
-        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections)
+        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)))
     def accept(x,r,f,method):
         x=np.asarray(x,np.float32).astype(float)
         if not valid(x):return None
@@ -137,6 +220,18 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 best=choose(best,attempt(r,fv,method),active)
             if best is not None:break
     if best is None:raise ValueError('대폭 체형: 8개 중간 검사 통과 후보 없음 '+str(diagnostics[-3:]))
+    # Preserve the already verified winner unless a bounded local correction
+    # passes the same target, strain, seam and eight-weight collision checks.
+    x,m=best
+    f=np.array([m['channel_factors'][k] for k in NAMES])
+    field=legacy if m['method'].startswith('reference') else modern
+    if field is legacy:r=legacy.deform(a,old,values*f,protect,seams)
+    elif m['method'].startswith('clearance'):r=modern.deform_clearance(a,new,values*f,protect,seams)
+    else:r=modern.deform(a,new,values*f,protect,seams)
+    corrected=joint_polish(a,x,specs(f),protect,seams,h)
+    if not np.array_equal(corrected,x):
+        candidate=accept(corrected,r,f,m['method']+'_joint')
+        best=choose(best,candidate,active)
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:

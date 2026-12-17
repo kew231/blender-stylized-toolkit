@@ -2,7 +2,7 @@
 with a lower-retention or rougher alternative. All acceptance is discrete.
 """
 import numpy as np
-from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit
+from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit,large_body_v2
 NAMES=modern.NAMES
 SAMPLES=(.125,.25,.375,.5,.625,.75,.875,1.)
 GROUPS=((0,1,2,3,4),(5,6),(7,8),(9,10,11,12))
@@ -499,7 +499,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
         ok,reason=audit(x,counted)
         if not ok:diagnostics.append({'method':method,'failure':reason});return None
         return x,m
-    def attempt(r,f,method,polish=False):
+    def attempt(r,f,method,polish=False,request_target=None):
         nonlocal attempts
         attempts+=1
         x=modern.polish_field(a,r,new,graph,protect,seams)[0] if polish else r
@@ -510,7 +510,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             pairs=counted(x)
             if pairs and len(pairs)<=8:
                 x,_=final_solver.coherent_contact_repair(a,x,triangles,pairs,counted,graph,protect,seams,valid,limit=old['h']*.008,max_queries=8 if dense else 18)
-        return accept(x,r,f,method)
+        return accept(x,r if request_target is None else request_target,f,method)
     def reference_candidate():
         try:
             x,m=legacy.solve(a,old,values,protect,seams,reference,graph,counted,triangles,max_repair_queries=6 if dense else None)
@@ -671,6 +671,10 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     # coefficients, not mesh coordinates independently. The generated
     # alternatives and the verified field are separate starting conditions.
     pre_fit=best
+    # The verified geometry before optimization is an immutable target.
+    # All coefficient refinements are bounded against this SAME request;
+    # never evaluate an optimized candidate against itself.
+    fit_target=pre_fit[0].copy()
     f3=np.array([best[1]['channel_factors'][k] for k in NAMES])
     if large_body_field.large_body_profiles.soft_mass_request(values*f3):
         fitted_sources=[
@@ -684,10 +688,10 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 fitted,coeff=large_body_fit.fit(a,seed,new,protect,seams,chain_profiles,specs(f3))
                 if np.array_equal(fitted,seed):continue
                 method='section_fit_'+label
-                candidate=attempt(fitted,f3,method,polish=polish)
+                candidate=attempt(fitted,f3,method,polish=polish,request_target=fit_target)
                 if candidate is None and label=='balanced':
                     method+='_polished'
-                    candidate=attempt(fitted,f3,method,polish=True)
+                    candidate=attempt(fitted,f3,method,polish=True,request_target=fit_target)
                 old_best=best;best=choose_balanced(best,candidate,active)
                 structural_trials.append({'method':method,'passed':candidate is not None,
                                           'chosen':best is not old_best,'coefficients':coeff,
@@ -713,12 +717,12 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     x=seed+(target-seed)*amount
                     if not valid(x):continue
                     method='section_fit_'+label
-                    mm=metrics(x,x,f3,method)
+                    mm=metrics(x,fit_target,f3,method)
                     if mm is None:continue
                     proposal=(x,mm)
                     if choose_balanced(pre_fit,proposal,active,improvement=.06) is pre_fit:continue
                     if choose_balanced(best,proposal,active,improvement=.025) is best:continue
-                    candidate=accept(x,x,f3,method)
+                    candidate=accept(x,fit_target,f3,method)
                     if candidate is None:continue
                     if choose_balanced(pre_fit,candidate,active,improvement=.06) is pre_fit:continue
                     old_best=best
@@ -738,7 +742,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 for amount in (1.,.75,.5):
                     x=seed+(target-seed)*amount
                     if not valid(x):continue
-                    mm=metrics(x,x,f3,'section_fit_exact')
+                    mm=metrics(x,fit_target,f3,'section_fit_exact')
                     if mm is None:continue
                     proposal=(x,mm)
                     if choose_balanced(pre_fit,proposal,active,improvement=.06) is pre_fit:continue
@@ -749,7 +753,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     score=lambda m:sum(v['peak_p95']+v['notch_p95'] for v in m.values())
                     if score(newm)>=score(prior_exact)*.93:continue
                     if choose_balanced(best,proposal,active,improvement=-.02) is best:continue
-                    candidate=accept(x,x,f3,'section_fit_exact')
+                    candidate=accept(x,fit_target,f3,'section_fit_exact')
                     if candidate is None:continue
                     if choose_balanced(pre_fit,candidate,active,improvement=.06) is pre_fit:continue
                     best=candidate
@@ -758,17 +762,64 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     break
             except (ValueError,np.linalg.LinAlgError) as ex:
                 diagnostics.append({'method':'section_fit_exact','failure':str(ex)})
+    # V2 evaluates the same material cuts in 32 directions and a separate
+    # controlled hinge model. It is never selected by neutral appearance alone.
+    angular=large_body_v2.sections(a,new,reference[0])
+    poses=large_body_v2.pose_specs(a,new,reference[2])
+    before_v2=best
+    def v2_measure(x):
+        return dict(envelope=large_body_v2.describe(x,angular),pose=large_body_v2.pose_metrics(x,a,poses))
+    def v2_choose(old,newm):
+        prev,cur=old['envelope'],newm['envelope']
+        if not prev or prev.keys()!=cur.keys():return False
+        for n in prev:
+            if abs(cur[n]['mean']-prev[n]['mean'])>.04:return False
+            if any(cur[n][k]>prev[n][k]+.025 for k in ('peak','notch','worst')):return False
+        p,q=old['pose'],newm['pose']
+        if not p or p.keys()!=q.keys():return False
+        # Pose regressions cannot be hidden by aggregate neutral scores.
+        if any(q[n][k]>p[n][k]+.025 for n in p for k in ('compression','shape')):return False
+        envelope=lambda m:sum(v['peak']+v['notch']+.5*v['worst'] for v in m.values())
+        bend=lambda m:sum(v['compression']+v['shape'] for v in m.values())
+        return envelope(cur)<.96*envelope(prev) or (envelope(cur)<=1.01*envelope(prev) and bend(q)<.95*bend(p))
+    before_v2_metrics=v2_measure(best[0])
+    v2_current=before_v2_metrics
+    if large_body_field.large_body_profiles.soft_mass_request(values*f3) and angular and poses:
+        for seed_label,seed,pw in (('neutral',before_v2[0],.15),('pose',before_v2[0],.50),('direct',pre_fit[0],.30)):
+            if dense and seed_label!='neutral':continue
+            try:
+                target,coef=large_body_v2.optimize(a,seed,new,protect,seams,angular,specs(f3),poses,pose_weight=pw)
+                for amount in (1.,.65,.35):
+                    x=seed+(target-seed)*amount
+                    if not valid(x):continue
+                    method='v2_'+seed_label
+                    mm=metrics(x,fit_target,f3,method)
+                    if mm is None:continue
+                    proposal=(x,mm)
+                    if choose_balanced(pre_fit,proposal,active,improvement=-.01) is pre_fit:continue
+                    if choose_balanced(best,proposal,active,improvement=-.02) is best:continue
+                    vm=v2_measure(x)
+                    if not v2_choose(before_v2_metrics,vm) or not v2_choose(v2_current,vm):continue
+                    candidate=accept(x,fit_target,f3,method)
+                    if candidate is None:continue
+                    vm=v2_measure(candidate[0])
+                    if not v2_choose(before_v2_metrics,vm) or not v2_choose(v2_current,vm):continue
+                    best=candidate;v2_current=vm
+                    structural_trials.append(dict(method=method,passed=True,chosen=True,coefficient_fraction=amount,coefficients=coef,metrics=candidate[1],v2=vm))
+                    break
+            except (ValueError,np.linalg.LinAlgError) as ex:
+                diagnostics.append({'method':'v2_'+seed_label,'failure':str(ex)})
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
         # A failed full-BVH check of the new candidate must not discard the
         # original winner; it can be better than the legacy reference.
         fallback=None
-        for previous in (pre_fit,previous_engine,verified_winner,baseline):
+        for previous in (before_v2,pre_fit,previous_engine,verified_winner,baseline):
             if previous is None or previous is best:continue
             if audit(previous[0],full_query)[0]:
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

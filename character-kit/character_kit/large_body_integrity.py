@@ -205,7 +205,7 @@ def correction_basis(a,seed,plan,specs,protect,seams,region,mode='fill',target=N
     for i in range(b.shape[2]):b[:,:,i]=final_solver.share_correction(np.zeros_like(a),b[:,:,i],movable,seams)
     return b,target
 
-def constrained_restore(a,seed,plan,specs,protect,seams,region,tri_specs,poses,front=0,mode='fill',pose_tol=.035,target=None):
+def constrained_restore(a,seed,plan,specs,protect,seams,region,tri_specs,poses,front=0,mode='fill',pose_tol=.035,target=None,reverse_tol=.065,strain_tol=(.025,.04)):
     b,target=correction_basis(a,seed,plan,specs,protect,seams,region,mode,target)
     n=b.shape[2]
     if not n:return seed.copy(),[]
@@ -216,8 +216,8 @@ def constrained_restore(a,seed,plan,specs,protect,seams,region,tri_specs,poses,f
     # The wizard's front sign identifies physical flexion. Reverse bending
     # is a separate, explicitly bounded stress test. Unknown sign uses the
     # stricter threshold in both directions.
-    limits={('p',)+k:v+(pose_tol if front==0 or k[1]*front>0 else .065) for k,v in pv.items()}
-    limits.update({('s',)+k:v+(.025 if k[-1]==.95 else .04) for k,v in sv.items()})
+    limits={('p',)+k:v+(pose_tol if front==0 or k[1]*front>0 else reverse_tol) for k,v in pv.items()}
+    limits.update({('s',)+k:v+(strain_tol[0] if k[-1]==.95 else strain_tol[1]) for k,v in sv.items()})
     def measurements(x,jac=False):
         p,pj=pose_measure(x,a,ps,b if jac else None);s,sj=strain_measure(x,ts,b if jac else None)
         vals={('p',)+k:v for k,v in p.items()};vals.update({('s',)+k:v for k,v in s.items()})

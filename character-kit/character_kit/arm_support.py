@@ -247,7 +247,7 @@ def weights(base,graph,profile,region,point,radius):
     if body is not None:
         leg=body_chain.leg_component(a,graph,body,profile['side'])
         if leg is not None:
-            exclusion=body_chain.exclusion_gate(graph,leg,height*.065)
+            exclusion,_=body_chain.arm_exclusion(a,graph,body,profile['side'],profile['path'][0],[pivot(profile,k) for k in ('ELBOW','WRIST','HAND')]+[profile['path'][-1]],leg)
             allowed &= exclusion>0.
     # A connected tube (and small nearby distal islands such as nails), not
     # whatever happens to share a projected X coordinate.

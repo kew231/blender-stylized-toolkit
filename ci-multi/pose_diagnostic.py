@@ -50,7 +50,8 @@ def evaluate_joint(base,coords,faces,chain,front,region,volume):
         mod=obj.modifiers.new('Controlled bend','ARMATURE');mod.object=arm;mod.use_deform_preserve_volume=volume
         mesh.calc_loop_triangles()
         tri=np.array([tuple(t.vertices) for t in mesh.loop_triangles],int)
-        band=(np.abs(t)<.18*length)&(mask>.65)
+        radius=.18*min(length,np.linalg.norm(j-p))
+        band=(np.abs(t)<radius)&(np.linalg.norm(a-j,axis=1)<2.5*radius)&(mask>.65)
         joint_tri=tri[np.all(band[tri],axis=1)]
         if len(joint_tri)<8:raise ValueError('insufficient joint triangles')
         area,quality=triangle_measure(x[joint_tri]);good=(area>1e-15)&(quality>1e-8)
@@ -61,7 +62,7 @@ def evaluate_joint(base,coords,faces,chain,front,region,volume):
         bone=arm.pose.bones['distal'];bone.rotation_mode='QUATERNION'
         local=bone.bone.matrix_local.to_3x3().inverted()@Vector(axis)
         out={};last=None
-        for angle in (0,45,90):
+        for angle in (0,30,45,60,90,120):
             bone.rotation_quaternion=Quaternion(local,float(np.deg2rad(angle)));view.update()
             ev=obj.evaluated_get(bpy.context.evaluated_depsgraph_get());me=ev.to_mesh()
             try:
@@ -75,7 +76,7 @@ def evaluate_joint(base,coords,faces,chain,front,region,volume):
             out[str(angle)]={'area_compression_p95':float(np.percentile(np.maximum(-np.log(np.maximum(ar/area,1e-12)),0.),95)),
                              'aspect_loss_p95':float(np.percentile(np.maximum(-np.log(np.maximum(qu/quality,1e-12)),0.),95)),
                              'joint_triangles':len(joint_tri),'max_displacement_mm':float(np.max(np.linalg.norm(y-x,axis=1))*1000)}
-            last=y
+            if angle==90:last=y
         assert out['90']['max_displacement_mm']>1.
         return out,last
     finally:

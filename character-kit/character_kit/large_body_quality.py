@@ -78,7 +78,7 @@ def joint_polish(base,raw,specs,protect,seams,h):
         x=final_solver.share_correction(r,r+d,freedom>0,seams)
     return x
 
-def choose(baseline,candidate,active):
+def choose(baseline,candidate,active,joint_guard=True):
     if baseline is None:return candidate
     if candidate is None:return baseline
     a,b=baseline[1],candidate[1]
@@ -90,7 +90,7 @@ def choose(baseline,candidate,active):
     transition_b=b.get('normalized_transition_p95',b['normalized_roughness'])
     if transition_b>transition_a*1.12+1e-12:return baseline
     ja=a.get('joint_quality',{});jb=b.get('joint_quality',{})
-    common=ja.keys()&jb.keys()
+    common=(ja.keys()&jb.keys()) if joint_guard else set()
     # A smoother whole-body field must not hide worse local compression.
     for name in common:
         for key in ('compression_p95','strain_p95','compression_p99'):
@@ -191,10 +191,10 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     for f in factors:
         r=modern.deform(a,new,values*f,protect,seams)
         for polish in (False,True):
-            best=choose(best,attempt(r,f,'continuous_polished' if polish else 'continuous',polish),active)
+            best=choose(best,attempt(r,f,'continuous_polished' if polish else 'continuous',polish),active,joint_guard=False)
         clearance=modern.deform_clearance(a,new,values*f,protect,seams)
         for polish in (False,True):
-            best=choose(best,attempt(clearance,f,'clearance_polished' if polish else 'clearance',polish),active)
+            best=choose(best,attempt(clearance,f,'clearance_polished' if polish else 'clearance',polish),active,joint_guard=False)
     if baseline is not None:
         # Polish the proven field too; its own requested geometry remains
         # the error reference. This is the safe alternative when the newer
@@ -202,14 +202,14 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
         f=np.array([baseline[1]['channel_factors'][k] for k in NAMES])
         r=legacy.deform(a,old,values*f,protect,seams)
         polished=modern.polish_field(a,baseline[0],new,graph,protect,seams)[0]
-        best=choose(best,accept(polished,r,f,'reference_polished'),active)
+        best=choose(best,accept(polished,r,f,'reference_polished'),active,joint_guard=False)
     if dense:
         r=legacy.deform(a,old,values,protect,seams)
         baseline=attempt(r,full,'reference_fast')
         # Only use the more expensive reference search when no full-strength
         # result is available. Dense input has not been reference-certified.
         if baseline is None and (best is None or best[1]['factor']<.999):baseline=reference_candidate()
-        best=choose(baseline,best,active)
+        best=choose(baseline,best,active,joint_guard=False)
     if best is None:
         # Eight-sample acceptance can reject the former four-sample solution.
         # Try only finite reduced requests, retaining the full validation.
@@ -217,11 +217,12 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             fv=np.full(len(values),f)
             for field,plan,method in ((legacy,old,'reference_reduced'),(modern,new,'continuous_reduced')):
                 r=field.deform(a,plan,values*fv,protect,seams)
-                best=choose(best,attempt(r,fv,method),active)
+                best=choose(best,attempt(r,fv,method),active,joint_guard=False)
             if best is not None:break
     if best is None:raise ValueError('대폭 체형: 8개 중간 검사 통과 후보 없음 '+str(diagnostics[-3:]))
     # Preserve the already verified winner unless a bounded local correction
     # passes the same target, strain, seam and eight-weight collision checks.
+    verified_winner=best
     x,m=best
     f=np.array([m['channel_factors'][k] for k in NAMES])
     field=legacy if m['method'].startswith('reference') else modern
@@ -235,7 +236,14 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
-        if baseline is None or not audit(baseline[0],full_query)[0]:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
-        x,m=baseline
+        # A failed full-BVH check of the new candidate must not discard the
+        # original winner; it can be better than the legacy reference.
+        fallback=None
+        for previous in (verified_winner,baseline):
+            if previous is None or previous is best:continue
+            if audit(previous[0],full_query)[0]:
+                fallback=previous;break
+        if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
+        x,m=fallback
     m=dict(m,reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

@@ -330,7 +330,7 @@ def prominence_metrics(x,specs):
                        mean_scale=float(np.nanmean(spans/rest)))
     return out
 
-def choose_balanced(baseline,candidate,active):
+def choose_balanced(baseline,candidate,active,improvement=.12):
     """Require lower absolute contour defects, without trading away safety,
     mean limb expansion, or a disproportionate local geometry regression.
     """
@@ -359,7 +359,7 @@ def choose_balanced(baseline,candidate,active):
         if v['mean_scale']>u['mean_scale']+.08:return baseline
         if any(v[k]>u[k]+.035 for k in ('peak_p95','notch_p95')):return baseline
     score=lambda m:sum(v['peak_p95']+v['notch_p95'] for v in m.values())
-    return candidate if score(new)<.88*score(old) else baseline
+    return candidate if score(new)<(1.-improvement)*score(old) else baseline
 
 def choose_structural(baseline,candidate,active,mass=False):
     """Same safety checks, favor lower whole-chain directional discontinuity.
@@ -691,6 +691,40 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 structural_trials.append({'method':method,'passed':candidate is not None,
                                           'chosen':best is not old_best,'coefficients':coeff,
                                           'metrics':None if candidate is None else candidate[1]})
+            except (ValueError,np.linalg.LinAlgError) as ex:
+                diagnostics.append({'method':'section_fit_'+label,'failure':str(ex)})
+    if large_body_field.large_body_profiles.soft_mass_request(values*f3):
+        # Refine the low-dimensional field around the unchanged verified
+        # reference. Reject regression against that reference, not only
+        # against the last accepted candidate, to prevent cumulative drift.
+        jobs=[('detail',chain_profiles,specs(f3),1.,.35,True),
+              ('detail_wide',chain_profiles,specs(f3),1.4,.35,True)]
+        if not dense:
+            for prefix,joint_prefix in (('leg','knee'),('arm','elbow')):
+                cs={k:v for k,v in chain_profiles.items() if k.startswith(prefix)}
+                js={k:v for k,v in specs(f3).items() if k.startswith(joint_prefix)}
+                jobs.append((prefix,cs,js,1.,.25,True))
+        for label,cs,js,strength,sw,detailed in jobs:
+            seed=pre_fit[0] if label.startswith('detail') else best[0]
+            try:
+                target,coef=large_body_fit.fit(a,seed,new,protect,seams,cs,js,strength=strength,strain_weight=sw,detailed=detailed)
+                for amount in (1.,.70,.45):
+                    x=seed+(target-seed)*amount
+                    if not valid(x):continue
+                    method='section_fit_'+label
+                    mm=metrics(x,x,f3,method)
+                    if mm is None:continue
+                    proposal=(x,mm)
+                    if choose_balanced(pre_fit,proposal,active,improvement=.06) is pre_fit:continue
+                    if choose_balanced(best,proposal,active,improvement=.025) is best:continue
+                    candidate=accept(x,x,f3,method)
+                    if candidate is None:continue
+                    if choose_balanced(pre_fit,candidate,active,improvement=.06) is pre_fit:continue
+                    old_best=best
+                    best=choose_balanced(best,candidate,active,improvement=.025)
+                    structural_trials.append({'method':method,'passed':True,'chosen':best is not old_best,
+                                              'coefficient_fraction':amount,'coefficients':coef,'metrics':candidate[1]})
+                    if best is not old_best:break
             except (ValueError,np.linalg.LinAlgError) as ex:
                 diagnostics.append({'method':'section_fit_'+label,'failure':str(ex)})
     x,m=best

@@ -3271,6 +3271,7 @@ class CK_OT_eye_detail_shape(SafeOp,Operator):
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=380)
     def draw(self,ctx):
         for k in ('name','side','width','upper','lower','tilt'):self.layout.prop(self,k)
+        self.layout.label(text='안구 소켓은 눈꺼풀 테두리에서 떨어진 주변 피부에 등록')
         self.layout.label(text='파츠 탭에서 안구 및 눈꺼풀 테두리 먼저 등록')
         self.layout.label(text='중립에서 표준 Shape Key 생성 · 안전 제한 표시')
     def run(self,ctx):

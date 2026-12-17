@@ -104,14 +104,17 @@ def torso(base,controls,plane,arm,widths,depths):
 
 def safe_key(base,make,protect,reference,query,counts,minimum=.5):
     """Try bounded explicit strengths. Never silently return a neutral key."""
-    a=np.asarray(base,float);fixed=np.asarray(protect)>1e-8
+    a=np.asarray(base,float);fixed=np.asarray(protect)>1e-8;rejected=[]
     for factor in (1.,.85,.70,.50,.35,.25):
         if factor<minimum:break
         try:x,metrics=make(factor)
-        except ValueError:continue
+        except ValueError as exc:rejected.append((factor,str(exc)));continue
         x=np.asarray(x,np.float32).astype(float)
-        if not np.isfinite(x).all() or not np.array_equal(a[fixed],x[fixed]):continue
-        if np.max(np.linalg.norm(x-a,axis=1))<=1e-7:continue
-        if not any(counts(x,reference)) and not query(x):
-            return x,dict(metrics,factor=factor,max_mm=float(np.max(np.linalg.norm(x-a,axis=1))*1000))
-    raise ValueError('안전한 변형을 찾지 못했습니다. 입력을 줄이거나 기준점/웨이트를 확인하세요.')
+        if not np.isfinite(x).all() or not np.array_equal(a[fixed],x[fixed]):rejected.append((factor,'fixed/nonfinite'));continue
+        if np.max(np.linalg.norm(x-a,axis=1))<=1e-7:rejected.append((factor,'neutral'));continue
+        strain=counts(x,reference);pairs=query(x) if not any(strain) else set()
+        if not any(strain) and not pairs:
+            return x,dict(metrics,factor=factor,max_mm=float(np.max(np.linalg.norm(x-a,axis=1))*1000),rejected=rejected)
+        rejected.append((factor,'strain '+str(strain) if any(strain) else 'contacts '+str(len(pairs))))
+    print('CK_DETAIL_REJECTED',rejected,flush=True)
+    raise ValueError('안전한 변형을 찾지 못했습니다. 입력을 줄이거나 기준점/웨이트를 확인하세요. '+str(rejected[-1] if rejected else ''))

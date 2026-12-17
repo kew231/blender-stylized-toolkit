@@ -75,12 +75,23 @@ for name,a,faces,head,front,frac,level,eye_fixtures in fixtures:
             gap=np.abs(np.linalg.norm(a-center,axis=1)/radius-1)
             near=np.flatnonzero((gap<.20)&(front*(a[:,1]-center[1])>radius*.1))
             angle=np.arctan2(a[near,2]-center[2],a[near,0]-center[0])
-            anchors=[];rim=[]
-            for lo in np.linspace(-np.pi,np.pi,24,endpoint=False):
-                ids=near[(angle>=lo)&(angle<lo+np.pi/12)]
-                ids=ids[np.argsort(gap[ids])]
-                if len(ids)>=2:rim.append(int(ids[0]));anchors.append(int(ids[1]))
-            assert len(rim)>=12
+            rim=[]
+            for lo in np.linspace(-np.pi,np.pi,12,endpoint=False):
+                ids=near[(angle>=lo)&(angle<lo+np.pi/6)]
+                if len(ids):rim.append(int(ids[np.argmin(gap[ids])]))
+            assert len(rim)>=10
+            # Socket anchors represent surrounding orbital skin, not the next
+            # subdivided vertex on the deforming lid. Require physical spacing.
+            dist=np.min(np.linalg.norm(a[:,None,:]-a[rim][None,:,:],axis=2),axis=1)/radius
+            rad=np.linalg.norm(a-center,axis=1)/radius
+            candidates=np.flatnonzero((dist>=.20)&(rad<1.65)&(front*(a[:,1]-center[1])>-.25*radius))
+            ang=np.arctan2(a[candidates,2]-center[2],a[candidates,0]-center[0])
+            anchors=[]
+            for lo in np.linspace(-np.pi,np.pi,12,endpoint=False):
+                ids=candidates[(ang>=lo)&(ang<lo+np.pi/6)]
+                if len(ids):anchors.append(int(ids[np.argmin(np.abs(dist[ids]-.40)+.15*np.abs(rad[ids]-1.25))]))
+            assert len(anchors)>=6
+            print('CK_DENSE_EYE_ANCHORS',eye_name,'min_radius_fraction',float(dist[anchors].min()),flush=True)
             em=bpy.data.meshes.new(eye_name);em.from_pydata(ep.tolist(),[],ef);em.update()
             eo=bpy.data.objects.new(eye_name,em);ctx.scene.collection.objects.link(eo)
             pid=ck.add_part(ctx,b,eo,anchors,eye_name,'EYE_SCALE')

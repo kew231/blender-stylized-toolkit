@@ -1,3 +1,5 @@
+For dense lids, choose socket anchors distributed on surrounding orbital skin, not immediately adjacent subdivided rim vertices. Tight fixed-anchor spacing can prevent safe deformation. Failed safety attempts report diagnostic reasons.
+
 # v0.10.0 RC — eye and body details
 Eye detail: explicitly register each eye socket and selected eyelid rim in Parts. The new shape-key operator changes aperture, width and cant angle per eye or both, preserving radial gap to the registered globe surface (sphere fallback only if previously selected). Geodesic support is limited to local connected skin and socket anchors/manual masks are fixed. Body detail: independent torso width/depth profiles and radial upper-arm, forearm, thigh and calf shaping use confirmed landmarks and chain weights. Standard relative keys are created at value 0. Safety backoff is explicit; values are not guaranteed on arbitrary topology. Combine keys cautiously; independent validation does not guarantee a mixed shape. New detail scopes: EYES, TORSO, LIMBS. No skeletal retarget or automatic muscle recognition.
 

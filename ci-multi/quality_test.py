@@ -147,7 +147,9 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                     c=ck.get_cache(b);key=b.data.shape_keys.key_blocks['Large_'+preset];x=ck.key_coords(key)
                     metrics=dict(c['large_body_metrics'],seconds=time.perf_counter()-start)
                     assert not ck.overlap_query(c,True)(x) and metrics['factor']>=.25 and metrics['mean_factor']>=metrics['factor']
-                    for u in (.25,.5,.75,1.):assert not ck.overlap_query(c,True)(a+(x-a)*u)
+                    for u in ck.large_body_quality.SAMPLES:assert not ck.overlap_query(c,True)(a+(x-a)*u)
+                    if metrics['reference'] is not None:
+                        for k,f in metrics['reference']['channel_factors'].items():assert metrics['channel_factors'][k]>=f-1e-9
                     key.value=1.;ck.evaluate(b,ctx,True,False);np.testing.assert_allclose(ck.get_cache(b)['visible'],x,atol=1e-7,rtol=0)
                     key.value=0.;ck.evaluate(b,ctx,True,False);np.testing.assert_array_equal(ck.basis(b),a)
                     row['large_body'][preset]=metrics

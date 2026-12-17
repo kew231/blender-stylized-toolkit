@@ -1,3 +1,6 @@
+# v0.11.1 RC — verified candidate comparison
+Keep the second-iteration field as a compatibility reference. Independently validate continuous and polished alternatives, rejecting active channel regression. Prefer lower normalized displacement roughness at equal strength. Eight sampled key weights and a final full BVH audit; bounded contact search for dense geometry. Report measured section widths and selected method. Not continuous collision certification or anatomical accuracy.
+
 Third iteration: continuous knee/elbow radial profiles, softened proximal leg support and bounded displacement-field polishing rather than smoothing the original mesh. Head/feet/hands/protected points are pinned during polish. Added high-density compound body tests.
 
 Second iteration: conservative inward leg-clearance cap, monotone Hermite axial mapping, sampled-path endpoint repair, and independent verified channel-family backoff. Actual retained factors are reported in Performance. Width and length may be reduced independently.

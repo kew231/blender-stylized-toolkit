@@ -76,7 +76,7 @@ for name,a,faces,head,front,frac,level,eye_fixtures in fixtures:
                 start=time.perf_counter();assert bpy.ops.ck.large_body('EXEC_DEFAULT',name='DenseLarge_'+preset,**params)=={'FINISHED'}
                 c=ck.get_cache(b);y=ck.key_coords(b.data.shape_keys.key_blocks['DenseLarge_'+preset])
                 row['large_body'][preset]=dict(c['large_body_metrics'],seconds=time.perf_counter()-start)
-                for u in (.25,.5,.75,1.):assert not ck.overlap_query(c,True)(a+(y-a)*u)
+                for u in ck.large_body_quality.SAMPLES:assert not ck.overlap_query(c,True)(a+(y-a)*u)
         for eye_name,ep,ef in eye_fixtures:
             center,radius,res=ck.eye.sphere_proxy(ep)
             gap=np.abs(np.linalg.norm(a-center,axis=1)/radius-1)

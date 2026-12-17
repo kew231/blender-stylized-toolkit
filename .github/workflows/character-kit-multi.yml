@@ -44,6 +44,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Character-Kit-0.11.0-multi-model
+          name: Character-Kit-0.11.1-multi-model
           path: multi-results/
           if-no-files-found: error

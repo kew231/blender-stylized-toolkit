@@ -334,7 +334,7 @@ def separate_contact_candidates(raw,triangles,pairs,query,graph,protect,seams,va
     return x,len(contacts)
 
 
-def coherent_contact_repair(base,raw,triangles,pairs,query,graph,protect,seams,valid=lambda x:True,limit=None):
+def coherent_contact_repair(base,raw,triangles,pairs,query,graph,protect,seams,valid=lambda x:True,limit=None,max_queries=None):
     """Try a common local displacement before reducing the global morph.
     The original geometry of a newly intersecting pair is nonintersecting in
     the baseline audit. A shared translation preserves that local relation.
@@ -342,7 +342,7 @@ def coherent_contact_repair(base,raw,triangles,pairs,query,graph,protect,seams,v
     """
     a=np.asarray(base,float);r=np.asarray(raw,float);t=np.asarray(triangles,int)
     fixed=np.asarray(protect)>1e-8;limit=float(np.linalg.norm(np.ptp(a,axis=0))*.008 if limit is None else limit)
-    x=r.copy();contacts=set(pairs)
+    x=r.copy();contacts=set(pairs);queries=0
     from . import surface_smooth
     for _ in range(min(8,max(2,len(contacts)*2))):
         if not contacts:return x,0
@@ -374,7 +374,8 @@ def coherent_contact_repair(base,raw,triangles,pairs,query,graph,protect,seams,v
                         current[sel]=.65*avg[sel];current[stop]=corr[stop];current[~freedom]=0
                     cand=share_correction(x,x+current,freedom,seams)
                     if np.max(np.linalg.norm(cand-r,axis=1))>limit or not valid(cand):continue
-                    hit=query(cand);err=float(np.sum((cand-r)**2))
+                    if max_queries is not None and queries>=max_queries:return best,len(best_contacts)
+                    hit=query(cand);queries+=1;err=float(np.sum((cand-r)**2))
                     if (len(hit),err)<(len(best_contacts),best_err):
                         best,best_contacts,best_err=cand,hit,err
             if not best_contacts:break

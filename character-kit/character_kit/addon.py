@@ -12,12 +12,12 @@ from mathutils.kdtree import KDTree
 import json, os, uuid, time, traceback
 from pathlib import Path
 import numpy as np
-from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure, quick_shape, shape_quality, proportion, silhouette, detail_shapes, large_body
+from . import core, precision, eye, face, volume, wizard, surface_smooth, landmark_guide, landmark_weights, arm_support, auto_detail, detail_link, adaptive_engine, body_chain, mesh_audit, final_solver, structure, quick_shape, shape_quality, proportion, silhouette, detail_shapes, large_body, large_body_quality
 
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
 FOLLOW_ROT='ck_detail_follow_rotation'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.11.0'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.11.1'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -3415,10 +3415,10 @@ class CK_OT_large_body(SafeOp,Operator):
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];neutral_controls(b,d,c['handles']);name=detail_key_name(b,self.name)
         a=c['base'];fixed=detail_fixed(c);weight_seams(c)
-        plan=large_body.prepare(a,d['controls'],d['plane'],c['weights'],weight_graph(c,True))
+        plan=large_body_quality.prepare(a,d['controls'],d['plane'],c['weights'],weight_graph(c,True))
         values=np.array([getattr(self,k) for k in large_body.NAMES])/100
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
-        x,metrics=large_body.solve(a,plan,values,fixed,c['seam_batches'],ref,c['smooth_graph'],overlap_query(c,True),c['triangles'])
+        x,metrics=large_body_quality.solve(a,plan,values,fixed,c['seam_batches'],ref,c['smooth_graph'],overlap_query(c),c['triangles'],overlap_query(c,True))
         detail_key_write(b,name,x);c['large_body_metrics']=metrics
         self.report({'WARNING'} if metrics['factor']<1 else {'INFO'},f"대폭 체형 Shape Key 생성 / 평균 적용 {metrics['mean_factor']:.0%} · 최소 {metrics['factor']:.0%}")
 

@@ -445,4 +445,27 @@ class Selection(unittest.TestCase):
         for i in range(4):
             plus,_=m.triangle_values(x+1e-6*b[:,:,i],(ids,inv))
             for k in range(3):np.testing.assert_allclose((plus[k]-val[k])/1e-6,jac[k][:,i],atol=1e-6)
+    def test_redistribute_projection_stays_on_incident_surface(self):
+        r=q.large_body_redistribute
+        a=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[1.,1.,0.]])
+        tri=np.array([[0,1,2],[1,3,2]])
+        active=np.array([True,False,True,False])
+        proposed=a+np.array([.2,.1,.5])
+        x=r.project(proposed,a,r.projection_specs(a,tri,active))
+        np.testing.assert_array_equal(x[~active],a[~active])
+        np.testing.assert_allclose(x[active,2],0.,atol=1e-12)
+        np.testing.assert_allclose(x[0],[.2,.1,0.],atol=1e-12)
+        self.assertGreater(np.linalg.norm(x[0]-a[0]),.1)
+    def test_redistribute_analytic_triangle_gradient(self):
+        r=q.large_body_redistribute
+        x=np.array([[[0.,0.,0.],[.7,.1,0.],[.1,.9,.1]]])
+        val,g=r.log_grad(x)
+        b=np.random.default_rng(4).normal(size=x.shape)*.1
+        plus,_=r.log_grad(x+b*1e-6)
+        np.testing.assert_allclose((plus-val)/1e-6,np.sum(g*b[...,None],axis=(1,2)),atol=1e-6)
+    def test_redistribute_inverse_rotation_gradient(self):
+        r=q.large_body_redistribute
+        g=np.array([[[[1.],[0.],[0.]]]])
+        axis=np.array([0.,0.,1.])
+        np.testing.assert_allclose(r.rotate_back(g,axis,np.array([[np.pi/2]]))[0,0,:,0],[0.,-1.,0.],atol=1e-12)
 if __name__=='__main__':unittest.main()

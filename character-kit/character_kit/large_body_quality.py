@@ -450,6 +450,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     contour=contour_specs(a,new)
     chain_profiles=chain_profile_specs(a,new)
     fullness=joint_fullness_specs(a,new)
+    exact_sections=large_body_fit.cut_specs(a,new,reference[0])
     def specs(f):
         key=tuple(f)
         if key not in joint_cache:joint_cache[key]=joint_targets(a,new,values*f,reference)
@@ -489,7 +490,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             if ids.sum()<6:continue
             width=lambda y:float(np.percentile(y[ids,0],95)-np.percentile(y[ids,0],5))
             sections[name]={'base_mm':width(a)*1000,'target_mm':width(r)*1000,'actual_mm':width(x)*1000}
-        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)),chain_profile=chain_profile_metrics(x,chain_profiles),joint_fullness=joint_fullness_metrics(x,fullness),prominence=prominence_metrics(x,chain_profiles))
+        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)),chain_profile=chain_profile_metrics(x,chain_profiles),joint_fullness=joint_fullness_metrics(x,fullness),prominence=prominence_metrics(x,chain_profiles),exact_prominence=large_body_fit.cut_metrics(x,exact_sections))
     def accept(x,r,f,method):
         x=np.asarray(x,np.float32).astype(float)
         if not valid(x):return None
@@ -727,6 +728,36 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     if best is not old_best:break
             except (ValueError,np.linalg.LinAlgError) as ex:
                 diagnostics.append({'method':'section_fit_'+label,'failure':str(ex)})
+    if large_body_field.large_body_profiles.soft_mass_request(values*f3) and exact_sections:
+        # Optimize on actual edge-plane intersections, not vertex sampling.
+        # Existing vertex-band checks remain independent non-regression gates.
+        seed=pre_fit[0]
+        for strength,sw in ((1.,.5),(1.4,.35)):
+            try:
+                target,coef=large_body_fit.fit(a,seed,new,protect,seams,exact_sections,specs(f3),strength=strength,strain_weight=sw,detailed=True,exact=True)
+                for amount in (1.,.75,.5):
+                    x=seed+(target-seed)*amount
+                    if not valid(x):continue
+                    mm=metrics(x,x,f3,'section_fit_exact')
+                    if mm is None:continue
+                    proposal=(x,mm)
+                    if choose_balanced(pre_fit,proposal,active,improvement=.06) is pre_fit:continue
+                    old=best[1]['exact_prominence'];newm=mm['exact_prominence']
+                    if old.keys()!=newm.keys() or not old:continue
+                    if any(newm[n]['mean_scale']<old[n]['mean_scale']-.035 or newm[n]['mean_scale']>old[n]['mean_scale']+.06 for n in old):continue
+                    if any(newm[n][k]>old[n][k]+.025 for n in old for k in ('peak_p95','notch_p95')):continue
+                    score=lambda m:sum(v['peak_p95']+v['notch_p95'] for v in m.values())
+                    if score(newm)>=score(old)*.93:continue
+                    if choose_balanced(best,proposal,active,improvement=-.02) is best:continue
+                    candidate=accept(x,x,f3,'section_fit_exact')
+                    if candidate is None:continue
+                    if choose_balanced(pre_fit,candidate,active,improvement=.06) is pre_fit:continue
+                    best=candidate
+                    structural_trials.append({'method':'section_fit_exact','passed':True,'chosen':True,
+                                              'coefficient_fraction':amount,'coefficients':coef,'metrics':candidate[1]})
+                    break
+            except (ValueError,np.linalg.LinAlgError) as ex:
+                diagnostics.append({'method':'section_fit_exact','failure':str(ex)})
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
@@ -739,5 +770,5 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

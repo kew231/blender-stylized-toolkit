@@ -173,7 +173,7 @@ def pose_metrics(x,a,specs):
         ids,tri,*_=spec;area,compact=triangle(x[ids][tri])
         good=(area>1e-15)&(compact>1e-8)
         if good.sum()<8:continue
-        for angle in (45,90,120):
+        for angle in (-120,-90,-45,45,90,120):
             p,_=pose(x,a,spec,angle);ar,qu=triangle(p)
             out[name+'_'+str(angle)]=dict(compression=float(np.percentile(np.maximum(-np.log(np.maximum(ar[good]/area[good],1e-12)),0),95)),shape=float(np.percentile(np.maximum(-np.log(np.maximum(qu[good]/compact[good],1e-12)),0),95)))
     return out
@@ -187,17 +187,21 @@ def pose_rows(x,a,b,specs):
         cr=np.cross(u,v);area=np.linalg.norm(cr,axis=1)
         dc=np.cross(du.transpose(0,2,1),v[:,None,:])+np.cross(u[:,None,:],dv.transpose(0,2,1))
         derivative=np.einsum('ni,npi->np',cr,dc)/np.maximum(area**2,1e-30)[:,None]
-        return area,derivative
+        den=np.sum(u*u+v*v+(v-u)**2,axis=1)
+        dden=2*(np.einsum('ni,nip->np',u,du)+np.einsum('ni,nip->np',v,dv)+np.einsum('ni,nip->np',v-u,dv-du))
+        compact=2*np.sqrt(3)*area/np.maximum(den,1e-30)
+        return area,derivative,compact,derivative-dden/np.maximum(den,1e-30)[:,None]
     for spec in specs.values():
         ids,tri,*_=spec
-        ar0,j0=area_jac(x[ids][tri],b[ids][tri])
-        for angle in (90,120):
-            p,j=pose(x,a,spec,angle,b);ar,d=area_jac(p,j)
-            r=np.log(np.maximum(ar/np.maximum(ar0,1e-30),1e-12))
-            good=(ar0>1e-15)&(ar>1e-15)&(r<-.15)
-            if not good.any():continue
-            w=np.sqrt(np.minimum(-r[good],2.))/np.sqrt(len(r))
-            rr.extend((r[good]+.15)*w);jj.extend((d[good]-j0[good])*w[:,None])
+        ar0,j0,q0,k0=area_jac(x[ids][tri],b[ids][tri])
+        for angle in (-120,-90,90,120):
+            p,j=pose(x,a,spec,angle,b);ar,d,q,k=area_jac(p,j)
+            for neutral,bent,jn,jb,threshold in ((ar0,ar,j0,d,.15),(q0,q,k0,k,.10)):
+                r=np.log(np.maximum(bent/np.maximum(neutral,1e-30),1e-12))
+                good=(neutral>1e-15)&(bent>1e-15)&(r<-threshold)
+                if not good.any():continue
+                w=np.sqrt(np.minimum(-r[good],2.))/np.sqrt(len(r))
+                rr.extend((r[good]+threshold)*w);jj.extend((jb[good]-jn[good])*w[:,None])
     return np.asarray(jj).reshape(-1,b.shape[2]),np.asarray(rr)
 
 def optimize(a,seed,plan,protect,seams,section_specs,joint_specs,poses,pose_weight=.25):

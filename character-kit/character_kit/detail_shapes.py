@@ -2,7 +2,25 @@
 No automatic anatomy recognition, topology edits or persistent weight changes.
 """
 import numpy as np
+import heapq
 from . import structure,eye,final_solver,surface_smooth
+
+def geodesic_support(base,graph,seeds,allowed,limit):
+    a=np.asarray(base,float);src,dst=graph[:2]
+    take=allowed[src]&allowed[dst];u=src[take];v=dst[take]
+    lengths=np.linalg.norm(a[u]-a[v],axis=1);adj={}
+    for i,j,l in zip(u,v,lengths):adj.setdefault(int(i),[]).append((int(j),float(l)))
+    dist=np.full(len(a),np.inf);owner=np.full(len(a),-1,int);heap=[]
+    for i in np.flatnonzero(seeds&allowed):
+        dist[i]=0.;owner[i]=i;heapq.heappush(heap,(0.,int(i)))
+    while heap:
+        value,i=heapq.heappop(heap)
+        if value!=dist[i]:continue
+        for j,length in adj.get(i,()):
+            nd=value+length
+            if nd<=limit and nd<dist[j]:
+                dist[j]=nd;owner[j]=owner[i];heapq.heappush(heap,(nd,j))
+    return dist,owner
 
 def eye_field(base,points,ids,surface,graph,locked,seams,side,width,upper,lower,tilt):
     a=np.asarray(base,float);ids,gap=eye.rim_reference(a,points,ids,surface)
@@ -25,14 +43,18 @@ def eye_field(base,points,ids,surface,graph,locked,seams,side,width,upper,lower,
     if len(free)<6:raise ValueError('at least six unprotected rim points required')
     corr=np.zeros_like(a);corr[free]=(target-a[ids])[~fixed[ids]]
     seeds=np.zeros(len(a),bool);seeds[free]=True
-    # Limit diffusion to connected rings close to the actual globe.
+    # Physical geodesic distance rather than a fixed number of edge rings:
+    # the same anatomical support remains usable on subdivided meshes.
     near=(np.linalg.norm(a-center,axis=1)<radius*1.85)&~fixed
-    freedom=final_solver.grow(seeds,graph,4)&near
-    anchor=corr.copy()
-    for _ in range(8):
+    limit=radius*.72
+    dist,owner=geodesic_support(a,graph,seeds,near,limit)
+    freedom=(owner>=0)&near;anchor=corr.copy()
+    fade=structure.smooth(1-np.minimum(dist,limit)/limit)
+    corr[freedom]=anchor[owner[freedom]]*fade[freedom,None]
+    for _ in range(10):
         avg=surface_smooth.average(corr,graph)
         sel=freedom&~seeds
-        corr[sel]=.78*avg[sel]
+        corr[sel]=.80*avg[sel]*np.sqrt(fade[sel])
         corr[seeds]=anchor[seeds];corr[~freedom]=0
     out=final_solver.share_correction(a,a+corr,freedom,seams)
     return out,free,target[~fixed[ids]],freedom
@@ -85,7 +107,9 @@ def safe_key(base,make,protect,reference,query,counts,minimum=.5):
     a=np.asarray(base,float);fixed=np.asarray(protect)>1e-8
     for factor in (1.,.85,.70,.50,.35,.25):
         if factor<minimum:break
-        x,metrics=make(factor);x=np.asarray(x,np.float32).astype(float)
+        try:x,metrics=make(factor)
+        except ValueError:continue
+        x=np.asarray(x,np.float32).astype(float)
         if not np.isfinite(x).all() or not np.array_equal(a[fixed],x[fixed]):continue
         if np.max(np.linalg.norm(x-a,axis=1))<=1e-7:continue
         if not any(counts(x,reference)) and not query(x):

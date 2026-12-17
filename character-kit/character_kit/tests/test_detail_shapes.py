@@ -17,6 +17,12 @@ class DetailShapes(unittest.TestCase):
         x,ids,target,mask=d.eye_field(a,points,list(range(24)),None,ss.prepare(a,e),fixed,(),1,.1,.15,.05,4)
         np.testing.assert_allclose(np.linalg.norm(x[ids],axis=1),1,atol=1e-12)
         np.testing.assert_array_equal(x[fixed],a[fixed]);self.assertGreater(np.max(np.abs(x-a)),.01)
+    def test_geodesic_does_not_jump_disconnected_skin(self):
+        a=np.array([[0,0,0],[.1,0,0],[.2,0,0],[.1,.01,0],[.2,.01,0]])
+        graph=ss.prepare(a,[(0,1),(1,2),(3,4)])
+        dist,owner=d.geodesic_support(a,graph,np.array([True,False,False,False,False]),np.ones(5,bool),.15)
+        self.assertAlmostEqual(dist[1],.1);self.assertEqual(owner[1],0)
+        self.assertTrue(np.all(owner[2:]==-1))
     def test_safe_key_reports_backoff(self):
         a=np.zeros((3,3));fixed=np.array([True,False,False])
         def make(f):

@@ -3295,7 +3295,13 @@ class CK_OT_eye_detail_shape(SafeOp,Operator):
                 x+=y-a;claimed|=active
                 err=float(np.sqrt(np.mean(np.sum((y[ids]-target)**2,axis=1))))
                 if err>max(1e-6,float(np.sqrt(np.mean(np.sum((target-a[ids])**2,axis=1))))*.10):raise ValueError('눈꺼풀 테두리 목표 오차 초과')
-                metrics[pid]={'rim':len(ids),'target_error_mm':err*1000,'moved_vertices':int(np.count_nonzero(np.any(y!=a,axis=1)))}
+                center,radius,_=eye.sphere_proxy(points)
+                def gaps(coords):
+                    v=coords[ids]-center;length=np.linalg.norm(v,axis=1)
+                    return length-(radius if surf is None else surf(v/length[:,None]))
+                gap_error=float(np.max(np.abs(gaps(y)-gaps(a))))
+                if gap_error>radius*.005:raise ValueError('눈꺼풀 표면 간격 오차 초과')
+                metrics[pid]={'rim':len(ids),'target_error_mm':err*1000,'max_gap_error_mm':gap_error*1000,'moved_vertices':int(np.count_nonzero(np.any(y!=a,axis=1)))}
             return x,{'eyes':metrics}
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
         x,metrics=detail_shapes.safe_key(a,make,fixed,ref,overlap_query(c,True),adaptive_engine.distortion_counts)
@@ -3356,7 +3362,24 @@ class CK_OT_body_detail_shape(SafeOp,Operator):
                     dd,w=detail_shapes.segment(a,start,end,mask,self.amount*f/100)
                     delta+=dd;support|=w>1e-8
             x=final_solver.share_correction(a,a+delta,support&~fixed,c['seam_batches'])
-            return x,{'region':self.region,'moved_vertices':int(np.count_nonzero(np.any(x!=a,axis=1)))}
+            metrics={'region':self.region,'moved_vertices':int(np.count_nonzero(np.any(x!=a,axis=1)))}
+            if self.region=='TORSO':
+                metrics['max_vertical_error_mm']=float(np.max(np.abs(x[:,2]-a[:,2]))*1000)
+            else:
+                metrics['segments']=[]
+                for start,end,mask in plans:
+                    _,w=detail_shapes.segment(a,start,end,mask,self.amount*f/100)
+                    axis=(end-start)/np.linalg.norm(end-start);v=a-start
+                    radial=v-(v@axis)[:,None]*axis
+                    ids=(w>.65)&~fixed&(np.linalg.norm(radial,axis=1)>1e-8)
+                    if ids.sum()<4:raise ValueError('세밀 변형 중심부 표본 부족')
+                    vx=x[ids]-start;rx=vx-(vx@axis)[:,None]*axis
+                    ratio=np.linalg.norm(rx,axis=1)/np.linalg.norm(radial[ids],axis=1)-1
+                    target=self.amount*f/100
+                    achieved=float(np.median(ratio))
+                    if target and achieved/target<.55:raise ValueError('세밀 변형 반응 부족')
+                    metrics['segments'].append({'core_vertices':int(ids.sum()),'median_radial_percent':achieved*100,'max_axial_error_mm':float(np.max(np.abs((x[ids]-a[ids])@axis))*1000)})
+            return x,metrics
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
         x,metrics=detail_shapes.safe_key(a,make,fixed,ref,overlap_query(c,True),adaptive_engine.distortion_counts)
         detail_key_write(b,name,x);c['body_detail_metrics']=metrics

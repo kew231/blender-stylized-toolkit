@@ -129,6 +129,9 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                     x=ck.key_coords(b.data.shape_keys.key_blocks['Detail_'+region]);c=ck.get_cache(b)
                     assert np.isfinite(x).all() and not ck.overlap_query(c,True)(x)
                     row['body_detail'][region]=c['body_detail_metrics']
+                    key=b.data.shape_keys.key_blocks['Detail_'+region];key.value=1.;ck.evaluate(b,ctx,True,False)
+                    np.testing.assert_allclose(ck.get_cache(b)['visible'],x,atol=1e-7,rtol=0)
+                    key.value=0.;ck.evaluate(b,ctx,True,False)
                     render(x,faces,name+'_detail_'+region,head,front,full=True)
                 except Exception as ex:row['body_detail'][region]={'error':repr(ex)}
         # Public eye meshes: heuristic rim candidates only; no hand-annotated eyelid ground truth.
@@ -173,6 +176,13 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
             c=ck.get_cache(b);x=ck.key_coords(b.data.shape_keys.key_blocks['EyeDetail'])
             assert not ck.overlap_query(c,True)(x)
             row['eye_detail']=c['eye_detail_metrics']
+            matrices={pid:ck.arr(ck.local_matrix(o,b)) for pid,o in c['parts'].items()}
+            key=b.data.shape_keys.key_blocks['EyeDetail'];key.value=1.;ck.evaluate(b,ctx,True,False)
+            np.testing.assert_allclose(ck.get_cache(b)['visible'],x,atol=1e-7,rtol=0)
+            for pid,o in c['parts'].items():np.testing.assert_allclose(ck.arr(ck.local_matrix(o,b)),matrices[pid],atol=1e-6,rtol=0)
+            key.value=0.;ck.evaluate(b,ctx,True,False)
+            np.testing.assert_array_equal(ck.basis(b),a)
+            for k,v in weights.items():np.testing.assert_array_equal(ck.get_cache(b)['weights'][k],v)
             render(x,faces,name+'_eye_detail',head,front,eye_geometry=[(ep,ef) for _,ep,ef in eye_fixtures])
         except Exception as ex:row['eye_detail']={'error':repr(ex)}
         # Independent full BVH equivalence and warm local query timings.

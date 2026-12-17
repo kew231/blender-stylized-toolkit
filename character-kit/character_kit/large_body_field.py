@@ -150,12 +150,38 @@ def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2,radial_gain=1.)
     gate=quintic(path/(.48*l))*quintic((l+m-path)/(.48*m))
     return displacement+(gate*np.asarray(radial_gain))[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
 
-def deform(base,plan,values,protect,seams,measured=False,mass=False):
+def arm_chord(a,s,e,w,upper,fore,radius,depth,radial_gain=1.):
+    """Single cross-section coordinate for the entire arm.
+    Both the source and target centerline interpolate exact landmarks.
+    Avoid mixing two different radial projections inside the elbow.
+    """
+    chord=w-s;length=np.linalg.norm(chord)
+    if length<1e-8:raise ValueError('invalid arm chord')
+    axis=chord/length;j=float((e-s)@axis)
+    if not .15*length<j<.85*length:
+        return arm_field(a,s,e,w,upper,fore,radius,depth,axial_plateau,radial_gain)
+    path=(a-s)@axis
+    tc=np.clip(path,0.,length)
+    knots=[0.,j,length];dest=[0.,j*(1+upper),j*(1+upper)+(length-j)*(1+fore)]
+    source=np.array([s,e,w])
+    target=np.array([s,s+(e-s)*(1+upper),s+(e-s)*(1+upper)+(w-e)*(1+fore)])
+    mapped=tc+axial_plateau(tc,knots,[1+upper,1+fore])
+    rest=np.column_stack([centerline(tc,knots,source[:,i]) for i in range(3)])
+    deformed=np.column_stack([centerline(mapped,dest,target[:,i]) for i in range(3)])
+    displacement=deformed-rest
+    radial=a-rest-(np.maximum(path-length,0.)+np.minimum(path,0.))[:,None]*axis
+    front=np.array([0.,1.,0.]);front-=axis*np.dot(front,axis)
+    front/=max(np.linalg.norm(front),1e-12)
+    radial_depth=(radial@front)[:,None]*front
+    gate=quintic(path/(.46*j))*quintic((length-path)/(.46*(length-j)))
+    return displacement+(gate*np.asarray(radial_gain))[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
+
+def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False):
     """Single partition-of-unity torso/leg/arm field from anatomical sections.
     Scale existing radial offsets rather than generating new muscle peaks.
     """
     a=np.asarray(base,float);v=np.asarray(values,float)
-    if mass:measured=True
+    if mass or chord:measured=True
     if v.shape!=core.LIMITS.shape or not np.isfinite(v).all() or np.any(np.abs(v)>core.LIMITS+1e-9):raise ValueError('invalid large body values')
     shoulder,chest,waist,hip,depth,ar,lr,upper,fore,thigh,calf,torso,neck=v
     k=plan['k'];h=plan['h'];plane=plan['plane'];levels=plan['levels'];z=a[:,2]
@@ -227,5 +253,6 @@ def deform(base,plan,values,protect,seams,measured=False,mass=False):
             if n>1e-8:
                 front/=n;other=np.cross(axis,front)
                 gain=large_body_profiles.mass_gain(a,(a-sh)@axis/length,mask,(front,other))
-        d+=(shift+arm_field(a,sh,el,wr,upper,fore,ar,depth,axial_map,gain))*(weight/norm)[:,None]
+        arm_delta=arm_chord(a,sh,el,wr,upper,fore,ar,depth,gain) if chord else arm_field(a,sh,el,wr,upper,fore,ar,depth,axial_map,gain)
+        d+=(shift+arm_delta)*(weight/norm)[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)

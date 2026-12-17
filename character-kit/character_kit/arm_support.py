@@ -242,10 +242,13 @@ def weights(base,graph,profile,region,point,radius):
     # independently validated foot-to-calf component has exclusive ownership
     # of the lower limb. Remove it BEFORE component selection or attachment.
     from . import body_chain
+    exclusion=np.ones(len(a))
     body=body_chain.detect(a,profile['plane'])
     if body is not None:
         leg=body_chain.leg_component(a,graph,body,profile['side'])
-        if leg is not None:allowed &= ~leg
+        if leg is not None:
+            exclusion=body_chain.exclusion_gate(graph,leg,height*.065)
+            allowed &= exclusion>0.
     # A connected tube (and small nearby distal islands such as nails), not
     # whatever happens to share a projected X coordinate.
     remaining=allowed.copy();components=[]
@@ -289,7 +292,7 @@ def weights(base,graph,profile,region,point,radius):
     gate=np.clip((lateral-floor)/max(length*(.17 if region=='SHOULDER' else .085),height*(.055 if region=='SHOULDER' else .025)),0,1)
     gate=gate*gate*(3-2*gate)
     if 'anchors' in profile or profile.get('oblique'):gate=np.where(along>length*.35,1.,gate)
-    w=np.minimum(w,gate)
+    w=np.minimum(np.minimum(w,gate),exclusion)
     # Soften shoulder boundary into adjacent torso only; do not taper a
     # distal finger merely because it lies away from the estimated arm axis.
     if region=='SHOULDER':
@@ -297,6 +300,6 @@ def weights(base,graph,profile,region,point,radius):
         radial_fade=radial_fade*radial_fade*(3-2*radial_fade)
         proximal=np.clip((end-along)/max(end-begin,1e-12),0,1)
         w*=1-proximal*(1-radial_fade)
-    distal=allowed&(along>=end)
+    distal=allowed&(along>=end)&(exclusion>=.999)
     if not distal.any() or visited[distal].mean()<.75:return None
     return w if np.max(w)>0 else None

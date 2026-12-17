@@ -290,4 +290,36 @@ class Selection(unittest.TestCase):
             np.testing.assert_allclose(np.ptp(y,axis=0)[1:],[.10*1.45,.06*1.15],atol=1e-12)
             y=a+field(a,s,e,w,0.,0.,0.,0.,radial_gain=.5,depth_gain=1.5)
             np.testing.assert_allclose(y,a,atol=1e-12)
+    def test_section_fit_basis_preserves_protection_and_ends(self):
+        z=np.linspace(0,1,101);ang=np.linspace(0,2*np.pi,24,endpoint=False)
+        a=np.array([[.2+.08*np.cos(u),.07*np.sin(u),t] for t in z for u in ang])
+        p=np.array([.2,0.,1.]);k=np.array([.2,0.,.5]);an=np.array([.2,0.,0.])
+        plan=dict(legs=[(p,k,an,np.ones(len(a)))],arms=[])
+        fixed=(a[:,2]>.3)&(a[:,2]<.32)
+        b=q.large_body_fit.basis(a,plan,'legs',fixed,[])
+        self.assertEqual(b.shape,(len(a),3,17))
+        np.testing.assert_array_equal(b[fixed],0.)
+        np.testing.assert_array_equal(b[(a[:,2]==0)|(a[:,2]==1)],0.)
+        self.assertTrue(np.isfinite(b).all())
+    def test_section_fit_reduces_measured_distortion_without_reducing_width(self):
+        z=np.linspace(0,1,141);ang=np.linspace(0,2*np.pi,24,endpoint=False)
+        a=np.array([[.2+.08*np.cos(u),.08*np.sin(u),t] for t in z for u in ang])
+        p=np.array([.2,0.,1.]);k=np.array([.2,0.,.5]);an=np.array([.2,0.,0.])
+        plan=dict(legs=[(p,k,an,np.ones(len(a)))],arms=[],h=1.)
+        raw=a.copy()
+        gain=1.3+.16*np.exp(-((a[:,2]-.34)/.11)**2)-.10*np.exp(-((a[:,2]-.62)/.11)**2)
+        raw[:,:2]=(raw[:,:2]-[.2,0.])*gain[:,None]+[.2,0.]
+        n=len(ang);edges=[]
+        for i in range(len(z)):
+            for j in range(n):
+                v=i*n+j;edges.append((v,i*n+(j+1)%n))
+                if i<len(z)-1:edges.append((v,v+n))
+        edges=np.array(edges);target=np.linalg.norm(raw[edges[:,1]]-raw[edges[:,0]],axis=1)
+        spec={'knee_0':(edges,target,np.ones(len(edges)),np.ones(len(a)))}
+        cs=q.chain_profile_specs(a,plan)
+        fit,report=q.large_body_fit.fit(a,raw,plan,np.zeros(len(a)),[],cs,spec)
+        old=q.prominence_metrics(raw,cs)['leg_0'];new=q.prominence_metrics(fit,cs)['leg_0']
+        self.assertLess(new['peak_p95']+new['notch_p95'],old['peak_p95']+old['notch_p95'])
+        self.assertLess(abs(new['mean_scale']-old['mean_scale']),.035)
+        self.assertIn('legs',report)
 if __name__=='__main__':unittest.main()

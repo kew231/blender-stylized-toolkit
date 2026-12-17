@@ -339,4 +339,35 @@ class Selection(unittest.TestCase):
         basis=np.zeros((len(a),3,1));basis[:,0,0]=a[:,0]-.2
         width,deriv=f.cut_width(a,c,np.array([1.,0.,0.]),basis)
         self.assertAlmostEqual(width,deriv[0],places=10)
+    def test_v2_signed_sections_detect_diagonal_bulge(self):
+        v=q.large_body_v2
+        z=np.linspace(0,1,101);theta=np.linspace(0,2*np.pi,48,endpoint=False)
+        a=np.array([[.2+.08*np.cos(u),.08*np.sin(u),t] for t in z for u in theta])
+        n=len(theta);e=np.array([(i*n+j,(i+1)*n+j) for i in range(len(z)-1) for j in range(n)])
+        plan=dict(legs=[(np.array([.2,0,1]),np.array([.2,0,.5]),np.array([.2,0,0]),np.ones(len(a)))],arms=[],h=1.,plane=0.)
+        sec=v.sections(a,plan,e);self.assertEqual(len(sec['leg_0'][0]),32)
+        normal=v.describe(a,sec)['leg_0']
+        b=a.copy();t=a[:,2];angle=np.tile(theta,len(z))
+        gain=1+.35*np.exp(-((t-.5)/.09)**2)*np.maximum(np.cos(angle-np.pi/4),0)**8
+        b[:,:2]=(a[:,:2]-[.2,0])*gain[:,None]+[.2,0.]
+        changed=v.describe(b,sec)['leg_0']
+        self.assertGreater(changed['worst'],normal['worst']+.05)
+        B=v.angular_basis(a,plan,'legs',np.zeros(len(a)),[])
+        cut=next(c for c in sec['leg_0'][1] if c is not None);axes=sec['leg_0'][0]
+        y,j=v.supports(a,axes,cut,B)
+        eps=1e-6
+        yp,_=v.supports(a+eps*B[:,:,0],axes,cut)
+        np.testing.assert_allclose((yp-y)/eps,j[:,0],atol=1e-7)
+    def test_v2_hinge_jacobian_and_rigid_endpoints(self):
+        v=q.large_body_v2
+        a=np.array([[0.,0.,0.],[0.,.2,0.],[0.,0.,.2],[0.,.2,.2]])
+        ids=np.arange(4);tri=np.array([[0,1,2],[1,2,3]])
+        spec=(ids,tri,np.array([0.,.5,1.,1.]),np.zeros(3),np.array([0]),np.array([1.]),np.array([1.,0.,0.]))
+        b=np.random.default_rng(27).normal(size=(4,3,3))*.01
+        x=a.copy();y,j=v.pose(x,a,spec,90,b)
+        np.testing.assert_allclose(y[0,0],a[0],atol=1e-12)
+        np.testing.assert_allclose(y[0,2],[0.,-.2,0.],atol=1e-12)
+        for i in range(3):
+            yp,_=v.pose(x+1e-5*b[:,:,i],a,spec,90)
+            np.testing.assert_allclose((yp-y)/1e-5,j[:,:,:,i],atol=1e-8)
 if __name__=='__main__':unittest.main()

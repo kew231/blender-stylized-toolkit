@@ -214,4 +214,26 @@ class Selection(unittest.TestCase):
         self.assertLess(abs(c[mid,0].mean()-.24),.015)
         np.testing.assert_allclose(c[np.isclose(a[:,2],0.),0],.2)
         np.testing.assert_allclose(c[np.isclose(a[:,2],1.),0],.2)
+    def test_mass_profile_fills_narrow_section_more_than_broad_section(self):
+        field=q.large_body_field.large_body_profiles
+        z=np.linspace(0,1,201);ang=np.linspace(0,2*np.pi,24,endpoint=False)
+        rad=.12-.055*np.exp(-((z-.5)/.13)**2)
+        a=np.array([[r*np.cos(u),r*np.sin(u),t] for t,r in zip(z,rad) for u in ang])
+        g=field.mass_gain(a,a[:,2],np.ones(len(a)),(np.array([1.,0.,0.]),np.array([0.,1.,0.])))
+        self.assertGreater(float(g[np.isclose(a[:,2],.5)].mean()),float(g[np.isclose(a[:,2],.25)].mean())+.1)
+        self.assertTrue(np.all((g>=.78-1e-12)&(g<=1.65+1e-12)))
+    def test_soft_mass_intent_does_not_change_athletic_requests(self):
+        p=q.large_body_field.large_body_profiles
+        v=np.zeros(13);v[0]=.35;v[2]=-.25;v[5]=.3
+        self.assertFalse(p.soft_mass_request(v))
+        v[2]=.4;v[3]=.3;v[9]=-.3
+        self.assertTrue(p.soft_mass_request(v))
+    def test_mass_selection_requires_fullness_and_no_regression(self):
+        a=self.result([1]*13,.10);b=self.result([1]*13,.101)
+        for item in (a,b):item[1]['normalized_transition_p95']=.1
+        a[1]['joint_fullness']={'knee_0':dict(width_ratio=.60,depth_ratio=.80)}
+        b[1]['joint_fullness']={'knee_0':dict(width_ratio=.75,depth_ratio=.81)}
+        self.assertIs(q.choose_structural(a,b,np.ones(13,bool),mass=True),b)
+        b[1]['joint_fullness']['knee_0']['depth_ratio']=.60
+        self.assertIs(q.choose_structural(a,b,np.ones(13,bool),mass=True),a)
 if __name__=='__main__':unittest.main()

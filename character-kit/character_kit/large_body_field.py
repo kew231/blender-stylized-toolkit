@@ -115,15 +115,15 @@ def section_clearance(z,x,dx,mask,sign,plane,lo,hi):
     # Smooth upper envelope with wide, overlapping compact C2 supports.
     # It may move the whole section slightly more than the minimum but
     # never squeezes its medial vertices independently.
-    shift=np.zeros_like(t)
+    # A positive p-norm smoothly upper-bounds the largest local request.
+    # Every section shares the same shift independent of its vertex angle.
+    peak=float(np.max(requests))
+    if peak<=1e-15:return np.zeros_like(t)
+    power=np.zeros_like(t);t=np.clip(t,0.,1.)
     for c,r in zip(centers,requests):
         if r<=0:continue
-        shift=np.maximum(shift,r*(1-quintic((np.abs(t-c)-.055)/.16)))
-    # Rounded interpolation of the envelope avoids a hard max seam.
-    grid=np.linspace(0.,1.,65)
-    vals=np.array([max(r*(1-quintic((abs(c-u)-.055)/.16)) for c,r in zip(centers,requests)) for u in grid])
-    smooth=profile(np.clip(t,0.,1.),grid,vals)
-    return sign*np.maximum(smooth,shift*.95)
+        power+=((r/peak)*(1-quintic((np.abs(t-c)-.055)/.16)))**8
+    return sign*peak*power**.125
 
 def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2):
     """One arm coordinate, joint-continuous axial mapping and anisotropic radius."""

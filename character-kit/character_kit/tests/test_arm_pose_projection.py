@@ -1,8 +1,9 @@
 """Steep A-pose and arm cross-section continuity regression tests."""
-import importlib.util,pathlib,unittest,numpy as np
+import importlib.util,pathlib,unittest,numpy as np,types,sys
 p=pathlib.Path(__file__).resolve().parents[1]
+pkg=types.ModuleType('ck_arm_pose_test');pkg.__path__=[str(p)];sys.modules[pkg.__name__]=pkg
 def load(n):
-    s=importlib.util.spec_from_file_location(n,p/(n+'.py'));m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
+    return importlib.import_module(pkg.__name__+'.'+n)
 arm=load('arm_support');core=load('core')
 def fixture(angle):
     # Tilt round rings rather than shearing them, to test arc coordinates.

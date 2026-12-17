@@ -236,4 +236,19 @@ class Selection(unittest.TestCase):
         self.assertIs(q.choose_structural(a,b,np.ones(13,bool),mass=True),b)
         b[1]['joint_fullness']['knee_0']['depth_ratio']=.60
         self.assertIs(q.choose_structural(a,b,np.ones(13,bool),mass=True),a)
+    def test_chord_field_preserves_anatomical_landmarks(self):
+        s=np.zeros(3);e=np.array([.3,0.,.02]);w=np.array([.55,.05,-.02])
+        a=np.array([s,e,w,w+(w-s)*.2])
+        d=q.large_body_field.arm_chord(a,s,e,w,-.2,.25,.35,.2)
+        np.testing.assert_allclose(d[0],0.,atol=1e-12)
+        np.testing.assert_allclose(d[1],-.2*(e-s),atol=1e-12)
+        np.testing.assert_allclose(d[2:],np.tile(-.2*(e-s)+.25*(w-e),(2,1)),atol=1e-12)
+    def test_chord_field_has_uniform_radial_gain_across_straight_elbow(self):
+        s=np.zeros(3);e=np.array([.3,0.,0.]);w=np.array([.55,0.,0.])
+        t=np.linspace(.15,.40,251);ang=np.linspace(0,2*np.pi,24,endpoint=False)
+        a=np.array([[v,.04*np.cos(u),.03*np.sin(u)] for v in t for u in ang])
+        y=a+q.large_body_field.arm_chord(a,s,e,w,-.2,-.15,.35,0.)
+        spans=np.ptp(y.reshape(len(t),24,3),axis=1)
+        np.testing.assert_allclose(spans[:,1],.08*1.35,atol=1e-12)
+        np.testing.assert_allclose(spans[:,2],.06*1.35,atol=1e-12)
 if __name__=='__main__':unittest.main()

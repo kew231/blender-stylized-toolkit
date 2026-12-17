@@ -534,11 +534,17 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     # Compare a new directly generated anatomical field with the complete
     # previous engine output. It is not a polish of that output.
     previous_engine=best
+    structural_trials=[]
     for f2 in (np.ones(len(values)),f):
         if np.array_equal(f2,f) and not np.array_equal(f,np.ones(len(values))) and best[1]['factor']>=.999:continue
-        raw=large_body_field.deform(a,new,values*f2,protect,seams)
-        candidate=attempt(raw,f2,'anatomical_c2')
-        best=choose_structural(best,candidate,active)
+        for measured,method in ((False,'anatomical_c2'),(True,'anatomical_measured')):
+            raw=large_body_field.deform(a,new,values*f2,protect,seams,measured=measured)
+            candidate=attempt(raw,f2,method)
+            old_best=best
+            best=choose_structural(best,candidate,active)
+            structural_trials.append({'method':method,'passed':candidate is not None,
+                                      'chosen':best is not old_best,
+                                      'metrics':None if candidate is None else candidate[1]})
         if np.array_equal(f2,f):break
     x,m=best
     ok,reason=audit(x,full_query)
@@ -552,5 +558,5 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,previous_engine=None if best is previous_engine else previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,structural_trials=structural_trials,previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

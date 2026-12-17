@@ -36,6 +36,21 @@ def centerline(x,knots,values):
     right=slopes[-1]+h[-1]*(m[-2]+2*m[-1])/6
     return np.where(x<k[0],v[0]+(x-k[0])*left,np.where(x>k[-1],v[-1]+(x-k[-1])*right,y))
 
+def axial_c2(x,knots,scales):
+    """C2 quintic axial warp with exact lengths and shared positive slopes.
+    Endpoint accelerations are zero, avoiding a strain-derivative jump.
+    """
+    x=np.asarray(x,float);k=np.asarray(knots,float);s=np.asarray(scales,float)
+    if len(k)!=len(s)+1 or np.any(np.diff(k)<=0) or np.any((s<.6-1e-9)|(s>1.4+1e-9)):
+        raise ValueError('invalid axial profile')
+    h=np.diff(k);dst=k[0]+np.r_[0.,np.cumsum(h*s)]
+    slope=np.r_[1.,2*s[:-1]*s[1:]/(s[:-1]+s[1:]),1.]
+    i=np.clip(np.searchsorted(k,x,side='right')-1,0,len(s)-1)
+    t=np.clip((x-k[i])/h[i],0.,1.);m0=slope[i];m1=slope[i+1];si=s[i]
+    a=10*si-6*m0-4*m1;b=-15*si+8*m0+7*m1;c=6*si-3*m0-3*m1
+    y=dst[i]+h[i]*(m0*t+t**3*(a+t*(b+t*c)))
+    return np.where(x<=k[0],0.,np.where(x>=k[-1],dst[-1]-k[-1],y-x))
+
 def arm_field(a,s,e,w,upper,fore,radius,depth):
     """One arm coordinate, joint-continuous axial mapping and anisotropic radius."""
     u=e-s;v=w-e;l=np.linalg.norm(u);m=np.linalg.norm(v)
@@ -47,7 +62,7 @@ def arm_field(a,s,e,w,upper,fore,radius,depth):
     band=.22*min(l,m)
     b=quintic(((a-e)@axis+band)/(2*band))
     path=(1-b)*t+b*(l+q)
-    delta=core.axial(path,[0.,l,l+m],[1+upper,1+fore])
+    delta=axial_c2(path,[0.,l,l+m],[1+upper,1+fore])
     el=upper*l;extra=delta-el
     displacement=(el+(1-b)*extra)[:,None]*ua+(b*extra)[:,None]*va
     r1=a-s-t[:,None]*ua;r2=a-e-q[:,None]*va
@@ -70,7 +85,7 @@ def deform(base,plan,values,protect,seams):
     shoulder,chest,waist,hip,depth,ar,lr,upper,fore,thigh,calf,torso,neck=v
     k=plan['k'];h=plan['h'];plane=plan['plane'];levels=plan['levels'];z=a[:,2]
     nk=k[-1]+.045*h;zz=np.r_[k,nk];sc=[1+calf,1+thigh,1+torso,1+neck]
-    dz=core.axial(z,zz,sc)
+    dz=axial_c2(z,zz,sc)
     center=centerline(np.clip(z,levels[0],levels[-1]),levels,plan['cy'])
     wk=np.r_[levels[0]-.16*h,levels,nk]
     width=profile(z,wk,[0.,hip,waist,chest,shoulder,0.,0.])
@@ -122,6 +137,6 @@ def deform(base,plan,values,protect,seams):
     d=body*(1-np.minimum(total,1.))[:,None]
     for (sh,el,wr,mask),weight in zip(plan['arms'],arm_weights):
         sy=float(centerline(np.array([sh[2]]),levels,plan['cy'])[0])
-        shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,core.axial(np.array([sh[2]]),zz,sc)[0]])
+        shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,axial_c2(np.array([sh[2]]),zz,sc)[0]])
         d+=(shift+arm_field(a,sh,el,wr,upper,fore,ar,depth))*(weight/norm)[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)

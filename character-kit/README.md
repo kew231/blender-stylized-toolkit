@@ -1,3 +1,6 @@
+# v0.11.0 RC — coordinated large body morph
+Separate neutral-only standard shape key. Shoulder/chest/waist/hip widths, torso depth and limb radii up to ±50%; segment lengths up to ±40%. Confirmed upright T/A-pose landmarks and ARM_CHAIN masks required. Limb sections carry their local radial shape and the arm follows shoulder displacement. Independent safety backoff is explicitly reported; requested extremes are not guaranteed. Four sampled key weights are audited, not continuous collision detection. Does not retarget skeleton or clothing.
+
 For dense lids, choose socket anchors distributed on surrounding orbital skin, not immediately adjacent subdivided rim vertices. Tight fixed-anchor spacing can prevent safe deformation. Failed safety attempts report diagnostic reasons.
 
 # v0.10.0 RC — eye and body details

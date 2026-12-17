@@ -134,6 +134,24 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                     key.value=0.;ck.evaluate(b,ctx,True,False)
                     render(x,faces,name+'_detail_'+region,head,front,full=True)
                 except Exception as ex:row['body_detail'][region]={'error':repr(ex)}
+        if not head:
+            row['large_body']={}
+            cases={
+              'ATHLETIC':dict(shoulder=35,chest=30,waist=-25,hip=10,depth=20,arm_radius=30,leg_radius=25,upper_arm=10,forearm=5,thigh=15,calf=15,torso=-10,neck=5),
+              'SLENDER':dict(shoulder=-20,chest=-25,waist=-35,hip=-15,depth=-25,arm_radius=-25,leg_radius=-25,upper_arm=20,forearm=15,thigh=30,calf=25,torso=-15,neck=10),
+              'STOCKY':dict(shoulder=25,chest=35,waist=40,hip=30,depth=35,arm_radius=35,leg_radius=35,upper_arm=-20,forearm=-15,thigh=-30,calf=-25,torso=15,neck=-10)}
+            for preset,params in cases.items():
+                try:
+                    start=time.perf_counter()
+                    assert bpy.ops.ck.large_body('EXEC_DEFAULT',name='Large_'+preset,**params)=={'FINISHED'}
+                    c=ck.get_cache(b);key=b.data.shape_keys.key_blocks['Large_'+preset];x=ck.key_coords(key)
+                    metrics=dict(c['large_body_metrics'],seconds=time.perf_counter()-start)
+                    assert not ck.overlap_query(c,True)(x) and metrics['factor']>=.25
+                    key.value=1.;ck.evaluate(b,ctx,True,False);np.testing.assert_allclose(ck.get_cache(b)['visible'],x,atol=1e-7,rtol=0)
+                    key.value=0.;ck.evaluate(b,ctx,True,False);np.testing.assert_array_equal(ck.basis(b),a)
+                    row['large_body'][preset]=metrics
+                    render(x,faces,name+'_large_'+preset,head,front,full=True)
+                except Exception as ex:row['large_body'][preset]={'error':repr(ex)}
         # Public eye meshes: heuristic rim candidates only; no hand-annotated eyelid ground truth.
         row['eyes']=[]
         for eye_name,ep,ef in eye_fixtures:
@@ -197,6 +215,7 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
         row['overlap_ms']={'local':float(np.median(np.array(times)[:,0])),'full':float(np.median(np.array(times)[:,1])),'equivalent':True}
         row['pass']=row['max_morph_mm']>.1 and len(row['profiles'])==3 and all('error' not in p for p in row['profiles'].values()) and (head or 'error' not in row.get('proportion',{'error':'missing'})) and len(row['eyes'])==2 and all('pid' in e for e in row['eyes']) and 'eye_test_error' not in row and 'error' not in row.get('silhouette',{'error':'missing'})
         row['pass']=row['pass'] and 'error' not in row['eye_detail'] and (head or all('error' not in v for v in row['body_detail'].values()))
+        row['pass']=row['pass'] and (head or all('error' not in v for v in row['large_body'].values()))
         if not row['pass']:row['error']='one or more required acceptance gates failed; see component results'
     except Exception as ex:
         row['pass']=False;row['error']=repr(ex);traceback.print_exc()

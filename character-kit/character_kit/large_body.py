@@ -56,7 +56,7 @@ def prepare(base,controls,plane,weights,graph):
         if leg is None:raise ValueError('confirm separated leg chain')
         # Exclusive anatomical ownership for compound body fields. This is
         # a local working mask, not a modification to stored artist weights.
-        mask[leg]=0.
+        mask=np.minimum(mask,body_chain.exclusion_gate(graph,leg,h*.065))
         np.maximum(arm,mask,out=arm);arms.append((s,e,w,mask))
         z=k[2]-.045*h;band=leg&(np.abs(a[:,2]-z)<.025*h)
         if band.sum()<8:raise ValueError('insufficient thigh section')

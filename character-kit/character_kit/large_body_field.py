@@ -1,0 +1,111 @@
+"""Continuous anatomical body field, evaluated once from rest coordinates.
+No mesh smoothing, per-segment bulge sums, remeshing or post-shape patching.
+The existing solver remains the safety/compatibility comparator.
+"""
+import numpy as np
+from . import large_body as core, final_solver
+
+def quintic(t):
+    t=np.clip(np.asarray(t,float),0.,1.)
+    return t*t*t*(10.+t*(-15.+6.*t))
+
+def profile(x,knots,values):
+    """C2 bounded interpolation, exact at section landmarks."""
+    x=np.asarray(x,float);k=np.asarray(knots,float);v=np.asarray(values,float)
+    if len(k)!=len(v) or np.any(np.diff(k)<=0):raise ValueError('invalid anatomical profile')
+    i=np.clip(np.searchsorted(k,x,side='right')-1,0,len(k)-2)
+    t=quintic((x-k[i])/(k[i+1]-k[i]))
+    return v[i]+(v[i+1]-v[i])*t
+
+def centerline(x,knots,values):
+    """Natural cubic centerline; linear continuation outside the end knots.
+    Unlike a piecewise linear center, the knee has one tangent and curvature.
+    """
+    x=np.asarray(x,float);k=np.asarray(knots,float);v=np.asarray(values,float)
+    if len(k)!=len(v) or len(k)<2 or np.any(np.diff(k)<=0):raise ValueError('invalid centerline')
+    h=np.diff(k);slopes=np.diff(v)/h
+    mat=np.eye(len(k));rhs=np.zeros(len(k))
+    for i in range(1,len(k)-1):
+        mat[i,i-1]=h[i-1];mat[i,i]=2*(h[i-1]+h[i]);mat[i,i+1]=h[i]
+        rhs[i]=6*(slopes[i]-slopes[i-1])
+    m=np.linalg.solve(mat,rhs)
+    j=np.clip(np.searchsorted(k,x,side='right')-1,0,len(k)-2)
+    t=np.clip((x-k[j])/h[j],0.,1.);u=1-t
+    y=u*v[j]+t*v[j+1]+((u**3-u)*m[j]+(t**3-t)*m[j+1])*h[j]**2/6
+    left=slopes[0]-h[0]*(2*m[0]+m[1])/6
+    right=slopes[-1]+h[-1]*(m[-2]+2*m[-1])/6
+    return np.where(x<k[0],v[0]+(x-k[0])*left,np.where(x>k[-1],v[-1]+(x-k[-1])*right,y))
+
+def arm_field(a,s,e,w,upper,fore,radius,depth):
+    """One arm coordinate, joint-continuous axial mapping and anisotropic radius."""
+    u=e-s;v=w-e;l=np.linalg.norm(u);m=np.linalg.norm(v)
+    if min(l,m)<1e-8:raise ValueError('invalid arm chain')
+    ua=u/l;va=v/m;axis=ua+va;n=np.linalg.norm(axis)
+    if n<1e-8:return core.arm_delta_axial(a,s,e,w,upper,fore,radius)
+    axis/=n
+    t=(a-s)@ua;q=(a-e)@va
+    band=.22*min(l,m)
+    b=quintic(((a-e)@axis+band)/(2*band))
+    path=(1-b)*t+b*(l+q)
+    delta=core.axial(path,[0.,l,l+m],[1+upper,1+fore])
+    el=upper*l;extra=delta-el
+    displacement=(el+(1-b)*extra)[:,None]*ua+(b*extra)[:,None]*va
+    r1=a-s-t[:,None]*ua;r2=a-e-q[:,None]*va
+    radial=(1-b[:,None])*r1+b[:,None]*r2
+    # Orthogonal depth axis, preserving the source cross-section asymmetry.
+    tangent=(1-b[:,None])*ua+b[:,None]*va
+    tangent/=np.maximum(np.linalg.norm(tangent,axis=1),1e-12)[:,None]
+    front=np.array([0.,1.,0.]);normal=front-(tangent@front)[:,None]*tangent
+    normal/=np.maximum(np.linalg.norm(normal,axis=1),1e-12)[:,None]
+    radial_depth=np.sum(radial*normal,axis=1)[:,None]*normal
+    gate=quintic(path/(.48*l))*quintic((l+m-path)/(.48*m))
+    return displacement+gate[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
+
+def deform(base,plan,values,protect,seams):
+    """Single partition-of-unity torso/leg/arm field from anatomical sections.
+    Scale existing radial offsets rather than generating new muscle peaks.
+    """
+    a=np.asarray(base,float);v=np.asarray(values,float)
+    if v.shape!=core.LIMITS.shape or not np.isfinite(v).all() or np.any(np.abs(v)>core.LIMITS+1e-9):raise ValueError('invalid large body values')
+    shoulder,chest,waist,hip,depth,ar,lr,upper,fore,thigh,calf,torso,neck=v
+    k=plan['k'];h=plan['h'];plane=plan['plane'];levels=plan['levels'];z=a[:,2]
+    nk=k[-1]+.045*h;zz=np.r_[k,nk];sc=[1+calf,1+thigh,1+torso,1+neck]
+    dz=core.axial(z,zz,sc)
+    center=centerline(np.clip(z,levels[0],levels[-1]),levels,plan['cy'])
+    wk=np.r_[levels[0]-.16*h,levels,nk]
+    width=profile(z,wk,[0.,hip,waist,chest,shoulder,0.,0.])
+    thick=profile(z,wk,[0.,depth,depth,depth,.6*depth,0.,0.])
+    trunk=np.column_stack(((a[:,0]-plane)*width,(a[:,1]-center)*thick,dz))
+    # The pelvic transition uses a single broad, C2 blend. The two sides are
+    # softly partitioned across the crotch, never assigned by a hard x test.
+    blend=1-quintic((z-(levels[0]-.095*h))/(levels[1]-(levels[0]-.095*h)))
+    side=quintic((a[:,0]-plane+.026*h)/(.052*h))
+    leg_total=np.zeros_like(a);leg_total[:,2]=dz
+    for p,kn,an,mask in plan['legs']:
+        knots=[an[2],kn[2],p[2]]
+        cx=centerline(z,knots,[an[0],kn[0],p[0]])
+        cy=centerline(z,knots,[an[1],kn[1],p[1]])
+        # No per-segment fades at the knee. A long taper reaches the ankle
+        # and the pelvis blend handles the upper endpoint.
+        fade=quintic((z-an[2])/max((kn[2]-an[2])*.52,1e-8))
+        dx=(p[0]-plane)*hip+(a[:,0]-cx)*lr*fade
+        dy=(p[1]-plan['cy'][0])*depth+(a[:,1]-cy)*lr*(1+.15*depth)*fade
+        # Feet translate rigidly, including in depth.
+        weight=side if p[0]>plane else 1-side
+        leg_total[:,0]+=weight*dx;leg_total[:,1]+=weight*dy
+    # Smoothly attenuate only inward motion; no arbitrary notch at the knee.
+    leg_total[:,0]=core.limit_medial_motion(a[:,0],leg_total[:,0],plane)
+    body=(1-blend[:,None])*trunk+blend[:,None]*leg_total
+    medial=1-quintic((z-levels[0])/max(levels[1]-levels[0],1e-8))
+    safe=core.limit_medial_motion(a[:,0],body[:,0],plane)
+    body[:,0]+=(safe-body[:,0])*medial
+    # Normalize overlapping arm supports, leaving the rest to the trunk.
+    arm_weights=[np.clip(mask,0.,1.) for _,_,_,mask in plan['arms']]
+    total=np.sum(arm_weights,axis=0)
+    norm=np.maximum(total,1.)
+    d=body*(1-np.minimum(total,1.))[:,None]
+    for (sh,el,wr,mask),weight in zip(plan['arms'],arm_weights):
+        sy=float(centerline(np.array([sh[2]]),levels,plan['cy'])[0])
+        shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,core.axial(np.array([sh[2]]),zz,sc)[0]])
+        d+=(shift+arm_field(a,sh,el,wr,upper,fore,ar,depth))*(weight/norm)[:,None]
+    return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)

@@ -48,11 +48,14 @@ def prepare(base,controls,plane,weights,graph):
         wi,w=detail_shapes.anchor(controls,'WRIST',plane,side)
         if any(controls[i].get('weight_method')!='ARM_CHAIN' for i in (si,ei,wi)):raise ValueError('confirm ARM_CHAIN')
         mask=np.clip(weights[si],0,1)*(side*(a[:,0]-plane)>0)
-        np.maximum(arm,mask,out=arm);arms.append((s,e,w,mask))
         _,kn=detail_shapes.anchor(controls,'KNEE',plane,side)
         _,an=detail_shapes.anchor(controls,'ANKLE',plane,side)
         leg=body_chain.leg_component(a,graph,body_chain.detect(a,plane),side)
         if leg is None:raise ValueError('confirm separated leg chain')
+        # Exclusive anatomical ownership for compound body fields. This is
+        # a local working mask, not a modification to stored artist weights.
+        mask[leg]=0.
+        np.maximum(arm,mask,out=arm);arms.append((s,e,w,mask))
         z=k[2]-.045*h;band=leg&(np.abs(a[:,2]-z)<.025*h)
         if band.sum()<8:raise ValueError('insufficient thigh section')
         hip=np.median(a[band],axis=0);hip[2]=z

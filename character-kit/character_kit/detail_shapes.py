@@ -54,7 +54,7 @@ def eye_field(base,points,ids,surface,graph,locked,seams,side,width,upper,lower,
     for _ in range(10):
         avg=surface_smooth.average(corr,graph)
         sel=freedom&~seeds
-        corr[sel]=.80*avg[sel]*np.sqrt(fade[sel])
+        corr[sel]=.80*avg[sel]*np.sqrt(fade[sel])[:,None]
         corr[seeds]=anchor[seeds];corr[~freedom]=0
     out=final_solver.share_correction(a,a+corr,freedom,seams)
     return out,free,target[~fixed[ids]],freedom

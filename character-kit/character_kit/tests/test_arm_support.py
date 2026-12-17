@@ -1,8 +1,9 @@
 """Arm-axis and distal support regression tests, independent of Blender."""
-import importlib.util,pathlib,unittest,numpy as np
+import importlib.util,pathlib,unittest,numpy as np,types,sys
 p=pathlib.Path(__file__).resolve().parents[1]
+pkg=types.ModuleType('ck_arm_support_test');pkg.__path__=[str(p)];sys.modules[pkg.__name__]=pkg
 def load(name):
-    spec=importlib.util.spec_from_file_location(name,p/(name+'.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
+    return importlib.import_module(pkg.__name__+'.'+name)
 arm=load('arm_support');core=load('core');seam=load('landmark_weights')
 def fixture(slope=0.):
     a=[];e=[]
@@ -76,4 +77,33 @@ class ArmTests(unittest.TestCase):
         a=np.array([[0,0,0],[1,0,0],[1,1,0],[0,1,0],[1,0,0],[1,0,-1],[1,1,-1],[1,1,0]],float)
         pairs=seam.seam_pairs(a,[(0,1,2,3),(4,5,6,7)],1e-6)
         np.testing.assert_array_equal(pairs,[[1,4],[2,7]])
+    def test_arm_excludes_independent_lower_limb(self):
+        body=load('body_chain')
+        a=[];edges=[]
+        def tube(start,end,r):
+            start=np.array(start);end=np.array(end);axis=(end-start)/np.linalg.norm(end-start)
+            u=np.array([0.,1.,0.]);v=np.cross(axis,u);off=len(a)
+            for i,t in enumerate(np.linspace(0,1,81)):
+                for j,theta in enumerate(np.linspace(0,2*np.pi,16,endpoint=False)):
+                    a.append(start+(end-start)*t+r*(np.cos(theta)*u+np.sin(theta)*v))
+                    edges.append((off+i*16+j,off+i*16+(j+1)%16))
+                    if i:edges.append((off+(i-1)*16+j,off+i*16+j))
+            return off
+        for side in (-1,1):
+            leg=tube((side*.18,0.,.01),(side*.18,0.,.94),.045)
+            limb=tube((side*.14,0.,1.34),(side*.37,0.,.67),.027)
+            # A connected upper transition can expose leg vertices to an
+            # extrapolated arm tube, but the separate lower leg owns them.
+            edges.append((leg+80*16,limb+47*16))
+        for z in np.linspace(1.58,1.75,24):a.append((0.,0.,z))
+        a=np.asarray(a);g=core.adjacency(a,edges)
+        prof=arm._finish(dict(side=1,plane=0.,height=float(np.ptp(a[:,2])),root=.14,tip=.37,
+            xs=np.linspace(.14,.37,17),yz=np.column_stack((np.zeros(17),np.linspace(1.34,.67,17))),widths=np.full(17,.027),oblique=True))
+        owned=body.leg_component(a,g,body.detect(a,0.),1)
+        self.assertIsNotNone(owned)
+        for region in ('SHOULDER','ELBOW','WRIST'):
+            w=arm.weights(a,g,prof,region,arm.pivot(prof,region),.06)
+            self.assertIsNotNone(w)
+            np.testing.assert_array_equal(w[owned],0.)
+            self.assertGreater(w.max(),.99)
 if __name__=='__main__':unittest.main()

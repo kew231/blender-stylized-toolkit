@@ -785,28 +785,43 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     before_v2_metrics=v2_measure(best[0])
     v2_current=before_v2_metrics
     if large_body_field.large_body_profiles.soft_mass_request(values*f3) and angular and poses:
-        for seed_label,seed,pw in (('neutral',before_v2[0],.15),('pose',before_v2[0],.50),('direct',pre_fit[0],.30)):
+        jobs=[('neutral',None,.15,None),('pose',None,.50,None),('direct',pre_fit[0],.30,None)]
+        if not dense:
+            # Isolate a chain family so one elbow cannot hide a knee
+            # improvement, and the reverse. Use the current verified seed.
+            jobs.extend([('leg',None,.12,'leg'),('arm',None,.12,'arm'),
+                         ('leg_pose',None,.65,'leg'),('arm_pose',None,.65,'arm')])
+        for seed_label,source,pw,prefix in jobs:
             if dense and seed_label!='neutral':continue
+            seed=best[0] if source is None else source
+            cs=angular if prefix is None else {k:v for k,v in angular.items() if k.startswith(prefix)}
+            joint_prefix='knee' if prefix=='leg' else 'elbow'
+            js=specs(f3) if prefix is None else {k:v for k,v in specs(f3).items() if k.startswith(joint_prefix)}
+            ps=poses if prefix is None else {k:v for k,v in poses.items() if k.startswith(joint_prefix)}
+            if not cs or not ps:continue
+            counts={}
+            def reject(reason):counts[reason]=counts.get(reason,0)+1
             try:
-                target,coef=large_body_v2.optimize(a,seed,new,protect,seams,angular,specs(f3),poses,pose_weight=pw)
-                for amount in (1.,.65,.35):
+                target,coef=large_body_v2.optimize(a,seed,new,protect,seams,cs,js,ps,pose_weight=pw)
+                for amount in (1.,.75,.50,.30,.15):
                     x=seed+(target-seed)*amount
-                    if not valid(x):continue
+                    if not valid(x):reject('strain');continue
                     method='v2_'+seed_label
                     mm=metrics(x,fit_target,f3,method)
-                    if mm is None:continue
+                    if mm is None:reject('target');continue
                     proposal=(x,mm)
-                    if choose_balanced(pre_fit,proposal,active,improvement=-.01) is pre_fit:continue
-                    if choose_balanced(best,proposal,active,improvement=-.02) is best:continue
+                    if choose_balanced(pre_fit,proposal,active,improvement=-.01) is pre_fit:reject('reference');continue
+                    if choose_balanced(best,proposal,active,improvement=-.02) is best:reject('neutral_guard');continue
                     vm=v2_measure(x)
-                    if not v2_choose(before_v2_metrics,vm) or not v2_choose(v2_current,vm):continue
+                    if not v2_choose(before_v2_metrics,vm) or not v2_choose(v2_current,vm):reject('angular_or_pose');continue
                     candidate=accept(x,fit_target,f3,method)
-                    if candidate is None:continue
+                    if candidate is None:reject('sample_audit');continue
                     vm=v2_measure(candidate[0])
-                    if not v2_choose(before_v2_metrics,vm) or not v2_choose(v2_current,vm):continue
+                    if not v2_choose(before_v2_metrics,vm) or not v2_choose(v2_current,vm):reject('rounded_guard');continue
                     best=candidate;v2_current=vm
                     structural_trials.append(dict(method=method,passed=True,chosen=True,coefficient_fraction=amount,coefficients=coef,metrics=candidate[1],v2=vm))
                     break
+                if counts:diagnostics.append(dict(method='v2_'+seed_label,rejections=counts))
             except (ValueError,np.linalg.LinAlgError) as ex:
                 diagnostics.append({'method':'v2_'+seed_label,'failure':str(ex)})
     # Pelvis/shoulder junctions need a separate measure: the limb

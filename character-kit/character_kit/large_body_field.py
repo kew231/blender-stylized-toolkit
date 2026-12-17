@@ -176,11 +176,12 @@ def arm_chord(a,s,e,w,upper,fore,radius,depth,radial_gain=1.):
     gate=quintic(path/(.46*j))*quintic((length-path)/(.46*(length-j)))
     return displacement+(gate*np.asarray(radial_gain))[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
 
-def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False):
+def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False,balanced=False):
     """Single partition-of-unity torso/leg/arm field from anatomical sections.
     Scale existing radial offsets rather than generating new muscle peaks.
     """
     a=np.asarray(base,float);v=np.asarray(values,float)
+    if balanced:mass=True
     if mass or chord:measured=True
     if v.shape!=core.LIMITS.shape or not np.isfinite(v).all() or np.any(np.abs(v)>core.LIMITS+1e-9):raise ValueError('invalid large body values')
     shoulder,chest,waist,hip,depth,ar,lr,upper,fore,thigh,calf,torso,neck=v
@@ -207,6 +208,7 @@ def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False)
         # and the pelvis blend handles the upper endpoint.
         fade=quintic((z-an[2])/max((kn[2]-an[2])*.52,1e-8))
         gain=large_body_profiles.mass_gain(a,(z-an[2])/(p[2]-an[2]),mask,(np.array([1.,0.,0.]),np.array([0.,1.,0.]))) if mass and lr>0 else 1.
+        if balanced and lr>0:gain=large_body_profiles.balanced_gain(a,(z-an[2])/(p[2]-an[2]),mask,(np.array([1.,0.,0.]),np.array([0.,1.,0.])),lr)
         dx=(p[0]-plane)*hip+(a[:,0]-cx)*lr*fade*gain
         dy=(p[1]-plan['cy'][0])*depth+(a[:,1]-cy)*lr*(1+.15*depth)*fade*gain
         if measured:dx+=section_clearance(z,a[:,0],dx,mask,np.sign(p[0]-plane),plane,an[2],p[2])
@@ -252,7 +254,7 @@ def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False)
             front=np.array([0.,1.,0.]);front-=axis*np.dot(front,axis);n=np.linalg.norm(front)
             if n>1e-8:
                 front/=n;other=np.cross(axis,front)
-                gain=large_body_profiles.mass_gain(a,(a-sh)@axis/length,mask,(front,other))
+                gain=large_body_profiles.balanced_gain(a,(a-sh)@axis/length,mask,(front,other),ar) if balanced else large_body_profiles.mass_gain(a,(a-sh)@axis/length,mask,(front,other))
         arm_delta=arm_chord(a,sh,el,wr,upper,fore,ar,depth,gain) if chord else arm_field(a,sh,el,wr,upper,fore,ar,depth,axial_map,gain)
         d+=(shift+arm_delta)*(weight/norm)[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)

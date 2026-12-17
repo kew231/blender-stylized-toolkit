@@ -129,4 +129,38 @@ class Selection(unittest.TestCase):
         a[1]['joint_face_quality']={'knee_0':dict(area_compression_p95=.1,aspect_loss_p95=.1)}
         b[1]['joint_face_quality']={'knee_0':dict(area_compression_p95=.1,aspect_loss_p95=.2)}
         self.assertIs(q.choose(a,b,np.ones(13,bool)),a)
+    def test_anatomical_profile_is_c2_at_sections(self):
+        field=q.large_body_field
+        x=np.array([0.,.4,1.]);y=np.array([0.,.35,.1])
+        np.testing.assert_allclose(field.profile(x,x,y),y)
+        eps=1e-4
+        p=field.profile(np.array([.4-2*eps,.4-eps,.4,.4+eps,.4+2*eps]),x,y)
+        self.assertLess(abs(p[2]-p[1])/eps,1e-5)
+        self.assertLess(abs(p[3]-p[2])/eps,1e-5)
+        self.assertLess(abs(p[2]-2*p[1]+p[0])/eps**2,.05)
+        self.assertLess(abs(p[4]-2*p[3]+p[2])/eps**2,.05)
+    def test_anatomical_centerline_has_continuous_tangent(self):
+        field=q.large_body_field
+        z=np.array([0.,.4,1.]);x=np.array([.1,.15,.12])
+        np.testing.assert_allclose(field.centerline(z,z,x),x)
+        e=1e-5;p=field.centerline(np.array([.4-e,.4,.4+e]),z,x)
+        self.assertLess(abs((p[2]-2*p[1]+p[0])/e),1e-4)
+    def test_anatomical_arm_has_exact_landmark_translation(self):
+        s=np.zeros(3);e=np.array([.3,0.,0.]);w=np.array([.55,.05,0.])
+        a=np.array([s,e,w,w+(w-e)*.2])
+        d=q.large_body_field.arm_field(a,s,e,w,-.2,.25,.35,.2)
+        np.testing.assert_allclose(d[0],0.,atol=1e-12)
+        np.testing.assert_allclose(d[1],-.2*(e-s),atol=1e-12)
+        np.testing.assert_allclose(d[2:],np.tile(-.2*(e-s)+.25*(w-e),(2,1)),atol=1e-12)
+    def test_whole_chain_profile_detects_local_knee_notch(self):
+        z=np.linspace(0,1,201);angles=np.linspace(0,2*np.pi,24,endpoint=False)
+        a=np.array([[.15+.08*np.cos(t),.08*np.sin(t),v] for v in z for t in angles])
+        plan=dict(legs=[(np.array([.15,0,1.]),np.array([.15,0,.5]),np.array([.15,0,0.]),np.ones(len(a)))],arms=[])
+        specs=q.chain_profile_specs(a,plan)
+        self.assertIn('leg_0',specs)
+        b=a.copy();b[:,:2]=(b[:,:2]-[.15,0.])*1.3+[.15,0.]
+        uniform=q.chain_profile_metrics(b,specs)['leg_0']
+        self.assertLess(max(uniform.values()),1e-10)
+        b[:,:2]=(b[:,:2]-[.15,0.])*(1-.5*np.exp(-((a[:,2]-.5)/.045)**2))[:,None]+[.15,0.]
+        self.assertGreater(max(q.chain_profile_metrics(b,specs)['leg_0'].values()),.03)
 if __name__=='__main__':unittest.main()

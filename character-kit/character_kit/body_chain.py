@@ -124,3 +124,55 @@ def exclusion_gate(graph,owned,width):
                 dist[j]=nd;heapq.heappush(heap,(nd,j))
     t=np.clip(dist/width,0.,1.)
     return t*t*t*(10+t*(-15+6*t))
+
+def trunk_component(base,graph,profile,side,shoulder,distal,leg=None):
+    """Identify torso/pelvis ownership by a verified anatomical separation.
+
+    Flood from the independently connected lower limb below a sequence of
+    armpit planes. Accept a plane only if all confirmed distal arm landmark
+    surface seeds remain outside that body component. This avoids treating
+    a wide pelvis near a hanging hand as part of the arm merely because its
+    Euclidean distance to an extended arm centerline is small.
+    """
+    a=np.asarray(base,float)
+    if profile is None:return None
+    if leg is None:leg=leg_component(a,graph,profile,side)
+    if leg is None:return None
+    h=profile['height'];points=np.asarray(distal,float);shoulder=np.asarray(shoulder,float)
+    if points.ndim!=2 or points.shape[1]!=3 or len(points)<2:return None
+    eligible=(side*(a[:,0]-profile['plane'])>0)&~leg
+    if not eligible.any():return None
+    seeds=[]
+    for p in points:
+        d=np.linalg.norm(a-p,axis=1);d[~eligible]=np.inf
+        i=int(np.argmin(d))
+        if d[i]>.075*h:return None
+        seeds.append(i)
+    # A plane at or immediately below the shoulder may include the arm
+    # junction itself; descend until the anatomical components separate.
+    for offset in (.035,.05,.065,.08,.10,.13):
+        cut=shoulder[2]-offset*h;allowed=a[:,2]<cut
+        visited=leg&allowed;stack=list(map(int,np.flatnonzero(visited)))
+        while stack:
+            i=stack.pop()
+            for j,_ in graph[i]:
+                if allowed[j] and not visited[j]:
+                    visited[j]=True;stack.append(j)
+        if np.any(visited[seeds]):continue
+        visited|=leg
+        return visited
+    return None
+
+def arm_exclusion(base,graph,profile,side,shoulder,distal,leg=None):
+    """Zero on validated body-owned surface, C2 fade into shoulder.
+    The independent leg remains excluded even if the upper separation is
+    ambiguous. The caller can inspect the ownership status.
+    """
+    a=np.asarray(base,float)
+    if profile is None:return np.ones(len(a)),None
+    if leg is None:leg=leg_component(a,graph,profile,side)
+    if leg is None:return np.ones(len(a)),None
+    h=profile['height'];gate=exclusion_gate(graph,leg,h*.065)
+    body=trunk_component(a,graph,profile,side,shoulder,distal,leg)
+    if body is not None:gate=np.minimum(gate,exclusion_gate(graph,body,h*.045))
+    return gate,body

@@ -549,6 +549,23 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
         # result is available. Dense input has not been reference-certified.
         if baseline is None and (best is None or best[1]['factor']<.999):baseline=reference_candidate()
         best=choose(baseline,best,active,joint_guard=False)
+    # A separated body can expose a real underarm collision previously
+    # masked by arm-to-torso leakage. Try the smallest explicit clearance
+    # pose before reducing a requested compound body channel.
+    clearance_requests={}
+    if (best is None or best[1]['factor']<.999) and values[5]>0 and values[1]>=0:
+        raw=large_body_field.deform(a,new,values,protect,seams)
+        for angle in (4.,6.,8.,10.,12.,16.):
+            target=large_body_field.arm_clearance_pose(a,raw,new,protect,seams,angle)
+            method='arm_clearance_'+str(int(angle))
+            candidate=attempt(target,full,method)
+            if candidate is None:continue
+            candidate[1]['clearance_degrees']=angle
+            candidate[1]['clearance_pose_rms_mm']=float(np.sqrt(np.mean(np.sum((target-raw)**2,axis=1)))*1000)
+            chosen=choose(best,candidate,active,joint_guard=False)
+            if chosen is candidate:
+                best=candidate;clearance_requests[method]=target
+                break
     if best is None:
         # Eight-sample acceptance can reject the former four-sample solution.
         # Try only finite reduced requests, retaining the full validation.
@@ -565,7 +582,8 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     x,m=best
     f=np.array([m['channel_factors'][k] for k in NAMES])
     field=legacy if m['method'].startswith('reference') else modern
-    if field is legacy:r=legacy.deform(a,old,values*f,protect,seams)
+    if m['method'] in clearance_requests:r=clearance_requests[m['method']]
+    elif field is legacy:r=legacy.deform(a,old,values*f,protect,seams)
     elif m['method'].startswith('clearance'):r=modern.deform_clearance(a,new,values*f,protect,seams)
     else:r=modern.deform(a,new,values*f,protect,seams)
     # A whole-field clearance morph can fail because of an unrelated hip
@@ -671,6 +689,13 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     # coefficients, not mesh coordinates independently. The generated
     # alternatives and the verified field are separate starting conditions.
     pre_fit=best
+    clearance_info=None
+    if clearance_requests:
+        # The selected clearance angle is reported even if later local
+        # refinement changes the method label.
+        method=next(iter(clearance_requests))
+        clearance_info=dict(degrees=float(method.rsplit('_',1)[1]),
+            rms_mm=float(np.sqrt(np.mean(np.sum((clearance_requests[method]-large_body_field.deform(a,new,values,protect,seams))**2,axis=1)))*1000))
     # The verified geometry before optimization is an immutable target.
     # All coefficient refinements are bounded against this SAME request;
     # never evaluate an optimized candidate against itself.
@@ -1049,5 +1074,5 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,pose_reference=pose_reference,pose_before_redistribute=pose_before_redistribute,anti_crush_before=integrity_reference,anti_crush=integrity_measure(x),bridge=large_body_bridge.metrics(x,bridge_specs,h),bridge_before=bridge_reference,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,clearance_pose=clearance_info if m['factor']>=.999 else None,pose_reference=pose_reference,pose_before_redistribute=pose_before_redistribute,anti_crush_before=integrity_reference,anti_crush=integrity_measure(x),bridge=large_body_bridge.metrics(x,bridge_specs,h),bridge_before=bridge_reference,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

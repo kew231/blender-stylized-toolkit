@@ -78,6 +78,23 @@ def joint_polish(base,raw,specs,protect,seams,h):
         x=final_solver.share_correction(r,r+d,freedom>0,seams)
     return x
 
+def joint_patch(base,current,donor,specs,protect,seams,strength=1.,regions=('knee','elbow')):
+    """Transfer a continuous local radial field without changing limb placement.
+    Joint-center translation is removed; the patch has a smooth zero boundary.
+    """
+    a=np.asarray(base,float); x=np.asarray(current,float); d=np.asarray(donor,float)-x
+    correction=np.zeros_like(x); support=np.zeros(len(a),float)
+    movable=(np.asarray(protect)<=1e-8)&np.any(x!=a,axis=1)
+    for name,(_,_,_,w) in specs.items():
+        if not name.startswith(regions):continue
+        w=w*movable
+        if w.sum()<=1e-12:continue
+        center=np.sum(d*w[:,None],axis=0)/w.sum()
+        correction+=(d-center)*w[:,None]
+        support+=w
+    correction/=np.maximum(support,1.)[:,None]
+    return final_solver.share_correction(x,x+strength*correction,movable&(support>0),seams)
+
 def choose(baseline,candidate,active,joint_guard=True):
     if baseline is None:return candidate
     if candidate is None:return baseline
@@ -229,6 +246,26 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     if field is legacy:r=legacy.deform(a,old,values*f,protect,seams)
     elif m['method'].startswith('clearance'):r=modern.deform_clearance(a,new,values*f,protect,seams)
     else:r=modern.deform(a,new,values*f,protect,seams)
+    # A whole-field clearance morph can fail because of an unrelated hip
+    # collision. Transfer its continuous knee/elbow field locally instead.
+    # Only try extra candidates on demonstrably high-strain joints.
+    donor=modern.deform_clearance(a,new,values*f,protect,seams)
+    jq=m.get('joint_quality',{})
+    for region in ('knee','elbow'):
+        if not any(n.startswith(region) and max(j['compression_p95'],j['strain_p95'])>.12 for n,j in jq.items()):continue
+        for strength in (1.,.6,.3):
+            patched=joint_patch(a,best[0],donor,specs(f),protect,seams,strength,(region,))
+            if np.array_equal(patched,best[0]):continue
+            pm=joint_metrics(patched,specs(f))
+            previous=best[1]['joint_quality']
+            names=[n for n in pm if n.startswith(region)]
+            if not names or sum(pm[n]['strain_p95']+pm[n]['compression_p95'] for n in names)>=sum(previous[n]['strain_p95']+previous[n]['compression_p95'] for n in names)*.98:continue
+            candidate=accept(patched,r,f,m['method']+'_'+region+'_patch')
+            chosen=choose(best,candidate,active)
+            if chosen is not best:
+                best=chosen
+                break
+    x,m=best
     corrected=joint_polish(a,x,specs(f),protect,seams,h)
     if not np.array_equal(corrected,x):
         candidate=accept(corrected,r,f,m['method']+'_joint')

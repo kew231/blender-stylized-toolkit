@@ -216,6 +216,22 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                     if preset=='STOCKY':
                         from character_kit import large_body_field
                         plan=ck.large_body_quality.prepare(a,c['d']['controls'],c['d']['plane'],c['weights'],ck.weight_graph(c,True))[1]
+                        from character_kit import body_chain
+                        body_profile=body_chain.detect(a,c['d']['plane'])
+                        ownership=[]
+                        for i,side in enumerate((-1,1)):
+                            owned=body_chain.leg_component(a,ck.weight_graph(c,True),body_profile,side)
+                            assert owned is not None
+                            mask=plan['arms'][i][3]
+                            assert np.max(mask[owned])==0.,(name,side,'arm to leg leakage')
+                            # Verify the actual control weights too, not only
+                            # the corrected compound plan. User manual weights
+                            # are not overwritten by this regression.
+                            for label in ('SHOULDER','ELBOW','WRIST'):
+                                cid,_=ck.detail_shapes.anchor(c['d']['controls'],label,c['d']['plane'],side)
+                                assert np.max(c['weights'][cid][owned])<=1e-7,(name,side,label,'automatic arm leakage')
+                            ownership.append(dict(side=side,leg_vertices=int(owned.sum()),arm_overlap_count=int(np.count_nonzero(mask[owned]))))
+                        metrics['anatomical_ownership']=ownership
                         values=np.array([params.get(n,0.) for n in ck.large_body.NAMES])/100.
                         fixed=ck.detail_fixed(c)
                         raw=large_body_field.deform(a,plan,values,fixed,c['seam_batches'])
@@ -258,6 +274,13 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                         # the add-on's ordinary shape-key operation.
                         import pose_diagnostic
                         pose,poses=pose_diagnostic.compare(a,x,faces,plan,front)
+                        for label,bent in poses.items():
+                            if label.startswith('elbow'):
+                                neutral=a if label.endswith('original') else x
+                                for side in (-1,1):
+                                    owned=body_chain.leg_component(a,ck.weight_graph(c,True),body_profile,side)
+                                    np.testing.assert_allclose(bent[owned],neutral[owned],atol=2e-5,rtol=0)
+                        metrics['elbow_remote_leg_motion_pass']=True
                         row['controlled_pose_diagnostic']=pose
                         for label,bent in poses.items():
                             render(bent,faces,name+'_pose90_'+label,head,front,full=True,view='side',wire=True)

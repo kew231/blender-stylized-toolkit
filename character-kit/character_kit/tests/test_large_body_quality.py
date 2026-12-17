@@ -106,4 +106,27 @@ class Selection(unittest.TestCase):
         self.assertAlmostEqual(out[0,2],safe[0,2],places=7)
         self.assertGreater(out[-1,2],safe[-1,2]+.003)
         self.assertFalse(query(out))
+    def test_arm_axial_exact_landmarks_and_distal_translation(self):
+        s=np.zeros(3);e=np.array([.3,0.,0.]);w=np.array([.55,.05,0.])
+        a=np.array([s,e,w,w+(w-e)*.2])
+        d=q.modern.arm_delta_axial(a,s,e,w,-.2,.25,0.)
+        np.testing.assert_allclose(d[0],0.,atol=1e-12)
+        np.testing.assert_allclose(d[1],-.2*(e-s),atol=1e-12)
+        np.testing.assert_allclose(d[2:],np.tile(-.2*(e-s)+.25*(w-e),(2,1)),atol=1e-12)
+    def test_triangle_quality_detects_compression_and_slivers(self):
+        a=np.array([[0.,0.,0.],[1.,0.,0.],[.5,np.sqrt(3.)*.5,0.]])
+        t=np.array([[0,1,2]])
+        area,compact=q.triangle_measure(a[t])
+        self.assertAlmostEqual(compact[0],1.)
+        specs={'knee_0':(t,area,compact)}
+        self.assertAlmostEqual(q.joint_face_metrics(a,specs)['knee_0']['aspect_loss_p95'],0.)
+        b=a.copy();b[2,1]*=.2
+        m=q.joint_face_metrics(b,specs)['knee_0']
+        self.assertGreater(m['area_compression_p95'],1.)
+        self.assertGreater(m['aspect_loss_p95'],.5)
+    def test_face_guard_rejects_new_slivers(self):
+        a=self.result([1]*13,.10);b=self.result([1]*13,.07)
+        a[1]['joint_face_quality']={'knee_0':dict(area_compression_p95=.1,aspect_loss_p95=.1)}
+        b[1]['joint_face_quality']={'knee_0':dict(area_compression_p95=.1,aspect_loss_p95=.2)}
+        self.assertIs(q.choose(a,b,np.ones(13,bool)),a)
 if __name__=='__main__':unittest.main()

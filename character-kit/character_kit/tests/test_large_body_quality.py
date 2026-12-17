@@ -66,4 +66,30 @@ class Selection(unittest.TestCase):
         self.assertTrue(np.array_equal(out[[0,3]],x[[0,3]]))
         self.assertTrue(np.allclose(out[[1,2]].mean(axis=0),x[[1,2]].mean(axis=0)))
         self.assertFalse(np.array_equal(out,x))
+    def test_contour_metric_ignores_uniform_radial_scale(self):
+        z=np.linspace(0,1,101);angles=np.linspace(0,2*np.pi,16,endpoint=False)
+        a=np.array([[.1*np.cos(t),.1*np.sin(t),v] for v in z for t in angles])
+        plan=dict(legs=[(np.array([0,0,1.]),np.array([0,0,.5]),np.zeros(3),np.ones(len(a)))],arms=[])
+        specs=q.contour_specs(a,plan)
+        self.assertEqual(len(specs),2)
+        scaled=a*np.array([1.4,1.4,.7])
+        self.assertTrue(all(v['bend_p95']<1e-10 for v in q.contour_metrics(scaled,specs).values()))
+        pinched=scaled.copy();pinched[:,:2]*=(1.-.5*np.exp(-((a[:,2]-.74)/.035)**2))[:,None]
+        self.assertGreater(q.contour_metrics(pinched,specs)['leg_0_thigh']['bend_p95'],.05)
+    def test_contour_guard_rejects_new_limb_ridge(self):
+        a=self.result([1]*13,.10);b=self.result([1]*13,.07)
+        a[1]['limb_contour']={'leg_0_thigh':dict(bend_p95=.05,step_p95=.07)}
+        b[1]['limb_contour']={'leg_0_thigh':dict(bend_p95=.18,step_p95=.20)}
+        self.assertIs(q.choose(a,b,np.ones(13,bool)),a)
+    def test_limb_patch_preserves_axial_coordinate_and_protection(self):
+        z=np.linspace(0,1,51);angles=np.linspace(0,2*np.pi,12,endpoint=False)
+        a=np.array([[.1*np.cos(t),.1*np.sin(t),v] for v in z for t in angles])
+        x=a*np.array([1.2,1.2,.8]);donor=a*np.array([1.4,1.4,.9])+np.array([.02,0.,.3])
+        plan=dict(legs=[(np.array([0,0,1.]),np.array([0,0,.5]),np.zeros(3),np.ones(len(a)))],arms=[])
+        protect=np.zeros(len(a));protect[310]=1
+        out=q.limb_patch(a,x,donor,plan,protect,[],'knee',1.)
+        self.assertTrue(np.array_equal(out[:,2],x[:,2]))
+        self.assertTrue(np.array_equal(out[310],x[310]))
+        self.assertTrue(np.array_equal(out[[0,-1]],x[[0,-1]]))
+        self.assertFalse(np.array_equal(out,x))
 if __name__=='__main__':unittest.main()

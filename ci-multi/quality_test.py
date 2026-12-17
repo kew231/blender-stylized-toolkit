@@ -218,11 +218,15 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                         plan=ck.large_body_quality.prepare(a,c['d']['controls'],c['d']['plane'],c['weights'],ck.weight_graph(c,True))[1]
                         from character_kit import body_chain
                         body_profile=body_chain.detect(a,c['d']['plane'])
-                        ownership=[]
+                        ownership=[];remote_body=[]
                         for i,side in enumerate((-1,1)):
                             owned=body_chain.leg_component(a,ck.weight_graph(c,True),body_profile,side)
                             assert owned is not None
-                            mask=plan['arms'][i][3]
+                            shoulder,elbow,wrist,mask=plan['arms'][i]
+                            trunk=body_chain.trunk_component(a,ck.weight_graph(c,True),body_profile,side,shoulder,[elbow,wrist],owned)
+                            assert trunk is not None,(name,side,'body/arm separation uncertain')
+                            assert np.max(mask[trunk])==0.,(name,side,'arm to torso leakage')
+                            remote=trunk&(a[:,2]<shoulder[2]-.13*plan['h']);remote_body.append(remote)
                             assert np.max(mask[owned])==0.,(name,side,'arm to leg leakage')
                             # Verify the actual control weights too, not only
                             # the corrected compound plan. User manual weights
@@ -230,7 +234,8 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                             for label in ('SHOULDER','ELBOW','WRIST'):
                                 cid,_=ck.detail_shapes.anchor(c['d']['controls'],label,c['d']['plane'],side)
                                 assert np.max(c['weights'][cid][owned])<=1e-7,(name,side,label,'automatic arm leakage')
-                            ownership.append(dict(side=side,leg_vertices=int(owned.sum()),arm_overlap_count=int(np.count_nonzero(mask[owned]))))
+                                assert np.max(c['weights'][cid][remote])<=1e-7,(name,side,label,'automatic remote torso leakage')
+                            ownership.append(dict(side=side,leg_vertices=int(owned.sum()),arm_overlap_count=int(np.count_nonzero(mask[owned])),body_vertices=int(trunk.sum()),body_overlap_count=int(np.count_nonzero(mask[trunk]))))
                         metrics['anatomical_ownership']=ownership
                         values=np.array([params.get(n,0.) for n in ck.large_body.NAMES])/100.
                         fixed=ck.detail_fixed(c)
@@ -277,10 +282,10 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                         for label,bent in poses.items():
                             if label.startswith('elbow'):
                                 neutral=a if label.endswith('original') else x
-                                for side in (-1,1):
-                                    owned=body_chain.leg_component(a,ck.weight_graph(c,True),body_profile,side)
-                                    np.testing.assert_allclose(bent[owned],neutral[owned],atol=2e-5,rtol=0)
+                                for remote in remote_body:
+                                    np.testing.assert_allclose(bent[remote],neutral[remote],atol=2e-5,rtol=0)
                         metrics['elbow_remote_leg_motion_pass']=True
+                        metrics['elbow_remote_body_motion_pass']=True
                         row['controlled_pose_diagnostic']=pose
                         for label,bent in poses.items():
                             render(bent,faces,name+'_pose90_'+label,head,front,full=True,view='side',wire=True)

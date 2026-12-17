@@ -99,3 +99,28 @@ def leg_component(base,graph,profile,side):
             if gap(ids,anchor)<=h*.012:
                 accepted[ids]=True
     return accepted
+
+def exclusion_gate(graph,owned,width):
+    """Geodesic C2 fade from an exclusively owned anatomical component.
+    A separated hand close in Euclidean space is unaffected unless a short
+    actual surface path (including validated seams) connects it to the leg.
+    """
+    import heapq
+    owned=np.asarray(owned,bool)
+    if width<=0 or len(graph)!=len(owned):raise ValueError('invalid ownership fade')
+    dist=np.full(len(owned),np.inf);dist[owned]=0.
+    heap=[]
+    # Start only on boundary edges, not every interior leg vertex.
+    for i in np.flatnonzero(owned):
+        for j,length in graph[i]:
+            if not owned[j] and length<width and length<dist[j]:
+                dist[j]=length;heapq.heappush(heap,(length,j))
+    while heap:
+        d,i=heapq.heappop(heap)
+        if d!=dist[i]:continue
+        for j,l in graph[i]:
+            nd=d+l
+            if nd<width and nd<dist[j]:
+                dist[j]=nd;heapq.heappush(heap,(nd,j))
+    t=np.clip(dist/width,0.,1.)
+    return t*t*t*(10+t*(-15+6*t))

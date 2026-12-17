@@ -1,6 +1,6 @@
 import bpy,sys,pathlib,numpy as np,json,time,traceback
 from mathutils import Matrix,Vector
-root=pathlib.Path.cwd();sys.path.insert(0,str(root/'character-kit'))
+root=pathlib.Path.cwd();sys.path.insert(0,str(root/'character-kit'));sys.path.insert(0,str(root/'ci-multi'))
 import character_kit
 from character_kit import addon as ck
 from character_kit import shape_quality as sq
@@ -186,6 +186,19 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                         for view in ('front','side','rear'):
                             render(raw,faces,name+'_diagnostic_raw_anatomical_'+view,head,front,full=True,view=view)
                         render(raw,faces,name+'_diagnostic_raw_anatomical_front_wire',head,front,full=True,view='front',wire=True)
+                        measured=large_body_field.deform(a,plan,values,fixed,c['seam_batches'],measured=True)
+                        assert np.isfinite(measured).all()
+                        metrics['measured_raw_sample_contacts']=[len(ck.overlap_query(c,True)(a+(measured-a)*u)) for u in ck.large_body_quality.SAMPLES]
+                        for view in ('front','side','rear'):
+                            render(measured,faces,name+'_diagnostic_measured_'+view,head,front,full=True,view=view)
+                        render(measured,faces,name+'_diagnostic_measured_front_wire',head,front,full=True,view='front',wire=True)
+                        # Separate rig experiment: no changes to the source or
+                        # the add-on's ordinary shape-key operation.
+                        import pose_diagnostic
+                        pose,poses=pose_diagnostic.compare(a,x,faces,plan,front)
+                        row['controlled_pose_diagnostic']=pose
+                        for label,bent in poses.items():
+                            render(bent,faces,name+'_pose90_'+label,head,front,full=True,view='side',wire=True)
                     row['large_body'][preset]=metrics
                     render(x,faces,name+'_large_'+preset,head,front,full=True)
                     for view in ('front','side','rear'):

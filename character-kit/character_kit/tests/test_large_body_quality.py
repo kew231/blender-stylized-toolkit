@@ -281,4 +281,13 @@ class Selection(unittest.TestCase):
         self.assertIs(q.choose_balanced(a,b,np.ones(13,bool)),b)
         b[1]['prominence']['leg_0']['mean_scale']=1.20
         self.assertIs(q.choose_balanced(a,b,np.ones(13,bool)),a)
+    def test_directional_growth_retains_cross_section_axes(self):
+        f=q.large_body_field;s=np.zeros(3);e=np.array([.3,0.,0.]);w=np.array([.6,0.,0.])
+        u=np.linspace(0,2*np.pi,32,endpoint=False)
+        a=np.column_stack((np.full(len(u),.3),.05*np.cos(u),.03*np.sin(u)))
+        for field in (f.arm_field,f.arm_chord):
+            y=a+field(a,s,e,w,0.,0.,.30,0.,radial_gain=.5,depth_gain=1.5)
+            np.testing.assert_allclose(np.ptp(y,axis=0)[1:],[.10*1.45,.06*1.15],atol=1e-12)
+            y=a+field(a,s,e,w,0.,0.,0.,0.,radial_gain=.5,depth_gain=1.5)
+            np.testing.assert_allclose(y,a,atol=1e-12)
 if __name__=='__main__':unittest.main()

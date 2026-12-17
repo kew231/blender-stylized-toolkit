@@ -99,6 +99,33 @@ def arm_delta(a,s,e,w,upper,fore,radius):
     gate=structure.smooth(t/.30)*(1-structure.smooth((q-.72)/.28))
     return d+radius*radial*gate[:,None]
 
+def arm_delta_axial(a,s,e,w,upper,fore,radius):
+    """Continuous piecewise-Hermite arm length warp, with shared elbow slope.
+    Retains exact landmark translations and avoids zero strain derivative
+    imposed by a separate smoothstep on each segment.
+    """
+    a=np.asarray(a,float)
+    u=e-s;v=w-e;l=np.linalg.norm(u);m=np.linalg.norm(v)
+    if min(l,m)<1e-8:raise ValueError('invalid arm segments')
+    ua=u/l;va=v/m
+    axis=ua+va;n=np.linalg.norm(axis)
+    if n<1e-8:return arm_delta(a,s,e,w,upper,fore,radius)
+    axis/=n
+    t=(a-s)@ua;q=(a-e)@va
+    band=.16*min(l,m)
+    b=structure.smooth(((a-e)@axis+band)/(2*band))
+    path=(1-b)*t+b*(l+q)
+    length_delta=axial(path,[0.,l,l+m],[1+upper,1+fore])
+    elbow_delta=upper*l
+    # The scalar warp is continuous. The local vector axis changes over a
+    # finite elbow band rather than jumping at the shared landmark.
+    extra=length_delta-elbow_delta
+    d=(elbow_delta+(1-b)*extra)[:,None]*ua+(b*extra)[:,None]*va
+    r1=a-s-t[:,None]*ua;r2=a-e-q[:,None]*va
+    radial=(1-b[:,None])*r1+b[:,None]*r2
+    gate=structure.smooth(path/(l*.30))*(1-structure.smooth((path-(l+.72*m))/(m*.28)))
+    return d+radius*radial*gate[:,None]
+
 def leg_radial(a,p,q,r,amount):
     z=a[:,2];knots=[r[2],q[2],p[2]]
     if np.min(np.diff(knots))<=1e-8:raise ValueError('invalid leg segment order')
@@ -260,7 +287,7 @@ def limit_medial_motion(x,dx,plane):
     inward=np.where(inward>start,limited,inward)
     return np.where(side*dx<0,-side*inward,dx)
 
-def deform_clearance(base,plan,values,protect,seams):
+def deform_clearance(base,plan,values,protect,seams,arm_field=None):
     """Continuous lower-body field with smooth medial clearance and broad
     pelvis-to-leg blending. No hard support cutoff at the upper thigh.
     """
@@ -298,8 +325,9 @@ def deform_clearance(base,plan,values,protect,seams):
     safe=limit_medial_motion(a[:,0],body[:,0],plane)
     body[:,0]+=(safe-body[:,0])*medial
     d=body*(1-arm[:,None])
+    arm_field=arm_delta if arm_field is None else arm_field
     for sh,el,wr,mask in plan['arms']:
         sy=float(np.interp(sh[2],levels,plan['cy']))
         shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,axial(np.array([sh[2]]),zz,sc)[0]])
-        d+=(shift+arm_delta(a,sh,el,wr,upper,fore,ar))*mask[:,None]
+        d+=(shift+arm_field(a,sh,el,wr,upper,fore,ar))*mask[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)

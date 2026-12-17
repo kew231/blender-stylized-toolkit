@@ -205,7 +205,7 @@ def correction_basis(a,seed,plan,specs,protect,seams,region,mode='fill',target=N
     for i in range(b.shape[2]):b[:,:,i]=final_solver.share_correction(np.zeros_like(a),b[:,:,i],movable,seams)
     return b,target
 
-def constrained_restore(a,seed,plan,specs,protect,seams,region,tri_specs,poses,front=0,mode='fill',pose_tol=.035,target=None,reverse_tol=.065,strain_tol=(.025,.04)):
+def constrained_restore(a,seed,plan,specs,protect,seams,region,tri_specs,poses,front=0,mode='fill',pose_tol=.035,target=None,reverse_tol=.065,strain_tol=(.025,.04),pose_objective=0.):
     b,target=correction_basis(a,seed,plan,specs,protect,seams,region,mode,target)
     n=b.shape[2]
     if not n:return seed.copy(),[]
@@ -227,14 +227,26 @@ def constrained_restore(a,seed,plan,specs,protect,seams,region,tri_specs,poses,f
     if not len(B):return seed.copy(),[]
     scale=max(float(np.mean(np.sum(d.reshape(-1,3)**2,axis=1))),1e-9)
     H=B.T @ B/(len(d)*scale)+np.diag(np.r_[np.full(8,.0005),np.full(n-8,.002)])
-    rhs=B.T @ d/(len(d)*scale);inv=np.linalg.inv(H)
+    rhs=B.T @ d/(len(d)*scale)
+    # Optimize excess relative to the original pose, not just closeness to
+    # a proposed neutral correction. All other directions remain constrained.
+    orig,_=pose_measure(a,a,ps)
+    objective_keys=[('p',)+k for k in orig if front==0 or k[1]*front>0]
+    objective_targets=np.array([orig[k[1:]] for k in objective_keys])
+    obj_weight=pose_objective/max(len(objective_keys),1)
+    def objective_residual(vals):return np.maximum(np.array([vals[k] for k in objective_keys])-objective_targets,0.)
     lo=np.r_[np.zeros(8),np.full(n-8,-1.)];hi=np.r_[np.full(8,1.25),np.ones(n-8)]
-    c=np.zeros(n);objective=lambda v:float(.5*v @ H @ v-rhs @ v)
+    c=np.zeros(n)
+    def objective(v,vals):
+        residual=objective_residual(vals)
+        return float(.5*v @ H @ v-rhs @ v+obj_weight*(residual @ residual))
     for _ in range(12):
         x=seed+np.einsum('ijk,k->ij',b,c);vals,j=measurements(x,True)
         keys=list(limits);G=np.array([j[k] for k in keys]);cap=np.array([limits[k]-vals[k] for k in keys])
         G=np.concatenate((G,np.eye(n),-np.eye(n)));cap=np.r_[cap,hi-c,c-lo]
-        step=inv @ (rhs-H @ c);dirs=G @ inv;norm=np.einsum('ij,ij->i',dirs,G)
+        res=objective_residual(vals);J=np.array([j[k] for k in objective_keys]);J*= (res>0)[:,None]
+        mat=H+2*obj_weight*(J.T @ J);inv=np.linalg.inv(mat)
+        step=inv @ (rhs-H @ c-2*obj_weight*(J.T @ res));dirs=G @ inv;norm=np.einsum('ij,ij->i',dirs,G)
         dual=np.zeros(len(G));den=np.maximum(norm,1e-15)
         for __ in range(24):
             change=0.
@@ -247,8 +259,8 @@ def constrained_restore(a,seed,plan,specs,protect,seams,region,tri_specs,poses,f
         accepted=False
         for frac in (1.,.7,.45,.25,.12,.06):
             cc=np.clip(c+step*frac,lo,hi)
-            if objective(cc)>=objective(c)-1e-9:continue
             y=seed+np.einsum('ijk,k->ij',b,cc);m,_=measurements(y)
+            if objective(cc,m)>=objective(c,vals)-1e-9:continue
             if all(m[k]<=limits[k]+1e-6 for k in limits):c=cc;accepted=True;break
         if not accepted:break
     return final_solver.share_correction(a,seed+np.einsum('ijk,k->ij',b,c),np.asarray(protect)<=1e-8,seams),c.tolist()

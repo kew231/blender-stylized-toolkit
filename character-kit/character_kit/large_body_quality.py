@@ -555,14 +555,30 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     clearance_requests={}
     if allow_clearance_pose and (best is None or best[1]['factor']<.999) and values[5]>0 and values[1]>=0:
         raw=large_body_field.deform(a,new,values,protect,seams)
+        # Compare a full-strength candidate to a full-strength generated
+        # reference, not to an artificially smaller reduced morph. The
+        # reference is ONLY a quality measure and may have collisions.
+        full_reference=metrics(raw,raw,full,'full_request_diagnostic')
         for angle in (4.,6.,8.,10.,12.,16.):
             target=large_body_field.arm_clearance_pose(a,raw,new,protect,seams,angle)
             method='arm_clearance_'+str(int(angle))
-            candidate=attempt(target,full,method)
+            candidate=attempt(target,full,method,polish=True)
             if candidate is None:continue
             candidate[1]['clearance_degrees']=angle
             candidate[1]['clearance_pose_rms_mm']=float(np.sqrt(np.mean(np.sum((target-raw)**2,axis=1)))*1000)
             chosen=choose(best,candidate,active,joint_guard=False)
+            # The candidate has already passed the independent eight
+            # weight audit, protected points, target error and strain checks.
+            if chosen is not candidate and full_reference is not None:
+                cm=candidate[1];refm=full_reference
+                better=(cm['normalized_roughness']<=.85*refm['normalized_roughness']
+                    and cm['normalized_transition_p95']<=.90*refm['normalized_transition_p95'])
+                for field,keys,tol in (('joint_quality',('compression_p95','strain_p95','compression_p99'),.035),
+                                       ('joint_face_quality',('area_compression_p95','aspect_loss_p95'),.045)):
+                    if cm[field].keys()!=refm[field].keys():better=False;break
+                    if any(cm[field][n][k]>refm[field][n][k]+tol for n in refm[field] for k in keys):better=False;break
+                if better:chosen=candidate
+                else:diagnostics.append(dict(method=method,failure='full_strength_quality_guard'))
             if chosen is candidate:
                 best=candidate;clearance_requests[method]=target
                 break

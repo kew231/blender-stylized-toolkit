@@ -403,4 +403,46 @@ class Selection(unittest.TestCase):
         for angle in (-120,-90,45,90,120):
             y,_=v.pose(x,a,ps['knee_0'],angle);ref,_=v.pose(a,a,ps['knee_0'],angle)
             np.testing.assert_allclose(y,ref,atol=1e-12)
+    def test_anti_crush_polar_reconstruction_of_closed_material_ring(self):
+        m=q.large_body_integrity
+        z=np.linspace(0,1,101);theta=np.linspace(0,2*np.pi,48,endpoint=False)
+        a=np.array([[.20+.075*np.cos(t),.075*np.sin(t),k] for k in z for t in theta])
+        n=len(theta);tris=[]
+        for i in range(len(z)-1):
+            for k in range(n):
+                p=i*n+k;r=i*n+(k+1)%n
+                tris.extend(((p,r,p+n),(r,r+n,p+n)))
+        tris=np.array(tris);edges=np.unique(np.sort(np.concatenate((tris[:,[0,1]],tris[:,[1,2]],tris[:,[2,0]])),axis=1),axis=0)
+        p=np.array([.20,0.,1.]);j=np.array([.20,0.,.5]);an=np.array([.20,0.,0.])
+        plan=dict(legs=[(p,j,an,np.ones(len(a)))],arms=[],plane=0.,h=1.)
+        spec=m.surface_specs(a,plan,tris)
+        self.assertIn('legs_0',spec)
+        r=m.polar_samples(a,spec['legs_0'])[2]
+        self.assertLess(np.max(np.abs(r-.075)),.0004)
+        raw=a.copy();gain=1-.22*np.exp(-((a[:,2]-.5)/.038)**2)
+        raw[:,:2]=(raw[:,:2]-[.2,0.])*gain[:,None]+[.2,0.]
+        fixed=(a[:,2]<.2)|(a[:,2]>.8)
+        x=m.polar_restore(a,raw,plan,spec,fixed,[],'legs',axial=.65)
+        before=m.polar_measure(raw,spec)['legs_0'];after=m.polar_measure(x,spec)['legs_0']
+        self.assertLess(after['notch99'],before['notch99']*.8)
+        self.assertLess(after['ring95'],before['ring95'])
+        self.assertLess(abs(after['mean_area']/before['mean_area']-1),.045)
+        np.testing.assert_array_equal(x[fixed],a[fixed])
+        # An open slice cannot silently claim a closed-ring area.
+        broken=tris[~((tris[:,0]%n==0)|(tris[:,0]%n==1))]
+        self.assertNotIn('legs_0',m.surface_specs(a,plan,broken))
+    def test_anti_crush_principal_stretch_reports_collapse_not_rotation(self):
+        m=q.large_body_integrity
+        a=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+        ids=np.array([[0,1,2]]);inv=np.eye(2)[None,:,:]
+        rot=np.array([[0.,-1.,0.],[1.,0.,0.],[0.,0.,1.]])
+        values,_=m.triangle_values(a @ rot,(ids,inv))
+        np.testing.assert_allclose(values,0.,atol=1e-12)
+        x=a*np.array([.5,1.,1.]);values,_=m.triangle_values(x,(ids,inv))
+        np.testing.assert_allclose(values,np.log(2),atol=1e-12)
+        rng=np.random.default_rng(21);b=rng.normal(size=(3,3,4))*.1
+        val,jac=m.triangle_values(x,(ids,inv),b)
+        for i in range(4):
+            plus,_=m.triangle_values(x+1e-6*b[:,:,i],(ids,inv))
+            for k in range(3):np.testing.assert_allclose((plus[k]-val[k])/1e-6,jac[k][:,i],atol=1e-6)
 if __name__=='__main__':unittest.main()

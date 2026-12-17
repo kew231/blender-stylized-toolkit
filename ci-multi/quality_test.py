@@ -58,6 +58,42 @@ def render(coords,faces,name,head,front,full=False,eye_geometry=(),view=None,wir
     if me.users==0:bpy.data.meshes.remove(me)
     if c.users==0:bpy.data.cameras.remove(c)
     for eo in extras:bpy.data.objects.remove(eo,do_unlink=True)
+def seed_user_data(body):
+    """Add ordinary artist data to the disposable CC0 fixture."""
+    uv=body.data.uv_layers.new(name='ArtistUV')
+    u=np.linspace(0.,1.,len(body.data.loops),dtype=np.float32)
+    arr=np.column_stack((u,1.-u)).astype(np.float32)
+    uv.data.foreach_set('uv',arr.ravel())
+    group=body.vertex_groups.new(name='ArtistSkinWeights')
+    ids=np.arange(0,len(body.data.vertices),max(1,len(body.data.vertices)//97))
+    for i in ids:group.add([int(i)],float(.1+.8*(i%11)/10.),'REPLACE')
+    key=body.shape_key_add(name='ArtistExpression',from_mix=False)
+    coords=ck.key_coords(key).copy()
+    coords[ids,1]+=.0002
+    key.data.foreach_set('co',coords.astype(np.float32).ravel());key.value=0.
+    body.data.update()
+
+def snapshot_user_data(body):
+    me=body.data;uv=me.uv_layers['ArtistUV'];arr=np.empty(len(uv.data)*2,np.float32);uv.data.foreach_get('uv',arr)
+    group=body.vertex_groups['ArtistSkinWeights'];weights=np.full(len(me.vertices),-1.,np.float32)
+    for v in me.vertices:
+        for g in v.groups:
+            if g.group==group.index:weights[v.index]=g.weight;break
+    edges=np.empty(len(me.edges)*2,np.int32);me.edges.foreach_get('vertices',edges)
+    loops=np.empty(len(me.loops),np.int32);me.loops.foreach_get('vertex_index',loops)
+    keys={k.name:(ck.key_coords(k).copy(),k.relative_key.name if k.relative_key else None,float(k.value)) for k in me.shape_keys.key_blocks}
+    return dict(uv=arr,weights=weights,edges=edges,loops=loops,keys=keys)
+
+def verify_user_data(body,previous):
+    now=snapshot_user_data(body)
+    for name in ('uv','weights','edges','loops'):np.testing.assert_array_equal(now[name],previous[name])
+    for name,(coords,relative,value) in previous['keys'].items():
+        assert name in now['keys'],name
+        other,other_relative,other_value=now['keys'][name]
+        np.testing.assert_array_equal(other,coords)
+        assert relative==other_relative and abs(value-other_value)<1e-8
+    return True
+
 for name,a,faces,head,front,frac,eye_fixtures in fixtures:
     row={'name':name,'vertices':len(a),'faces':len(faces),'head_only':head,'front':front,'head_fraction':frac}
     try:
@@ -153,6 +189,8 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                 except Exception as ex:row['body_detail'][region]={'error':repr(ex)}
         if not head:
             row['large_body']={}
+            seed_user_data(b)
+            artist_data=snapshot_user_data(b)
             for view in ('front','side','rear'):
                 render(a,faces,name+'_body_original_'+view,head,front,full=True,view=view,wire=False)
             for view in ('front','side'):
@@ -217,6 +255,8 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                         row['controlled_pose_diagnostic']=pose
                         for label,bent in poses.items():
                             render(bent,faces,name+'_pose90_'+label,head,front,full=True,view='side',wire=True)
+                    metrics['artist_data_preserved']=verify_user_data(b,artist_data)
+                    artist_data=snapshot_user_data(b)
                     row['large_body'][preset]=metrics
                     render(x,faces,name+'_large_'+preset,head,front,full=True)
                     for view in ('front','side','rear'):

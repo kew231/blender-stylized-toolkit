@@ -180,4 +180,38 @@ class Selection(unittest.TestCase):
         p=x+field.axial_c2(x,k,s)
         self.assertLess(abs(p[2]-2*p[1]+p[0])/eps**2,.04)
         self.assertLess(abs(p[4]-2*p[3]+p[2])/eps**2,.04)
+    def test_plateau_axial_monotonic_and_exact_extremes(self):
+        import itertools
+        field=q.large_body_field;k=np.array([0.,.22,.52,.85,1.])
+        x=np.linspace(-.1,1.1,4001)
+        for scales in itertools.product((.6,1.,1.4),repeat=4):
+            s=np.array(scales);y=x+field.axial_plateau(x,k,s)
+            self.assertTrue(np.all(np.diff(y)>0))
+            expected=k[0]+np.r_[0.,np.cumsum(np.diff(k)*s)]
+            np.testing.assert_allclose(k+field.axial_plateau(k,k,s),expected,atol=1e-12)
+        x=np.array([.1,.2,.3,.4])
+        y=x+field.axial_plateau(x,[0.,.5,1.],[.65,1.35])
+        np.testing.assert_allclose(np.diff(y),np.diff(y)[0],atol=1e-12)
+    def test_section_clearance_preserves_width_and_neutral(self):
+        field=q.large_body_field
+        z=np.repeat(np.linspace(0,1,81),3)
+        x=np.tile([.02,.07,.12],81)
+        mask=np.ones(len(z))
+        np.testing.assert_array_equal(field.section_clearance(z,x,np.zeros(len(z)),mask,1.,0.,0.,1.),0.)
+        dx=np.full(len(z),-.04)
+        shift=field.section_clearance(z,x,dx,mask,1.,0.,0.,1.)
+        out=x+dx+shift
+        self.assertTrue(np.all(out>=.15*x-1e-10))
+        np.testing.assert_allclose(np.diff(out.reshape(-1,3),axis=1),.05,atol=1e-12)
+        np.testing.assert_allclose(field.section_clearance(z,-x,-dx,mask,-1.,0.,0.,1.),-shift)
+    def test_measured_center_corrects_offcenter_anatomical_guide(self):
+        field=q.large_body_field
+        z=np.linspace(0,1,101);ang=np.linspace(0,2*np.pi,24,endpoint=False)
+        a=np.array([[.2+.04*4*t*(1-t)+.08*np.cos(u),.07*np.sin(u),t] for t in z for u in ang])
+        p=np.array([.2,0.,1.]);k=np.array([.2,0.,.5]);an=np.array([.2,0.,0.])
+        c=field.measured_leg_center(a,p,k,an,np.ones(len(a)))
+        mid=np.isclose(a[:,2],.5)
+        self.assertLess(abs(c[mid,0].mean()-.24),.015)
+        np.testing.assert_allclose(c[np.isclose(a[:,2],0.),0],.2)
+        np.testing.assert_allclose(c[np.isclose(a[:,2],1.),0],.2)
 if __name__=='__main__':unittest.main()

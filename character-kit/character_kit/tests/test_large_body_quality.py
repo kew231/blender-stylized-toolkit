@@ -92,4 +92,18 @@ class Selection(unittest.TestCase):
         self.assertTrue(np.array_equal(out[310],x[310]))
         self.assertTrue(np.array_equal(out[[0,-1]],x[[0,-1]]))
         self.assertFalse(np.array_equal(out,x))
+    def test_contact_blend_rolls_back_only_contact_neighborhood(self):
+        a=np.array([[i*.02,j*.02,0.] for i in range(20) for j in range(3)])
+        e=np.array([(i,i+3) for i in range(57)]+[(i,i+1) for i in range(60) if i%3!=2])
+        tri=np.array([[0,1,3],[3,4,6]])
+        graph=q.surface_smooth.prepare(a,e)
+        ref=q.adaptive_engine.distortion_reference(a,e,tri)
+        safe=a+np.array([0.,0.,.01]);donor=safe+np.array([0.,0.,.005])
+        def query(x):
+            return [(0,1)] if x[0,2]>.012 else []
+        out=q.contact_blend(a,safe,donor,np.zeros(len(a)),[],ref,graph,query,tri)
+        self.assertIsNotNone(out)
+        self.assertAlmostEqual(out[0,2],safe[0,2],places=7)
+        self.assertGreater(out[-1,2],safe[-1,2]+.003)
+        self.assertFalse(query(out))
 if __name__=='__main__':unittest.main()

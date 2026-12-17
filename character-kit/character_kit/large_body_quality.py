@@ -582,11 +582,13 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     structural_trials=[]
     for f2 in (np.ones(len(values)),f):
         if np.array_equal(f2,f) and not np.array_equal(f,np.ones(len(values))) and best[1]['factor']>=.999:continue
-        variants=[(False,False,'anatomical_c2'),(True,False,'anatomical_measured')]
+        variants=[(False,False,False,'anatomical_c2'),(True,False,False,'anatomical_measured')]
+        if np.any(np.abs(values[5:9]*f2[5:9])>.10):variants.append((True,False,True,'anatomical_chord'))
         if large_body_field.large_body_profiles.soft_mass_request(values*f2):
-            variants.append((True,True,'anatomical_soft_mass'))
-        for measured,mass,method in variants:
-            raw=large_body_field.deform(a,new,values*f2,protect,seams,measured=measured,mass=mass)
+            variants.append((True,True,True,'anatomical_soft_mass_chord'))
+            variants.append((True,True,False,'anatomical_soft_mass'))
+        for measured,mass,chord,method in variants:
+            raw=large_body_field.deform(a,new,values*f2,protect,seams,measured=measured,mass=mass,chord=chord)
             candidate=attempt(raw,f2,method)
             old_best=best
             best=choose_structural(best,candidate,active,mass=mass)

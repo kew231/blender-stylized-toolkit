@@ -114,4 +114,17 @@ class ArmTests(unittest.TestCase):
         self.assertTrue(0<g[1]<g[2]<1.)
         self.assertAlmostEqual(g[3],1.)
         self.assertEqual(g[4],1.)
+    def test_trunk_ownership_excludes_pelvis_but_not_adjacent_hand(self):
+        body=load('body_chain')
+        a=np.array([[.15,0,.05],[.15,0,.3],[.15,0,.6],[.15,0,.85],[.13,0,1.0],
+                    [.23,0,1.0],[.30,0,.9],[.25,0,.7],[.24,0,.60]])
+        g=core.adjacency(a,[(i,i+1) for i in range(len(a)-1)])
+        leg=np.arange(len(a))<3
+        profile=dict(height=1.,plane=0.,lo=0.)
+        gate,owned=body.arm_exclusion(a,g,profile,1,a[5],a[[6,7,8]],leg)
+        self.assertIsNotNone(owned)
+        self.assertTrue(owned[3])
+        self.assertFalse(np.any(owned[6:]))
+        np.testing.assert_array_equal(gate[:4],0.)
+        np.testing.assert_array_equal(gate[6:],1.)
 if __name__=='__main__':unittest.main()

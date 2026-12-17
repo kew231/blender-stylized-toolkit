@@ -51,7 +51,81 @@ def axial_c2(x,knots,scales):
     y=dst[i]+h[i]*(m0*t+t**3*(a+t*(b+t*c)))
     return np.where(x<=k[0],0.,np.where(x>=k[-1],dst[-1]-k[-1],y-x))
 
-def arm_field(a,s,e,w,upper,fore,radius,depth):
+def axial_plateau(x,knots,scales,transition=.20):
+    """Integrated C2 scale transitions around landmarks, with constant strain
+    on the segment interiors. Unlike a full-length quintic, a short thigh
+    does not acquire an additional compression peak at its midsection.
+    """
+    x=np.asarray(x,float);k=np.asarray(knots,float);s=np.asarray(scales,float)
+    if len(k)!=len(s)+1 or np.any(np.diff(k)<=0) or np.any((s<.6-1e-9)|(s>1.4+1e-9)) or not .05<=transition<=.35:
+        raise ValueError('invalid plateau axial profile')
+    h=np.diff(k);dst=k[0]+np.r_[0.,np.cumsum(h*s)]
+    slope=np.r_[1.,2*s[:-1]*s[1:]/(s[:-1]+s[1:]),1.]
+    i=np.clip(np.searchsorted(k,x,side='right')-1,0,len(s)-1)
+    t=np.clip((x-k[i])/h[i],0.,1.);f=transition
+    left=slope[i];right=slope[i+1]
+    mid=(s[i]-.5*f*(left+right))/(1-f)
+    def integral(v):
+        v=np.clip(v,0.,1.)
+        return v**4*(2.5+v*(-3.+v))
+    u=np.minimum(t,f);w=np.clip(t-(1-f),0.,f)
+    y=left*u+(mid-left)*f*integral(u/f)
+    y+=mid*np.clip(t-f,0.,1-2*f)
+    y+=mid*w+(right-mid)*f*integral(w/f)
+    return np.where(x<=k[0],0.,np.where(x>=k[-1],dst[-1]-k[-1],dst[i]+h[i]*y-x))
+
+def measured_leg_center(a,p,k,an,mask):
+    """Fit a low-order cross-section center correction from the source mesh.
+    Quantile centers are robust to unequal vertex density. The fit is
+    regularized and fades out outside the measured leg, retaining landmarks.
+    """
+    z=a[:,2];lo=an[2];hi=p[2];length=hi-lo
+    knots=[lo,k[2],hi]
+    prior=np.column_stack([centerline(z,knots,[an[j],k[j],p[j]]) for j in (0,1)])
+    t=(z-lo)/length
+    samples=[];offset=[]
+    for c in np.linspace(.12,.88,11):
+        ids=(mask>.85)&(np.abs(t-c)<.055)
+        if ids.sum()<12:continue
+        actual=np.mean(np.percentile(a[ids,:2],[5,95],axis=0),axis=0)
+        target=np.array([centerline(np.array([lo+c*length]),knots,[an[j],k[j],p[j]])[0] for j in (0,1)])
+        samples.append(c);offset.append(actual-target)
+    if len(samples)<5:return prior
+    def basis(u):
+        u=np.asarray(u);g=u*(1-u)
+        return np.column_stack((g,g*(2*u-1),g*(2*u-1)**2))
+    M=basis(samples);coeff=np.linalg.solve(M.T@M+.025*np.eye(3),M.T@np.asarray(offset))
+    correction=basis(np.clip(t,0.,1.))@coeff
+    correction=np.clip(correction,-.055*length,.055*length)
+    return prior+correction
+
+def section_clearance(z,x,dx,mask,sign,plane,lo,hi):
+    """Distribute required clearance as section translation, not pointwise
+    compression. Smooth broad positive lobes retain the transverse profile.
+    Only the separated leg is used to estimate the required clearance.
+    """
+    t=(z-lo)/max(hi-lo,1e-8);original=sign*(x-plane)
+    predicted=original+sign*dx
+    need=np.maximum(.15*original-predicted,0.)
+    centers=np.linspace(0.,1.,19);requests=np.zeros(len(centers))
+    eligible=(mask>.8)&(original>0)&(t>=0)&(t<=1)
+    for i,c in enumerate(centers):
+        ids=eligible&(np.abs(t-c)<.055)
+        if ids.any():requests[i]=np.max(need[ids])
+    # Smooth upper envelope with wide, overlapping compact C2 supports.
+    # It may move the whole section slightly more than the minimum but
+    # never squeezes its medial vertices independently.
+    shift=np.zeros_like(t)
+    for c,r in zip(centers,requests):
+        if r<=0:continue
+        shift=np.maximum(shift,r*(1-quintic((np.abs(t-c)-.055)/.16)))
+    # Rounded interpolation of the envelope avoids a hard max seam.
+    grid=np.linspace(0.,1.,65)
+    vals=np.array([max(r*(1-quintic((abs(c-u)-.055)/.16)) for c,r in zip(centers,requests)) for u in grid])
+    smooth=profile(np.clip(t,0.,1.),grid,vals)
+    return sign*np.maximum(smooth,shift*.95)
+
+def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2):
     """One arm coordinate, joint-continuous axial mapping and anisotropic radius."""
     u=e-s;v=w-e;l=np.linalg.norm(u);m=np.linalg.norm(v)
     if min(l,m)<1e-8:raise ValueError('invalid arm chain')
@@ -62,7 +136,7 @@ def arm_field(a,s,e,w,upper,fore,radius,depth):
     band=.22*min(l,m)
     b=quintic(((a-e)@axis+band)/(2*band))
     path=(1-b)*t+b*(l+q)
-    delta=axial_c2(path,[0.,l,l+m],[1+upper,1+fore])
+    delta=axial_map(path,[0.,l,l+m],[1+upper,1+fore])
     el=upper*l;extra=delta-el
     displacement=(el+(1-b)*extra)[:,None]*ua+(b*extra)[:,None]*va
     r1=a-s-t[:,None]*ua;r2=a-e-q[:,None]*va
@@ -76,7 +150,7 @@ def arm_field(a,s,e,w,upper,fore,radius,depth):
     gate=quintic(path/(.48*l))*quintic((l+m-path)/(.48*m))
     return displacement+gate[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
 
-def deform(base,plan,values,protect,seams):
+def deform(base,plan,values,protect,seams,measured=False):
     """Single partition-of-unity torso/leg/arm field from anatomical sections.
     Scale existing radial offsets rather than generating new muscle peaks.
     """
@@ -85,7 +159,8 @@ def deform(base,plan,values,protect,seams):
     shoulder,chest,waist,hip,depth,ar,lr,upper,fore,thigh,calf,torso,neck=v
     k=plan['k'];h=plan['h'];plane=plan['plane'];levels=plan['levels'];z=a[:,2]
     nk=k[-1]+.045*h;zz=np.r_[k,nk];sc=[1+calf,1+thigh,1+torso,1+neck]
-    dz=axial_c2(z,zz,sc)
+    axial_map=axial_plateau if measured else axial_c2
+    dz=axial_map(z,zz,sc)
     center=centerline(np.clip(z,levels[0],levels[-1]),levels,plan['cy'])
     wk=np.r_[levels[0]-.16*h,levels,nk]
     width=profile(z,wk,[0.,hip,waist,chest,shoulder,0.,0.])
@@ -100,11 +175,13 @@ def deform(base,plan,values,protect,seams):
         knots=[an[2],kn[2],p[2]]
         cx=centerline(z,knots,[an[0],kn[0],p[0]])
         cy=centerline(z,knots,[an[1],kn[1],p[1]])
+        if measured:cx,cy=measured_leg_center(a,p,kn,an,mask).T
         # No per-segment fades at the knee. A long taper reaches the ankle
         # and the pelvis blend handles the upper endpoint.
         fade=quintic((z-an[2])/max((kn[2]-an[2])*.52,1e-8))
         dx=(p[0]-plane)*hip+(a[:,0]-cx)*lr*fade
         dy=(p[1]-plan['cy'][0])*depth+(a[:,1]-cy)*lr*(1+.15*depth)*fade
+        if measured:dx+=section_clearance(z,a[:,0],dx,mask,np.sign(p[0]-plane),plane,an[2],p[2])
         # Feet translate rigidly, including in depth.
         weight=side if p[0]>plane else 1-side
         # Below the groin the two legs are disconnected: use the confirmed
@@ -113,7 +190,7 @@ def deform(base,plan,values,protect,seams):
         weight=(1-isolated)*weight+isolated*np.clip(mask,0.,1.)
         leg_total[:,0]+=weight*dx;leg_total[:,1]+=weight*dy
     # Smoothly attenuate only inward motion; no arbitrary notch at the knee.
-    leg_total[:,0]=core.limit_medial_motion(a[:,0],leg_total[:,0],plane)
+    if not measured:leg_total[:,0]=core.limit_medial_motion(a[:,0],leg_total[:,0],plane)
     # Preserve each foot as a rigid translation, with conservative clearance
     # when a narrower pelvis moves it medially. Fade over the ankle above it.
     for p,kn,an,mask in plan['legs']:
@@ -129,7 +206,10 @@ def deform(base,plan,values,protect,seams):
     body=(1-blend[:,None])*trunk+blend[:,None]*leg_total
     medial=1-quintic((z-levels[0])/max(levels[1]-levels[0],1e-8))
     safe=core.limit_medial_motion(a[:,0],body[:,0],plane)
-    body[:,0]+=(safe-body[:,0])*medial*quintic((z-k[0])/(.025*h))
+    # The measured variant uses section translation below the groin; only
+    # the shared pelvic bridge retains a local medial guard.
+    local_guard=quintic((z-(levels[0]-.12*h))/(.12*h)) if measured else 1.
+    body[:,0]+=(safe-body[:,0])*medial*quintic((z-k[0])/(.025*h))*local_guard
     # Normalize overlapping arm supports, leaving the rest to the trunk.
     arm_weights=[np.clip(mask,0.,1.) for _,_,_,mask in plan['arms']]
     total=np.sum(arm_weights,axis=0)
@@ -137,6 +217,6 @@ def deform(base,plan,values,protect,seams):
     d=body*(1-np.minimum(total,1.))[:,None]
     for (sh,el,wr,mask),weight in zip(plan['arms'],arm_weights):
         sy=float(centerline(np.array([sh[2]]),levels,plan['cy'])[0])
-        shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,axial_c2(np.array([sh[2]]),zz,sc)[0]])
-        d+=(shift+arm_field(a,sh,el,wr,upper,fore,ar,depth))*(weight/norm)[:,None]
+        shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,axial_map(np.array([sh[2]]),zz,sc)[0]])
+        d+=(shift+arm_field(a,sh,el,wr,upper,fore,ar,depth,axial_map))*(weight/norm)[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)

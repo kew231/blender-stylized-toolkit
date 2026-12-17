@@ -15,11 +15,13 @@ for name,level in [('GEO-body_male_stylized',1),('GEO-head_stylized',2)]:
     front=1 if ey[1]>np.median(a[a[:,2]>a[:,2].max()-.18*np.ptp(a[:,2]),1]) else -1
     h=np.ptp(a[:,2]);frac=float(np.clip((a[:,2].max()-ey[2])/(.42*h),.45 if head else .14,1. if head else .32))
     origin=np.array([.5*(a[:,0].min()+a[:,0].max()),.5*(a[:,1].min()+a[:,1].max()),a[:,2].min()])
-    a=(a-origin)*((.35 if head else 1.75)/h)
-    fixtures.append((name,a,[tuple(p.vertices) for p in ob.data.polygons],head,front,frac,level))
+    factor=(.35 if head else 1.75)/h
+    eye_fixtures=[(o.name,(np.array([tuple(o.matrix_world @ v.co) for v in o.data.vertices])-origin)*factor,[tuple(p.vertices) for p in o.data.polygons]) for o in eyes]
+    a=(a-origin)*factor
+    fixtures.append((name,a,[tuple(p.vertices) for p in ob.data.polygons],head,front,frac,level,eye_fixtures))
 bpy.ops.wm.read_factory_settings(use_empty=True);character_kit.register()
 out=pathlib.Path('multi-results');out.mkdir(exist_ok=True);report=[]
-for name,a,faces,head,front,frac,level in fixtures:
+for name,a,faces,head,front,frac,level,eye_fixtures in fixtures:
     row={'source':name,'subdivision':'SIMPLE','levels':level,'source_vertices':len(a)}
     try:
         for ob in list(bpy.data.objects):bpy.data.objects.remove(ob,do_unlink=True)
@@ -30,11 +32,13 @@ for name,a,faces,head,front,frac,level in fixtures:
         bpy.ops.object.modifier_apply(modifier=mod.name)
         row['vertices']=len(ob.data.vertices);assert row['vertices']>=45000
         start=time.perf_counter()
-        assert bpy.ops.ck.register_model()=={'FINISHED'};b=s.body;s.wizard_profile='QUICK_FACE'
+        assert bpy.ops.ck.register_model()=={'FINISHED'};b=s.body;s.wizard_profile='QUICK_FACE' if head else 'FULL'
         assert bpy.ops.ck.center_plane('EXEC_DEFAULT',automatic=True)=={'FINISHED'}
         assert bpy.ops.ck.wizard_start()=={'FINISHED'}
         while s.wizard_index>=0:
-            if s.region not in {'CHIN','JAW','CHEEK','ORBIT','NOSE','MOUTH','MOUTH_CENTER','BROW'}:
+            allowed={'CHIN','JAW','CHEEK','ORBIT','NOSE','MOUTH','MOUTH_CENTER','BROW'}
+            if not head:allowed|={'HEAD','NECK','SHOULDER','WAIST','PELVIS_VOLUME','ELBOW','WRIST','HAND','KNEE','ANKLE','FOOT'}
+            if s.region not in allowed:
                 assert bpy.ops.ck.wizard_next(skip=True)=={'FINISHED'};continue
             assert bpy.ops.ck.wizard_next()=={'FINISHED'}
         d=ck.meta(b);d.update(morph_engine='ADAPTIVE',strain_guard=True,detail_follow=True,surface_frame=True,physical_volume=False,collision_repair=True,face_polish=True);ck.put(b,d)
@@ -58,6 +62,39 @@ for name,a,faces,head,front,frac,level in fixtures:
         y=ck.key_coords(b.data.shape_keys.key_blocks['DenseSilhouette']);row['silhouette_seconds']=time.perf_counter()-start
         row['silhouette_max_mm']=float(np.max(np.linalg.norm(y-a,axis=1))*1000)
         assert row['silhouette_max_mm']>3 and not ck.overlap_query(ck.get_cache(b),True)(y)
+        if not head:
+            row['body_detail']={}
+            for region in ('TORSO','UPPER_ARM','FOREARM','THIGH','CALF'):
+                start=time.perf_counter()
+                assert bpy.ops.ck.body_detail_shape('EXEC_DEFAULT',name='Dense_'+region,region=region,amount=15)=={'FINISHED'}
+                c=ck.get_cache(b);key=b.data.shape_keys.key_blocks['Dense_'+region];y=ck.key_coords(key)
+                assert not ck.overlap_query(c,True)(y)
+                row['body_detail'][region]=dict(c['body_detail_metrics'],seconds=time.perf_counter()-start)
+        for eye_name,ep,ef in eye_fixtures:
+            center,radius,res=ck.eye.sphere_proxy(ep)
+            gap=np.abs(np.linalg.norm(a-center,axis=1)/radius-1)
+            near=np.flatnonzero((gap<.20)&(front*(a[:,1]-center[1])>radius*.1))
+            angle=np.arctan2(a[near,2]-center[2],a[near,0]-center[0])
+            anchors=[];rim=[]
+            for lo in np.linspace(-np.pi,np.pi,24,endpoint=False):
+                ids=near[(angle>=lo)&(angle<lo+np.pi/12)]
+                ids=ids[np.argsort(gap[ids])]
+                if len(ids)>=2:rim.append(int(ids[0]));anchors.append(int(ids[1]))
+            assert len(rim)>=12
+            em=bpy.data.meshes.new(eye_name);em.from_pydata(ep.tolist(),[],ef);em.update()
+            eo=bpy.data.objects.new(eye_name,em);ctx.scene.collection.objects.link(eo)
+            pid=ck.add_part(ctx,b,eo,anchors,eye_name,'EYE_SCALE')
+            for v in b.data.vertices:v.select=v.index in rim
+            assert bpy.ops.ck.eye_rim('EXEC_DEFAULT',surface=True)=={'FINISHED'}
+        start=time.perf_counter()
+        assert bpy.ops.ck.eye_detail_shape('EXEC_DEFAULT',name='DenseEyeDetail',width=10,upper=15,lower=5,tilt=4)=={'FINISHED'}
+        c=ck.get_cache(b);key=b.data.shape_keys.key_blocks['DenseEyeDetail'];y=ck.key_coords(key)
+        assert not ck.overlap_query(c,True)(y)
+        row['eye_detail']=dict(c['eye_detail_metrics'],seconds=time.perf_counter()-start)
+        key.value=1;ck.evaluate(b,ctx,True,False)
+        np.testing.assert_allclose(ck.get_cache(b)['visible'],y,atol=1e-7,rtol=0)
+        key.value=0;ck.evaluate(b,ctx,True,False)
+        np.testing.assert_array_equal(ck.basis(b),a)
         row['pass']=True
     except Exception as ex:
         row['pass']=False;row['error']=repr(ex);traceback.print_exc()

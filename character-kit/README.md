@@ -1,3 +1,5 @@
+A separate clearance-aware field blends pelvis and thighs over a broad region, smoothly limits only inward movement, and compares the transition residual p95 as well as global roughness. It cannot replace a verified candidate unless all acceptance gates pass.
+
 # v0.11.1 RC — verified candidate comparison
 Keep the second-iteration field as a compatibility reference. Independently validate continuous and polished alternatives, rejecting active channel regression. Prefer lower normalized displacement roughness at equal strength. Eight sampled key weights and a final full BVH audit; bounded contact search for dense geometry. Report measured section widths and selected method. Not continuous collision certification or anatomical accuracy.
 

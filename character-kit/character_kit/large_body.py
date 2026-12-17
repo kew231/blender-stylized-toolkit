@@ -246,3 +246,60 @@ def solve(base,plan,values,protect,seams,reference,graph,query,triangles):
             if result and result[1]['mean_factor']>best[1]['mean_factor']+1e-8:
                 best=result;factors=trial;break
     return best[0],dict(best[1],rejected=rejected)
+
+
+def limit_medial_motion(x,dx,plane):
+    """Smoothly saturate only inward displacement near the center plane.
+    Leaves outer surface free; never forces the opposite leg across midline.
+    """
+    side=np.sign(x-plane);distance=np.abs(x-plane)
+    inward=np.maximum(-side*dx,0.)
+    start=.32*distance;room=.48*distance
+    excess=np.maximum(inward-start,0.)
+    limited=start+room*(-np.expm1(-excess/np.maximum(room,1e-12)))
+    inward=np.where(inward>start,limited,inward)
+    return np.where(side*dx<0,-side*inward,dx)
+
+def deform_clearance(base,plan,values,protect,seams):
+    """Continuous lower-body field with smooth medial clearance and broad
+    pelvis-to-leg blending. No hard support cutoff at the upper thigh.
+    """
+    a=np.asarray(base,float);v=np.asarray(values,float)
+    if v.shape!=LIMITS.shape or not np.isfinite(v).all() or np.any(np.abs(v)>LIMITS+1e-9):raise ValueError('invalid large body values')
+    shoulder,chest,waist,hip,depth,ar,lr,upper,fore,thigh,calf,torso,neck=v
+    k=plan['k'];h=plan['h'];plane=plan['plane'];levels=plan['levels'];z=a[:,2];arm=plan['arm']
+    nk=k[-1]+.045*h;zz=np.r_[k,nk];sc=np.array([1+calf,1+thigh,1+torso,1+neck])
+    dz=axial(z,zz,sc)
+    # Torso-to-leg cross sections overlap over a broad anatomical band.
+    # Lower-body width stops being a global x scale; individual leg axes
+    # preserve the cross-section and local muscle detail.
+    widths=profile(z,np.r_[k[2]-.15*h,levels,nk],[0,hip,waist,chest,shoulder,0,0])
+    depths=profile(z,np.r_[k[2]-.15*h,levels,nk],[0,depth,depth,depth,depth*.6,0,0])
+    center=np.interp(z,levels,plan['cy'])
+    body=np.column_stack(((a[:,0]-plane)*widths,(a[:,1]-center)*depths,dz))
+    lower=np.zeros_like(a);lower[:,2]=dz
+    sidegate=structure.smooth(np.abs(a[:,0]-plane)/max(h*.027,1e-8))
+    for p,kn,an,mask in plan['legs']:
+        side=np.sign(p[0]-plane);sel=side*(a[:,0]-plane)>0
+        if not sel.any():continue
+        # A broad taper toward the waist removes the sharp proximal notch.
+        w=1-structure.smooth((z-(p[2]-.07*h))/(levels[1]-(p[2]-.07*h)))
+        shift=(p[0]-plane)*hip
+        rad=leg_radial(a,p,kn,an,lr)
+        # Near the crotch preserve the medial skin bridge; lateral silhouette
+        # gets the intended hip/radius change without a sidewise step.
+        dx=(shift+rad[:,0])*sidegate
+        dx=limit_medial_motion(a[:,0],dx,plane)
+        dy=rad[:,1]
+        lower[sel,0]=dx[sel];lower[sel,1]=dy[sel]
+        body[sel]=(1-w[sel,None])*body[sel]+w[sel,None]*lower[sel]
+    # Enforce positive medial clearance on the blended lower-body field.
+    medial=1-structure.smooth((z-k[2])/(max(levels[1]-k[2],1e-8)))
+    safe=limit_medial_motion(a[:,0],body[:,0],plane)
+    body[:,0]+=(safe-body[:,0])*medial
+    d=body*(1-arm[:,None])
+    for sh,el,wr,mask in plan['arms']:
+        sy=float(np.interp(sh[2],levels,plan['cy']))
+        shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,axial(np.array([sh[2]]),zz,sc)[0]])
+        d+=(shift+arm_delta(a,sh,el,wr,upper,fore,ar))*mask[:,None]
+    return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)

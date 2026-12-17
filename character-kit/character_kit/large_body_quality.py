@@ -20,6 +20,9 @@ def choose(baseline,candidate,active):
     fb=np.array([b['channel_factors'][k] for k in NAMES])[active]
     # No unrequested regression in any active channel.
     if np.any(fb<fa-1e-9):return baseline
+    transition_a=a.get('normalized_transition_p95',a['normalized_roughness'])
+    transition_b=b.get('normalized_transition_p95',b['normalized_roughness'])
+    if transition_b>transition_a*1.12+1e-12:return baseline
     if np.mean(fb)>np.mean(fa)+1e-9:
         return candidate if b['normalized_roughness']<=a['normalized_roughness']*1.15+1e-12 else baseline
     if b['normalized_roughness']<a['normalized_roughness']*.995:return candidate
@@ -30,6 +33,10 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     active=np.abs(values)>1e-8
     if not active.any():raise ValueError('neutral request')
     old,new=plans;full_query=full_query or query
+    z=a[:,2];h=old['h'];transition=(z>old['k'][2]-.09*h)&(z<old['levels'][1]+.015*h)
+    for sh,el,wr,mask in old['arms']:
+        transition|=(mask>.05)&((np.linalg.norm(a-el,axis=1)<h*.085)|(np.linalg.norm(a-sh,axis=1)<h*.09))
+    transition&=~fixed
     dense=len(a)>=40000;calls=0;attempts=0;diagnostics=[]
     def counted(x):
         nonlocal calls
@@ -52,6 +59,8 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
         rough=surface_smooth.roughness(a,x,moving,graph)
         rms=float(np.sqrt(np.mean(np.sum(delta**2,axis=1))))
         if rms<=1e-8:return None
+        residual=np.linalg.norm(delta-surface_smooth.average(delta,graph),axis=1)
+        p95=float(np.percentile(residual[transition],95)) if transition.any() else rough
         # Same source-vertex bands, so width measurement doesn't drift with height.
         sections={}
         for name,z in zip(('hip','waist','chest','shoulder'),old['levels'][:4]):
@@ -59,7 +68,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             if ids.sum()<6:continue
             width=lambda y:float(np.percentile(y[ids,0],95)-np.percentile(y[ids,0],5))
             sections[name]={'base_mm':width(a)*1000,'target_mm':width(r)*1000,'actual_mm':width(x)*1000}
-        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections)
+        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections)
     def accept(x,r,f,method):
         x=np.asarray(x,np.float32).astype(float)
         if not valid(x):return None
@@ -100,6 +109,9 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
         r=modern.deform(a,new,values*f,protect,seams)
         for polish in (False,True):
             best=choose(best,attempt(r,f,'continuous_polished' if polish else 'continuous',polish),active)
+        clearance=modern.deform_clearance(a,new,values*f,protect,seams)
+        for polish in (False,True):
+            best=choose(best,attempt(clearance,f,'clearance_polished' if polish else 'clearance',polish),active)
     if baseline is not None:
         # Polish the proven field too; its own requested geometry remains
         # the error reference. This is the safe alternative when the newer
@@ -111,7 +123,9 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     if dense:
         r=legacy.deform(a,old,values,protect,seams)
         baseline=attempt(r,full,'reference_fast')
-        if baseline is None:baseline=reference_candidate()
+        # Only use the more expensive reference search when no full-strength
+        # result is available. Dense input has not been reference-certified.
+        if baseline is None and (best is None or best[1]['factor']<.999):baseline=reference_candidate()
         best=choose(baseline,best,active)
     if best is None:
         # Eight-sample acceptance can reject the former four-sample solution.

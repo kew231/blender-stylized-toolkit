@@ -204,14 +204,41 @@ def pose_rows(x,a,b,specs):
                 rr.extend((r[good]+threshold)*w);jj.extend((jb[good]-jn[good])*w[:,None])
     return np.asarray(jj).reshape(-1,b.shape[2]),np.asarray(rr)
 
-def optimize(a,seed,plan,protect,seams,section_specs,joint_specs,poses,pose_weight=.25):
+def locked_basis(a,plan,region,protect,seams,poses):
+    """Leave evaluated hinge triangles and their pivot samples exactly fixed.
+    The rest-coordinate taper spans a broad axial zone outside those
+    landmarks, so adjacent muscle profiles can improve independently.
+    This is a silhouette candidate, not a fix for the locked joint itself.
+    """
+    b=angular_basis(a,plan,region,protect,seams)
+    gate=np.ones(len(a));locked=np.zeros(len(a),bool)
+    prefix='knee' if region=='legs' else 'elbow'
+    for i,(p,j,q,mask) in enumerate(plan[region]):
+        spec=poses.get(prefix+'_'+str(i))
+        if spec is None:continue
+        ids,_,_,_,near,_,_=spec;idx=np.r_[ids,near];locked[idx]=True
+        axis=q-j;length=np.linalg.norm(axis)
+        if length<1e-8:continue
+        axis/=length;t=(a-j)@axis
+        lo=t[idx].min();hi=t[idx].max()
+        gap=np.maximum(lo-t,t-hi)
+        taper=field.quintic(gap/(.025*plan['h']))
+        gate=np.minimum(gate,1-np.clip(mask,0,1)*(1-taper))
+    gate[locked]=0.
+    b*=gate[:,None,None]
+    movable=(np.asarray(protect)<=1e-8)&~locked
+    for i in range(b.shape[2]):
+        b[:,:,i]=final_solver.share_correction(np.zeros_like(a),b[:,:,i],movable,seams)
+    return b
+
+def optimize(a,seed,plan,protect,seams,section_specs,joint_specs,poses,pose_weight=.25,lock_joints=False):
     result=seed.copy();report={}
     for region,prefix,joint_prefix in (('legs','leg','knee'),('arms','arm','elbow')):
         cs={k:v for k,v in section_specs.items() if k.startswith(prefix)}
         js={k:v for k,v in joint_specs.items() if k.startswith(joint_prefix)}
         ps={k:v for k,v in poses.items() if k.startswith(joint_prefix)}
         if not cs or not js:continue
-        b=angular_basis(a,plan,region,protect,seams);n=b.shape[2]
+        b=locked_basis(a,plan,region,protect,seams,poses) if lock_joints else angular_basis(a,plan,region,protect,seams);n=b.shape[2]
         if not n:continue
         start=result.copy();coef=np.zeros(n);_,_,_,mean0=rows(start,b,cs)
         bound=np.r_[np.full(7,.25),np.full(28,.14),np.full(3,.35)]
@@ -220,7 +247,7 @@ def optimize(a,seed,plan,protect,seams,section_specs,joint_specs,poses,pose_weig
             j,r,m,mean=rows(x,b,cs)
             if not len(j):break
             e,er=fit.strain_rows(x,b,js)
-            pj,pr=pose_rows(x,a,b,ps)
+            pj,pr=pose_rows(x,a,b,ps) if pose_weight>0 and not lock_joints else (np.empty((0,n)),np.empty(0))
             w=np.sqrt(1+3*np.minimum(np.abs(r)/max(np.median(np.abs(r)),.025),3))/np.sqrt(len(r))
             mw=4/np.sqrt(max(len(mean),1));reg=.045
             mat=np.concatenate((j*w[:,None],e*.30,pj*pose_weight,m*mw,np.eye(n)*reg))

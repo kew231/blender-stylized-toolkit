@@ -106,4 +106,12 @@ class ArmTests(unittest.TestCase):
             self.assertIsNotNone(w)
             np.testing.assert_array_equal(w[owned],0.)
             self.assertGreater(w.max(),.99)
+    def test_geodesic_exclusion_is_zero_on_leg_and_ignores_disconnected_hand(self):
+        body=load('body_chain')
+        graph=[[(1,.02)],[(0,.02),(2,.02)],[(1,.02),(3,.02)],[(2,.02)],[]]
+        g=body.exclusion_gate(graph,np.array([True,False,False,False,False]),.06)
+        self.assertEqual(g[0],0.)
+        self.assertTrue(0<g[1]<g[2]<1.)
+        self.assertAlmostEqual(g[3],1.)
+        self.assertEqual(g[4],1.)
 if __name__=='__main__':unittest.main()

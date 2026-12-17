@@ -91,14 +91,14 @@ class ArmTests(unittest.TestCase):
             return off
         for side in (-1,1):
             leg=tube((side*.18,0.,.01),(side*.18,0.,.94),.045)
-            limb=tube((side*.14,0.,1.34),(side*.37,0.,.67),.027)
+            limb=tube((side*.14,0.,1.34),(side*.37,0.,.75),.027)
             # A connected upper transition can expose leg vertices to an
             # extrapolated arm tube, but the separate lower leg owns them.
             edges.append((leg+80*16,limb+47*16))
         for z in np.linspace(1.58,1.75,24):a.append((0.,0.,z))
         a=np.asarray(a);g=core.adjacency(a,edges)
         prof=arm._finish(dict(side=1,plane=0.,height=float(np.ptp(a[:,2])),root=.14,tip=.37,
-            xs=np.linspace(.14,.37,17),yz=np.column_stack((np.zeros(17),np.linspace(1.34,.67,17))),widths=np.full(17,.027),oblique=True))
+            xs=np.linspace(.14,.37,17),yz=np.column_stack((np.zeros(17),np.linspace(1.34,.75,17))),widths=np.full(17,.027),oblique=True))
         owned=body.leg_component(a,g,body.detect(a,0.),1)
         self.assertIsNotNone(owned)
         for region in ('SHOULDER','ELBOW','WRIST'):

@@ -95,6 +95,71 @@ def joint_patch(base,current,donor,specs,protect,seams,strength=1.,regions=('kne
     correction/=np.maximum(support,1.)[:,None]
     return final_solver.share_correction(x,x+strength*correction,movable&(support>0),seams)
 
+def contour_specs(base,plan):
+    """Sample fixed source-vertex bands along limbs; no topology resampling."""
+    a=np.asarray(base,float); specs={}
+    def add(name,p,q,mask):
+        axis=q-p; length=np.linalg.norm(axis)
+        if length<1e-12:return
+        axis=axis/length; t=(a-p)@axis/length
+        bins=[]
+        for c in np.linspace(.12,.88,9):
+            ids=np.flatnonzero((np.abs(t-c)<.07)&(mask>.8))
+            if len(ids)<8:
+                bins.append(None);continue
+            x=a[ids]; x=x-x.mean(axis=0)
+            radial=x-(x@axis)[:,None]*axis
+            r=float(np.sqrt(np.mean(np.sum(radial**2,axis=1))))
+            bins.append((ids,r) if r>1e-10 else None)
+        if sum(b is not None for b in bins)>=5:specs[name]=(axis,bins)
+    for i,(p,k,an,mask) in enumerate(plan['legs']):
+        add('leg_'+str(i)+'_thigh',p,k,mask);add('leg_'+str(i)+'_calf',k,an,mask)
+    for i,(sh,el,wr,mask) in enumerate(plan['arms']):
+        add('arm_'+str(i)+'_upper',sh,el,mask);add('arm_'+str(i)+'_fore',el,wr,mask)
+    return specs
+
+def contour_metrics(x,specs):
+    """Radial RMS profile variation relative to rest, not enclosed volume."""
+    out={}
+    for name,(axis,bins) in specs.items():
+        ratios=[]
+        for item in bins:
+            if item is None:ratios.append(np.nan);continue
+            ids,rest=item; p=x[ids];p=p-p.mean(axis=0)
+            r=p-(p@axis)[:,None]*axis
+            ratios.append(np.log(max(float(np.sqrt(np.mean(np.sum(r*r,axis=1))))/rest,1e-12)))
+        ratios=np.asarray(ratios)
+        second=np.abs(np.diff(ratios,n=2));second=second[np.isfinite(second)]
+        first=np.abs(np.diff(ratios));first=first[np.isfinite(first)]
+        if len(second):out[name]={'bend_p95':float(np.percentile(second,95)),'step_p95':float(np.percentile(first,95))}
+    return out
+
+def limb_patch(base,current,donor,plan,protect,seams,region,strength):
+    """Blend continuous contour across a whole limb, not just the joint band.
+    Taper at anatomical roots and extremities and retain each limb placement.
+    """
+    a=np.asarray(base,float);x=np.asarray(current,float);d=np.asarray(donor,float)-x
+    movable=(np.asarray(protect)<=1e-8)&np.any(x!=a,axis=1)
+    correction=np.zeros_like(x);support=np.zeros(len(a),float)
+    def smooth(u):
+        u=np.clip(u,0.,1.);return u*u*(3-2*u)
+    chains=plan['legs'] if region=='knee' else plan['arms']
+    for p,j,q,mask in chains:
+        u=j-p;v=q-j; lu=np.linalg.norm(u);lv=np.linalg.norm(v)
+        if min(lu,lv)<1e-12:continue
+        t=(a-p)@u/(lu*lu);z=(a-j)@v/(lv*lv)
+        gate=smooth(t/.28)*smooth((1.-z)/.23)*smooth((mask-.50)/.40)*movable
+        if gate.sum()<1e-12:continue
+        center=(d*gate[:,None]).sum(axis=0)/gate.sum()
+        dd=d-center
+        # Axial warps are handled by the main solver. Transfer radial shape only.
+        axis=u/lu+v/lv;n=np.linalg.norm(axis)
+        if n<1e-12:continue
+        axis=axis/n;dd-= (dd@axis)[:,None]*axis
+        correction+=dd*gate[:,None];support+=gate
+    correction/=np.maximum(support,1.)[:,None]
+    return final_solver.share_correction(x,x+strength*correction,movable&(support>0),seams)
+
 def choose(baseline,candidate,active,joint_guard=True):
     if baseline is None:return candidate
     if candidate is None:return baseline
@@ -114,6 +179,15 @@ def choose(baseline,candidate,active,joint_guard=True):
             if jb[name][key]>ja[name][key]+.025:return baseline
     if np.mean(fb)>np.mean(fa)+1e-9:
         return candidate if b['normalized_roughness']<=a['normalized_roughness']*1.15+1e-12 else baseline
+    ca=a.get('limb_contour',{});cb=b.get('limb_contour',{})
+    shared=(ca.keys()&cb.keys()) if joint_guard else set()
+    for name in shared:
+        if cb[name]['bend_p95']>ca[name]['bend_p95']+.045:return baseline
+        if cb[name]['step_p95']>ca[name]['step_p95']+.060:return baseline
+    if shared:
+        sa=sum(ca[n]['bend_p95']+ca[n]['step_p95'] for n in shared)
+        sb=sum(cb[n]['bend_p95']+cb[n]['step_p95'] for n in shared)
+        if sb<sa*.90-1e-9 and b['normalized_roughness']<=a['normalized_roughness']*1.10+1e-12:return candidate
     if common:
         sa=sum(ja[n]['compression_p95']+ja[n]['strain_p95'] for n in common)
         sb=sum(jb[n]['compression_p95']+jb[n]['strain_p95'] for n in common)
@@ -133,6 +207,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
         transition|=(mask>.55)&(np.abs(z-kn[2])<h*.075)
     transition&=~fixed
     joint_cache={}
+    contour=contour_specs(a,new)
     def specs(f):
         key=tuple(f)
         if key not in joint_cache:joint_cache[key]=joint_targets(a,new,values*f,reference)
@@ -168,7 +243,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             if ids.sum()<6:continue
             width=lambda y:float(np.percentile(y[ids,0],95)-np.percentile(y[ids,0],5))
             sections[name]={'base_mm':width(a)*1000,'target_mm':width(r)*1000,'actual_mm':width(x)*1000}
-        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)))
+        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour))
     def accept(x,r,f,method):
         x=np.asarray(x,np.float32).astype(float)
         if not valid(x):return None
@@ -253,6 +328,17 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     jq=m.get('joint_quality',{})
     for region in ('knee','elbow'):
         if not any(n.startswith(region) and max(j['compression_p95'],j['strain_p95'])>.12 for n,j in jq.items()):continue
+        for strength in (1.,.65,.35):
+            patched=limb_patch(a,best[0],donor,new,protect,seams,region,strength)
+            if np.array_equal(patched,best[0]):continue
+            candidate=accept(patched,r,f,best[1]['method']+'_'+region+'_limb')
+            chosen=choose(best,candidate,active)
+            if chosen is not best:
+                best=chosen
+                break
+    jq=best[1].get('joint_quality',{})
+    for region in ('knee','elbow'):
+        if not any(n.startswith(region) and max(j['compression_p95'],j['strain_p95'])>.12 for n,j in jq.items()):continue
         for strength in (1.,.6,.3):
             patched=joint_patch(a,best[0],donor,specs(f),protect,seams,strength,(region,))
             if np.array_equal(patched,best[0]):continue
@@ -260,7 +346,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             previous=best[1]['joint_quality']
             names=[n for n in pm if n.startswith(region)]
             if not names or sum(pm[n]['strain_p95']+pm[n]['compression_p95'] for n in names)>=sum(previous[n]['strain_p95']+previous[n]['compression_p95'] for n in names)*.98:continue
-            candidate=accept(patched,r,f,m['method']+'_'+region+'_patch')
+            candidate=accept(patched,r,f,best[1]['method']+'_'+region+'_patch')
             chosen=choose(best,candidate,active)
             if chosen is not best:
                 best=chosen

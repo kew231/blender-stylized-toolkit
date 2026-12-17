@@ -27,6 +27,6 @@ class DetailShapes(unittest.TestCase):
         a=np.zeros((3,3));fixed=np.array([True,False,False])
         def make(f):
             x=a.copy();x[1,0]=f;return x,{}
-        x,m=d.safe_key(a,make,fixed,None,lambda x: x[1,0]>.8,lambda x,r:(0,0))
+        x,m=d.safe_key(a,make,fixed,None,lambda x: {(0,1)} if x[1,0]>.8 else set(),lambda x,r:(0,0))
         self.assertEqual(m['factor'],.7)
 if __name__=='__main__':unittest.main()

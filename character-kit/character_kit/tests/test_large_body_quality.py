@@ -468,4 +468,13 @@ class Selection(unittest.TestCase):
         g=np.array([[[[1.],[0.],[0.]]]])
         axis=np.array([0.,0.,1.])
         np.testing.assert_allclose(r.rotate_back(g,axis,np.array([[np.pi/2]]))[0,0,:,0],[0.,-1.,0.],atol=1e-12)
+    def test_clearance_pose_is_rigid_on_full_support_and_never_moves_body(self):
+        a=np.array([[.2,0,1.3],[.3,0,1.1],[.4,.05,.9],[.4,-.05,.9],[.1,0,.7],[.2,.1,1.0]])
+        plan=dict(arms=[(a[0],a[1],a[2],np.array([0.,1.,1.,1.,0.,0.]))],plane=0.,h=1.5)
+        out=q.large_body_field.arm_clearance_pose(a,a,plan,np.zeros(len(a)),[],8.)
+        np.testing.assert_array_equal(out[[0,4,5]],a[[0,4,5]])
+        self.assertGreater(out[2,0],a[2,0])
+        np.testing.assert_allclose(np.linalg.norm(out[1:4,None]-out[None,1:4],axis=2),np.linalg.norm(a[1:4,None]-a[None,1:4],axis=2),atol=1e-12)
+        np.testing.assert_array_equal(q.large_body_field.arm_clearance_pose(a,a,plan,np.zeros(len(a)),[],0.),a)
+        with self.assertRaises(ValueError):q.large_body_field.arm_clearance_pose(a,a,plan,np.zeros(len(a)),[],17.)
 if __name__=='__main__':unittest.main()

@@ -36,8 +36,8 @@ def render(coords,faces,name,head,front,full=False,eye_geometry=()):
     scene.render.engine='BLENDER_WORKBENCH';scene.display.shading.light='STUDIO';scene.display.shading.color_type='SINGLE';scene.display.shading.single_color=(.67,.73,.80);scene.display.shading.show_cavity=True;scene.display.shading.cavity_type='BOTH';scene.display.shading.background_type='WORLD'
     scene.world=scene.world or bpy.data.worlds.new('World');scene.world.color=(.08,.08,.08)
     scene.render.resolution_x=480;scene.render.resolution_y=640;scene.render.resolution_percentage=100;scene.render.image_settings.file_format='PNG'
-    c=bpy.data.cameras.new(name+'Camera');cam=bpy.data.objects.new(name+'Camera',c);scene.collection.objects.link(cam);scene.camera=cam;c.type='ORTHO';c.ortho_scale=1.92 if full else (.40 if head else .46)
-    target=Vector((0,0,.88 if full else (.175 if head else 1.60)));cam.location=target+Vector((.6,front*3,0.02));cam.rotation_euler=(target-cam.location).to_track_quat('-Z','Y').to_euler()
+    c=bpy.data.cameras.new(name+'Camera');cam=bpy.data.objects.new(name+'Camera',c);scene.collection.objects.link(cam);scene.camera=cam;c.type='ORTHO';c.ortho_scale=2.30 if full else (.40 if head else .46)
+    target=Vector((0,0,.94 if full else (.175 if head else 1.60)));cam.location=target+Vector((.6,front*3,0.02));cam.rotation_euler=(target-cam.location).to_track_quat('-Z','Y').to_euler()
     scene.render.filepath=str((out/(name+'.png')).resolve());bpy.ops.render.render(write_still=True)
     bpy.data.objects.remove(ob,do_unlink=True);bpy.data.objects.remove(cam,do_unlink=True)
     for eo in extras:bpy.data.objects.remove(eo,do_unlink=True)

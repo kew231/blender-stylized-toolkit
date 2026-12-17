@@ -10,6 +10,12 @@ class LargeBody(unittest.TestCase):
     def test_sections_continuous(self):
         z=np.array([1-1e-6,1,1+1e-6]);v=m.profile(z,[0,1,2],[.5,-.5,.5])
         np.testing.assert_allclose(v,-.5,atol=1e-10)
+    def test_leg_radius_continuous_at_knee(self):
+        p=np.array([.2,0,2.]);q=np.array([.2,0,1.]);r=np.array([.2,0,0.])
+        a=np.array([[.3,0,1-1e-6],[.3,0,1.],[.3,0,1+1e-6],[.3,0,0.]])
+        d=m.leg_radial(a,p,q,r,.4)
+        np.testing.assert_allclose(d[:3,0],.04,atol=1e-8)
+        np.testing.assert_array_equal(d[3],0)
     def test_arm_distal_rigid(self):
         a=np.array([[2.1,.1,0],[2.2,.2,0],[0,0,0]])
         d=m.arm_delta(a,np.array([0.,0,0]),np.array([1.,0,0]),np.array([2.,0,0]),.4,-.3,.5)

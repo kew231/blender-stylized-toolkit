@@ -2,7 +2,7 @@
 All fields evaluated in the original reference coordinates, never cumulatively.
 """
 import numpy as np
-from . import structure, proportion, detail_shapes, final_solver, adaptive_engine
+from . import structure, proportion, detail_shapes, final_solver, adaptive_engine, surface_smooth
 
 # Fractional changes (not percentages).
 LIMITS=np.array([.50,.50,.50,.50,.50,.50,.50,.40,.40,.40,.40,.40,.40])
@@ -41,6 +41,9 @@ def prepare(base,controls,plane,weights,graph):
     chest=waist[2]+.62*(sh-waist[2])
     if not k[2]<waist[2]<chest<sh<k[3]:raise ValueError('confirm torso section order')
     arm=np.zeros(len(a));arms=[];legs=[]
+    # Soften only the topological boundary of the proximal leg support.
+    edges=[(i,j) for i,neighbors in enumerate(graph) for j,_ in neighbors if i<j]
+    sg=surface_smooth.prepare(a,edges)
     for side in (-1,1):
         si,s=detail_shapes.anchor(controls,'SHOULDER',plane,side)
         ei,e=detail_shapes.anchor(controls,'ELBOW',plane,side)
@@ -55,7 +58,12 @@ def prepare(base,controls,plane,weights,graph):
         z=k[2]-.045*h;band=leg&(np.abs(a[:,2]-z)<.025*h)
         if band.sum()<8:raise ValueError('insufficient thigh section')
         hip=np.median(a[band],axis=0);hip[2]=z
-        legs.append((hip,kn,an,leg.astype(float)))
+        mask=leg.astype(float)
+        near=(a[:,2]>hip[2]-.065*h)&(a[:,2]<k[2]+.02*h)&(side*(a[:,0]-plane)>0)
+        for _ in range(7):
+            avg=surface_smooth.average(np.repeat(mask[:,None],3,axis=1),sg)[:,0]
+            mask[near]=.35*mask[near]+.65*avg[near]
+        legs.append((hip,kn,an,np.clip(mask,0,1)))
     # Robust depth midpoints from torso only.
     levels=np.array([k[2],waist[2],chest,sh,k[3]])
     cy=[]
@@ -84,11 +92,22 @@ def arm_delta(a,s,e,w,upper,fore,radius):
     second*=structure.smooth(t/.8)
     d=upper*first[:,None]*u+fore*second[:,None]*v
     r1=a-(s+t[:,None]*u);r2=a-(e+q[:,None]*v)
-    f1=structure.smooth(t/.25)*(1-structure.smooth((t-.75)/.25))
-    f2=structure.smooth(q/.25)*(1-structure.smooth((q-.75)/.25))
-    blend=np.minimum(f1+f2,1.)
-    radial=(r1*f1[:,None]+r2*f2[:,None])/np.maximum((f1+f2)[:,None],1.)
-    return d+radius*radial
+    # No zero-width notch at elbow. Blend the two radial frames across it,
+    # retain the original elbow contour and fade only at shoulder/wrist.
+    blend=structure.smooth((q+.18)/.36)
+    radial=(1-blend[:,None])*r1+blend[:,None]*r2
+    gate=structure.smooth(t/.30)*(1-structure.smooth((q-.72)/.28))
+    return d+radius*radial*gate[:,None]
+
+def leg_radial(a,p,q,r,amount):
+    z=a[:,2];knots=[r[2],q[2],p[2]]
+    if np.min(np.diff(knots))<=1e-8:raise ValueError('invalid leg segment order')
+    center=np.column_stack([np.interp(z,knots,[r[i],q[i],p[i]]) for i in (0,1)])
+    # A single continuous radius profile across knee rather than two isolated
+    # bulges; keep foot/ankle fixed and preserve the original knee surface.
+    fade=structure.smooth((z-r[2])/max((q[2]-r[2])*.30,1e-8))
+    rad=np.zeros_like(a);rad[:,:2]=(a[:,:2]-center)*(amount*fade)[:,None]
+    return rad
 
 def deform(base,plan,values,protect,seams):
     a=np.asarray(base,float);v=np.asarray(values,float)
@@ -111,12 +130,7 @@ def deform(base,plan,values,protect,seams):
         shift=(p[0]-plane)*hip
         if hip<0:shift=np.sign(shift)*min(abs(shift),max(0.,plan['margins'][leg_index]*.55))
         dd=np.zeros_like(a);dd[:,0]=shift
-        for start,end in ((p,q),(q,r)):
-            radial,_=detail_shapes.segment(a,start,end,np.ones(len(a)),float(np.clip(lr,-.3,.3)))
-            # Segment helper has a 30% UI cap; this coordinated field safely
-            # supports a larger radius using its normalized radial response.
-            if abs(lr)>.3:radial*=abs(lr)/.3
-            dd+=radial
+        dd+=leg_radial(a,p,q,r,lr)
         dd[:,2]+=dz
         body=body*(1-gate[:,None])+dd*gate[:,None]
     # Shoulder carries its whole arm; arm displacement blends into torso.
@@ -126,6 +140,35 @@ def deform(base,plan,values,protect,seams):
         shift=np.array([(s[0]-plane)*shoulder,(s[1]-sy)*depth*.6,axial(np.array([s[2]]),zz,sc)[0]])
         d+=(shift+arm_delta(a,s,e,w,upper,fore,ar))*mask[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)
+
+def polish_field(base,raw,plan,graph,protect,seams):
+    """Smooth displacement gradients, not mesh coordinates or anatomy.
+    Keep head/feet, protected and initially stationary vertices fixed.
+    """
+    a=np.asarray(base,float);r=np.asarray(raw,float);delta=r-a;z=a[:,2];h=plan['h']
+    active=np.any(delta!=0,axis=1)
+    freedom=active&(np.asarray(protect)<=1e-8)&(z>plan['k'][0])&(z<plan['k'][-1]+.045*h)
+    # Preserve the rigid hand (distal to wrist) and foot.
+    for sh,el,wr,mask in plan['arms']:
+        axis=wr-el;dist=(a-wr)@axis/max(np.linalg.norm(axis),1e-12)
+        freedom&=~((mask>.95)&(dist>=0))
+    if not freedom.any():return r,0.,0.
+    def rough(x):
+        residual=x-surface_smooth.average(x,graph)
+        return float(np.sqrt(np.mean(np.sum(residual[freedom]**2,axis=1))))
+    initial=rough(delta);current=delta.copy()
+    for _ in range(12):
+        avg=surface_smooth.average(current,graph)
+        current[freedom]+=.6*(.88*avg[freedom]+.12*delta[freedom]-current[freedom])
+    correction=current-delta;length=np.linalg.norm(correction,axis=1)
+    limit=h*.009
+    correction*=np.minimum(1.,limit/np.maximum(length,1e-30))[:,None]
+    candidate=final_solver.share_correction(r,r+correction,freedom,seams)
+    before=initial;after=rough(candidate-a)
+    err=float(np.sqrt(np.mean(np.sum((candidate-r)**2,axis=1))))
+    desired=float(np.sqrt(np.mean(np.sum(delta**2,axis=1))))
+    if after>=before or err>desired*.065:return r,before,before
+    return candidate,before,after
 
 def solve(base,plan,values,protect,seams,reference,graph,query,triangles):
     a=np.asarray(base,float);fixed=np.asarray(protect)>1e-8
@@ -147,7 +190,7 @@ def solve(base,plan,values,protect,seams,reference,graph,query,triangles):
             z,left=final_solver.coherent_contact_repair(a,z,triangles,pairs,query,graph,protect,seams,valid,limit=plan['h']*.008)
         return z if valid(z) and not query(z) else None
     def attempt(factors):
-        r=deform(a,plan,values*factors,protect,seams);x=r.copy()
+        r=deform(a,plan,values*factors,protect,seams);x,before,after=polish_field(a,r,plan,graph,protect,seams)
         request=float(np.sqrt(np.mean(np.sum((r-a)**2,axis=1))))
         if request<1e-8:return None
         samples=(.25,.5,.75,1.)
@@ -163,7 +206,7 @@ def solve(base,plan,values,protect,seams,reference,graph,query,triangles):
             if not bad:
                 error=float(np.sqrt(np.mean(np.sum((x-r)**2,axis=1))))
                 if error<=request*.12 and valid(x):
-                    return x,dict(factor=float(np.min(factors[active])),mean_factor=float(np.mean(factors[active])),channel_factors={k:float(f) for k,f in zip(NAMES,factors)},target_error_mm=error*1000,requested_rms_mm=desired*1000,max_mm=float(np.max(np.linalg.norm(x-a,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000))
+                    return x,dict(factor=float(np.min(factors[active])),mean_factor=float(np.mean(factors[active])),channel_factors={k:float(f) for k,f in zip(NAMES,factors)},roughness_before_mm=before*1000,roughness_after_mm=after*1000,target_error_mm=error*1000,requested_rms_mm=desired*1000,max_mm=float(np.max(np.linalg.norm(x-a,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000))
                 break
             u,_,_=bad[-1];y=a+(x-a)*u
             z=repair(y)

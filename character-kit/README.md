@@ -1,3 +1,5 @@
+Third iteration: continuous knee/elbow radial profiles, softened proximal leg support and bounded displacement-field polishing rather than smoothing the original mesh. Head/feet/hands/protected points are pinned during polish. Added high-density compound body tests.
+
 Second iteration: conservative inward leg-clearance cap, monotone Hermite axial mapping, sampled-path endpoint repair, and independent verified channel-family backoff. Actual retained factors are reported in Performance. Width and length may be reduced independently.
 
 # v0.11.0 RC — coordinated large body morph

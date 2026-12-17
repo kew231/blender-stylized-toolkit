@@ -70,6 +70,13 @@ for name,a,faces,head,front,frac,level,eye_fixtures in fixtures:
                 c=ck.get_cache(b);key=b.data.shape_keys.key_blocks['Dense_'+region];y=ck.key_coords(key)
                 assert not ck.overlap_query(c,True)(y)
                 row['body_detail'][region]=dict(c['body_detail_metrics'],seconds=time.perf_counter()-start)
+        if not head:
+            row['large_body']={}
+            for preset,params in [('ATHLETIC',dict(shoulder=35,chest=30,waist=-25,hip=10,depth=20,arm_radius=30,leg_radius=25,upper_arm=10,forearm=5,thigh=15,calf=15,torso=-10,neck=5)),('STOCKY',dict(shoulder=25,chest=35,waist=40,hip=30,depth=35,arm_radius=35,leg_radius=35,upper_arm=-20,forearm=-15,thigh=-30,calf=-25,torso=15,neck=-10))]:
+                start=time.perf_counter();assert bpy.ops.ck.large_body('EXEC_DEFAULT',name='DenseLarge_'+preset,**params)=={'FINISHED'}
+                c=ck.get_cache(b);y=ck.key_coords(b.data.shape_keys.key_blocks['DenseLarge_'+preset])
+                row['large_body'][preset]=dict(c['large_body_metrics'],seconds=time.perf_counter()-start)
+                for u in (.25,.5,.75,1.):assert not ck.overlap_query(c,True)(a+(y-a)*u)
         for eye_name,ep,ef in eye_fixtures:
             center,radius,res=ck.eye.sphere_proxy(ep)
             gap=np.abs(np.linalg.norm(a-center,axis=1)/radius-1)

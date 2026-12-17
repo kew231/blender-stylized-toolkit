@@ -370,4 +370,21 @@ class Selection(unittest.TestCase):
         for i in range(3):
             yp,_=v.pose(x+1e-5*b[:,:,i],a,spec,90)
             np.testing.assert_allclose((yp-y)/1e-5,j[:,:,:,i],atol=1e-8)
+    def test_bridge_outer_transition_preserves_protected_and_remote_vertices(self):
+        b=q.large_body_bridge
+        z=np.linspace(.20,.95,101);ang=np.linspace(0,2*np.pi,48,endpoint=False)
+        a=np.array([[.20+.07*np.cos(t),.07*np.sin(t),v] for v in z for t in ang])
+        p=np.array([.20,0.,.65]);j=np.array([.20,0.,.40]);an=np.array([.20,0.,.20])
+        plan=dict(legs=[(p,j,an,np.ones(len(a)))],arms=[],plane=0.,h=1.,arm=np.zeros(len(a)))
+        n=len(ang);e=np.array([(i*n+k,(i+1)*n+k) for i in range(len(z)-1) for k in range(n)])
+        specs=b.prepare(a,plan,e);self.assertIn('hip_0',specs)
+        raw=a.copy();raw[:,0]+=.014*np.exp(-((a[:,2]-.65)/.023)**2)
+        fixed=(a[:,2]>.67)&(a[:,2]<.68);raw[fixed]=a[fixed]
+        x,c=b.optimize(a,raw,plan,fixed,[],specs,'hip')
+        self.assertTrue(np.isfinite(x).all());self.assertEqual(len(c),20)
+        np.testing.assert_array_equal(x[fixed],a[fixed])
+        outside=(a[:,2]<.52)|(a[:,2]>.755)
+        np.testing.assert_array_equal(x[outside],raw[outside])
+        self.assertLessEqual(np.max(np.linalg.norm(x-raw,axis=1)),.012+1e-12)
+        self.assertLess(b.metrics(x,specs,1.)['hip_0']['p95'],b.metrics(raw,specs,1.)['hip_0']['p95'])
 if __name__=='__main__':unittest.main()

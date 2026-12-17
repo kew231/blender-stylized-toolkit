@@ -2,7 +2,7 @@
 with a lower-retention or rougher alternative. All acceptance is discrete.
 """
 import numpy as np
-from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field
+from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit
 NAMES=modern.NAMES
 SAMPLES=(.125,.25,.375,.5,.625,.75,.875,1.)
 GROUPS=((0,1,2,3,4),(5,6),(7,8),(9,10,11,12))
@@ -666,17 +666,44 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                                           'chosen':best is not old_best,
                                           'metrics':None if candidate is None else candidate[1]})
         if np.array_equal(f2,f):break
+    # Keep the complete previously verified winner. Fit continuous field
+    # coefficients, not mesh coordinates independently. The generated
+    # alternatives and the verified field are separate starting conditions.
+    pre_fit=best
+    f3=np.array([best[1]['channel_factors'][k] for k in NAMES])
+    if large_body_field.large_body_profiles.soft_mass_request(values*f3):
+        fitted_sources=[
+            ('verified',best[0],False),
+            ('balanced',large_body_field.deform(a,new,values*f3,protect,seams,balanced=True),False),
+            ('clearance',large_body_field.compatibility_balanced(a,new,values*f3,protect,seams,arm_mode=1),True)]
+        for label,seed,polish in fitted_sources:
+            # The direct balanced field may benefit from the same optional
+            # displacement regularization used for older irregular meshes.
+            try:
+                fitted,coeff=large_body_fit.fit(a,seed,new,protect,seams,chain_profiles,specs(f3))
+                if np.array_equal(fitted,seed):continue
+                method='section_fit_'+label
+                candidate=attempt(fitted,f3,method,polish=polish)
+                if candidate is None and label=='balanced':
+                    method+='_polished'
+                    candidate=attempt(fitted,f3,method,polish=True)
+                old_best=best;best=choose_balanced(best,candidate,active)
+                structural_trials.append({'method':method,'passed':candidate is not None,
+                                          'chosen':best is not old_best,'coefficients':coeff,
+                                          'metrics':None if candidate is None else candidate[1]})
+            except (ValueError,np.linalg.LinAlgError) as ex:
+                diagnostics.append({'method':'section_fit_'+label,'failure':str(ex)})
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
         # A failed full-BVH check of the new candidate must not discard the
         # original winner; it can be better than the legacy reference.
         fallback=None
-        for previous in (previous_engine,verified_winner,baseline):
+        for previous in (pre_fit,previous_engine,verified_winner,baseline):
             if previous is None or previous is best:continue
             if audit(previous[0],full_query)[0]:
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,structural_trials=structural_trials,previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

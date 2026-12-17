@@ -3404,12 +3404,14 @@ class CK_OT_large_body(SafeOp,Operator):
     calf:FloatProperty(name='종아리 길이 %',min=-40,max=40,default=15)
     torso:FloatProperty(name='몸통 길이 %',min=-40,max=40,default=-10)
     neck:FloatProperty(name='목 길이 %',min=-40,max=40,default=0)
+    allow_clearance_pose:BoolProperty(name='충돌 시 팔 간격 조정 허용',default=True,description='변형 강도를 줄이기 전에 어깨 중심의 최소 팔 벌림(최대 16도)을 검사합니다. 원래 자세를 고정하려면 끄세요.')
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=430)
     def draw(self,ctx):
         l=self.layout;l.prop(self,'name')
         for label,items in [('몸체 단면',('shoulder','chest','waist','hip','depth')),('팔다리 두께',('arm_radius','leg_radius')),('길이',('upper_arm','forearm','thigh','calf','torso','neck'))]:
             box=l.box();box.label(text=label)
             for k in items:box.prop(self,k)
+        l.prop(self,'allow_clearance_pose')
         l.label(text='중립 상태 · 부위별 적용 강도 자동 검증 / 값 0 저장')
         l.label(text='기존 골격의 자동 재설정은 지원하지 않음')
     def run(self,ctx):
@@ -3418,9 +3420,11 @@ class CK_OT_large_body(SafeOp,Operator):
         plan=large_body_quality.prepare(a,d['controls'],d['plane'],c['weights'],weight_graph(c,True))
         values=np.array([getattr(self,k) for k in large_body.NAMES])/100
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
-        x,metrics=large_body_quality.solve(a,plan,values,fixed,c['seam_batches'],ref,c['smooth_graph'],overlap_query(c),c['triangles'],overlap_query(c,True),front=-1 if ctx.scene.ck.wizard_front=='NEG' else 1)
+        x,metrics=large_body_quality.solve(a,plan,values,fixed,c['seam_batches'],ref,c['smooth_graph'],overlap_query(c),c['triangles'],overlap_query(c,True),front=-1 if ctx.scene.ck.wizard_front=='NEG' else 1,allow_clearance_pose=self.allow_clearance_pose)
         detail_key_write(b,name,x);c['large_body_metrics']=metrics
-        self.report({'WARNING'} if metrics['factor']<1 else {'INFO'},f"대폭 체형 Shape Key 생성 / 평균 적용 {metrics['mean_factor']:.0%} · 최소 {metrics['factor']:.0%}")
+        clearance=metrics.get('clearance_pose')
+        note=f" · 팔 간격 {clearance['degrees']:.0f}도 조정 후보" if clearance else ''
+        self.report({'WARNING'} if metrics['factor']<1 or clearance else {'INFO'},f"대폭 체형 Shape Key 생성 / 평균 적용 {metrics['mean_factor']:.0%} · 최소 {metrics['factor']:.0%}"+note)
 
 class CK_OT_inspect_intersections(SafeOp,Operator):
     bl_idname='ck.inspect_intersections';bl_label='메시 겹침 후보 검사';bl_options={'REGISTER'}

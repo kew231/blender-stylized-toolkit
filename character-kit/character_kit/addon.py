@@ -3287,13 +3287,13 @@ class CK_OT_eye_detail_shape(SafeOp,Operator):
             plans.append((pid,p,points,surf,side))
         if not plans:raise ValueError('먼저 안구 및 눈꺼풀 테두리를 등록하세요.')
         def make(f):
-            x=a.copy();metrics={};claimed=np.zeros(len(a),bool)
+            x=a.copy();metrics={};claimed=np.zeros(len(a),bool);rim_ids=[]
             for pid,p,points,surf,side in plans:
                 lock=fixed.copy()
                 for other,node in d['parts'].items():
                     if other!=pid and node.get('lid_rim'):lock[np.asarray(node['lid_rim'],int)]=True
                 y,ids,target,active=detail_shapes.eye_field(a,points,p['lid_rim'],surf,c['smooth_graph'],lock|claimed,c['seam_batches'],side,self.width*f/100,self.upper*f/100,self.lower*f/100,self.tilt*f)
-                x+=y-a;claimed|=active
+                x+=y-a;claimed|=active;rim_ids.extend(ids.tolist())
                 err=float(np.sqrt(np.mean(np.sum((y[ids]-target)**2,axis=1))))
                 if err>max(1e-6,float(np.sqrt(np.mean(np.sum((target-a[ids])**2,axis=1))))*.10):raise ValueError('눈꺼풀 테두리 목표 오차 초과')
                 center,radius,_=eye.sphere_proxy(points)
@@ -3303,11 +3303,12 @@ class CK_OT_eye_detail_shape(SafeOp,Operator):
                 gap_error=float(np.max(np.abs(gaps(y)-gaps(a))))
                 if gap_error>radius*.005:raise ValueError('눈꺼풀 표면 간격 오차 초과')
                 metrics[pid]={'rim':len(ids),'target_error_mm':err*1000,'max_gap_error_mm':gap_error*1000,'moved_vertices':int(np.count_nonzero(np.any(y!=a,axis=1)))}
-            return x,{'eyes':metrics}
+            x,repair=detail_shapes.repair_eye_transition(a,x,ref,c['smooth_graph'],fixed,rim_ids,claimed,c['seam_batches'])
+            return x,{'eyes':metrics,'transition_repair_rms_mm':repair}
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
-        x,metrics=detail_shapes.safe_key(a,make,fixed,ref,overlap_query(c,True),adaptive_engine.distortion_counts)
+        x,metrics=detail_shapes.safe_key(a,make,fixed,ref,overlap_query(c,True),adaptive_engine.distortion_counts,minimum=.25)
         detail_key_write(b,name,x);c['eye_detail_metrics']=metrics
-        self.report({'INFO'},f"눈매 Shape Key 생성 / 적용 강도 {metrics['factor']:.0%}")
+        self.report({'WARNING'} if metrics['factor']<1 else {'INFO'},f"눈매 Shape Key 생성 / 적용 강도 {metrics['factor']:.0%}")
 
 class CK_OT_body_detail_shape(SafeOp,Operator):
     bl_idname='ck.body_detail_shape';bl_label='몸체 단면·팔다리 둘레 Shape Key';bl_options={'REGISTER','UNDO'}

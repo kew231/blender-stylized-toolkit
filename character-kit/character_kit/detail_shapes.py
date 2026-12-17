@@ -118,3 +118,17 @@ def safe_key(base,make,protect,reference,query,counts,minimum=.5):
         rejected.append((factor,'strain '+str(strain) if any(strain) else 'contacts '+str(len(pairs))))
     print('CK_DETAIL_REJECTED',rejected,flush=True)
     raise ValueError('안전한 변형을 찾지 못했습니다. 입력을 줄이거나 기준점/웨이트를 확인하세요. '+str(rejected[-1] if rejected else ''))
+
+
+def repair_eye_transition(base,raw,reference,graph,fixed,rim,active,seams):
+    """Preserve requested rim positions and correct only the nearby transition."""
+    from . import adaptive_engine
+    a=np.asarray(base,float);r=np.asarray(raw,float)
+    pin=np.asarray(fixed,bool)|~np.asarray(active,bool)
+    pin=pin.copy();pin[np.asarray(rim,int)]=True
+    if not any(adaptive_engine.distortion_counts(r,reference)):return r,0.
+    x,_,_=final_solver.constrained_strain(a,r,reference,graph,pin.astype(float),seams,adaptive_engine.distortion_counts,(a.copy(),0.,False))
+    if not np.array_equal(x[pin],r[pin]) or any(adaptive_engine.distortion_counts(x,reference)):return r,0.
+    err=float(np.sqrt(np.mean(np.sum((x-r)**2,axis=1))))
+    desired=float(np.sqrt(np.mean(np.sum((r-a)**2,axis=1))))
+    return (x,err*1000) if err<=desired*.20 else (r,0.)

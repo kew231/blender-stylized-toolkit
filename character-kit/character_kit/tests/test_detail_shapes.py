@@ -23,6 +23,12 @@ class DetailShapes(unittest.TestCase):
         dist,owner=d.geodesic_support(a,graph,np.array([True,False,False,False,False]),np.ones(5,bool),.15)
         self.assertAlmostEqual(dist[1],.1);self.assertEqual(owner[1],0)
         self.assertTrue(np.all(owner[2:]==-1))
+    def test_eye_transition_neutral(self):
+        ae=importlib.import_module(pkg.__name__+'.adaptive_engine')
+        a=np.array([[0.,0,0],[1,0,0],[0,1,0]])
+        e=[(0,1),(1,2),(2,0)];ref=ae.distortion_reference(a,e,[(0,1,2)])
+        x,err=d.repair_eye_transition(a,a,ref,ss.prepare(a,e),np.zeros(3,bool),[0],np.ones(3,bool),())
+        np.testing.assert_array_equal(x,a);self.assertEqual(err,0)
     def test_safe_key_reports_backoff(self):
         a=np.zeros((3,3));fixed=np.array([True,False,False])
         def make(f):

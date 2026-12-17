@@ -125,7 +125,7 @@ def section_clearance(z,x,dx,mask,sign,plane,lo,hi):
         power+=((r/peak)*(1-quintic((np.abs(t-c)-.055)/.16)))**8
     return sign*peak*power**.125
 
-def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2,radial_gain=1.):
+def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2,radial_gain=1.,depth_gain=None):
     """One arm coordinate, joint-continuous axial mapping and anisotropic radius."""
     u=e-s;v=w-e;l=np.linalg.norm(u);m=np.linalg.norm(v)
     if min(l,m)<1e-8:raise ValueError('invalid arm chain')
@@ -148,9 +148,11 @@ def arm_field(a,s,e,w,upper,fore,radius,depth,axial_map=axial_c2,radial_gain=1.)
     normal/=np.maximum(np.linalg.norm(normal,axis=1),1e-12)[:,None]
     radial_depth=np.sum(radial*normal,axis=1)[:,None]*normal
     gate=quintic(path/(.48*l))*quintic((l+m-path)/(.48*m))
+    if depth_gain is not None:
+        return displacement+(gate*np.asarray(radial_gain))[:,None]*radius*(radial-radial_depth)+(gate*np.asarray(depth_gain))[:,None]*radius*(1+.15*depth)*radial_depth
     return displacement+(gate*np.asarray(radial_gain))[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
 
-def arm_chord(a,s,e,w,upper,fore,radius,depth,radial_gain=1.):
+def arm_chord(a,s,e,w,upper,fore,radius,depth,radial_gain=1.,depth_gain=None):
     """Single cross-section coordinate for the entire arm.
     Both the source and target centerline interpolate exact landmarks.
     Avoid mixing two different radial projections inside the elbow.
@@ -159,7 +161,7 @@ def arm_chord(a,s,e,w,upper,fore,radius,depth,radial_gain=1.):
     if length<1e-8:raise ValueError('invalid arm chord')
     axis=chord/length;j=float((e-s)@axis)
     if not .15*length<j<.85*length:
-        return arm_field(a,s,e,w,upper,fore,radius,depth,axial_plateau,radial_gain)
+        return arm_field(a,s,e,w,upper,fore,radius,depth,axial_plateau,radial_gain,depth_gain)
     path=(a-s)@axis
     tc=np.clip(path,0.,length)
     knots=[0.,j,length];dest=[0.,j*(1+upper),j*(1+upper)+(length-j)*(1+fore)]
@@ -174,13 +176,16 @@ def arm_chord(a,s,e,w,upper,fore,radius,depth,radial_gain=1.):
     front/=max(np.linalg.norm(front),1e-12)
     radial_depth=(radial@front)[:,None]*front
     gate=quintic(path/(.46*j))*quintic((length-path)/(.46*(length-j)))
+    if depth_gain is not None:
+        return displacement+(gate*np.asarray(radial_gain))[:,None]*radius*(radial-radial_depth)+(gate*np.asarray(depth_gain))[:,None]*radius*(1+.15*depth)*radial_depth
     return displacement+(gate*np.asarray(radial_gain))[:,None]*(radius*radial+(.15*depth*radius)*radial_depth)
 
-def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False,balanced=False):
+def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False,balanced=False,directional=False):
     """Single partition-of-unity torso/leg/arm field from anatomical sections.
     Scale existing radial offsets rather than generating new muscle peaks.
     """
     a=np.asarray(base,float);v=np.asarray(values,float)
+    if directional:balanced=True
     if balanced:mass=True
     if mass or chord:measured=True
     if v.shape!=core.LIMITS.shape or not np.isfinite(v).all() or np.any(np.abs(v)>core.LIMITS+1e-9):raise ValueError('invalid large body values')
@@ -209,8 +214,14 @@ def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False,
         fade=quintic((z-an[2])/max((kn[2]-an[2])*.52,1e-8))
         gain=large_body_profiles.mass_gain(a,(z-an[2])/(p[2]-an[2]),mask,(np.array([1.,0.,0.]),np.array([0.,1.,0.]))) if mass and lr>0 else 1.
         if balanced and lr>0:gain=large_body_profiles.balanced_gain(a,(z-an[2])/(p[2]-an[2]),mask,(np.array([1.,0.,0.]),np.array([0.,1.,0.])),lr)
-        dx=(p[0]-plane)*hip+(a[:,0]-cx)*lr*fade*gain
-        dy=(p[1]-plan['cy'][0])*depth+(a[:,1]-cy)*lr*(1+.15*depth)*fade*gain
+        gx=gy=gain
+        if directional and lr>0:
+            tt=(z-an[2])/(p[2]-an[2])
+            xx=np.array([1.,0.,0.]);yy=np.array([0.,1.,0.])
+            gx=large_body_profiles.balanced_gain(a,tt,mask,(xx,xx),lr)
+            gy=large_body_profiles.balanced_gain(a,tt,mask,(yy,yy),lr)
+        dx=(p[0]-plane)*hip+(a[:,0]-cx)*lr*fade*gx
+        dy=(p[1]-plan['cy'][0])*depth+(a[:,1]-cy)*lr*(1+.15*depth)*fade*gy
         if measured:dx+=section_clearance(z,a[:,0],dx,mask,np.sign(p[0]-plane),plane,an[2],p[2])
         # Feet translate rigidly, including in depth.
         weight=side if p[0]>plane else 1-side
@@ -248,13 +259,31 @@ def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False,
     for (sh,el,wr,mask),weight in zip(plan['arms'],arm_weights):
         sy=float(centerline(np.array([sh[2]]),levels,plan['cy'])[0])
         shift=np.array([(sh[0]-plane)*shoulder,(sh[1]-sy)*depth*.6,axial_map(np.array([sh[2]]),zz,sc)[0]])
-        gain=1.
+        gain=1.;dg=None
         if mass and ar>0:
             axis=wr-sh;length=np.linalg.norm(axis);axis/=max(length,1e-12)
             front=np.array([0.,1.,0.]);front-=axis*np.dot(front,axis);n=np.linalg.norm(front)
             if n>1e-8:
                 front/=n;other=np.cross(axis,front)
                 gain=large_body_profiles.balanced_gain(a,(a-sh)@axis/length,mask,(front,other),ar) if balanced else large_body_profiles.mass_gain(a,(a-sh)@axis/length,mask,(front,other))
-        arm_delta=arm_chord(a,sh,el,wr,upper,fore,ar,depth,gain) if chord else arm_field(a,sh,el,wr,upper,fore,ar,depth,axial_map,gain)
+                if directional:
+                    tt=(a-sh)@axis/length
+                    gain=large_body_profiles.balanced_gain(a,tt,mask,(other,other),ar)
+                    dg=large_body_profiles.balanced_gain(a,tt,mask,(front,front),ar)
+        arm_delta=arm_chord(a,sh,el,wr,upper,fore,ar,depth,gain,dg) if chord else arm_field(a,sh,el,wr,upper,fore,ar,depth,axial_map,gain,dg)
         d+=(shift+arm_delta)*(weight/norm)[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)
+
+def compatibility_balanced(base,plan,values,protect,seams,arm_mode=0,amount=1.):
+    """Evaluate balanced radial growth in the conservative clearance field.
+    Generates from the rest mesh, not from a previously accepted shape.
+    """
+    def leg(a,p,k,an,radius,mask):
+        rad=core.leg_radial(a,p,k,an,radius)
+        if radius<=0:return rad
+        t=(a[:,2]-an[2])/(p[2]-an[2])
+        axes=(np.array([1.,0.,0.]),np.array([0.,1.,0.]))
+        gain=large_body_profiles.balanced_gain(a,t,mask,axes,radius)
+        return rad*(1+amount*(gain-1))[:,None]
+    field=core.arm_delta_axial if arm_mode else core.arm_delta
+    return core.deform_clearance(base,plan,values,protect,seams,arm_field=field,leg_field=leg)

@@ -3418,7 +3418,7 @@ class CK_OT_large_body(SafeOp,Operator):
         plan=large_body_quality.prepare(a,d['controls'],d['plane'],c['weights'],weight_graph(c,True))
         values=np.array([getattr(self,k) for k in large_body.NAMES])/100
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
-        x,metrics=large_body_quality.solve(a,plan,values,fixed,c['seam_batches'],ref,c['smooth_graph'],overlap_query(c),c['triangles'],overlap_query(c,True))
+        x,metrics=large_body_quality.solve(a,plan,values,fixed,c['seam_batches'],ref,c['smooth_graph'],overlap_query(c),c['triangles'],overlap_query(c,True),front=-1 if ctx.scene.ck.wizard_front=='NEG' else 1)
         detail_key_write(b,name,x);c['large_body_metrics']=metrics
         self.report({'WARNING'} if metrics['factor']<1 else {'INFO'},f"대폭 체형 Shape Key 생성 / 평균 적용 {metrics['mean_factor']:.0%} · 최소 {metrics['factor']:.0%}")
 

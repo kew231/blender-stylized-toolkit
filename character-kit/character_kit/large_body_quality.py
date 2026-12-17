@@ -2,7 +2,7 @@
 with a lower-retention or rougher alternative. All acceptance is discrete.
 """
 import numpy as np
-from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit,large_body_v2
+from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit,large_body_v2,large_body_bridge
 NAMES=modern.NAMES
 SAMPLES=(.125,.25,.375,.5,.625,.75,.875,1.)
 GROUPS=((0,1,2,3,4),(5,6),(7,8),(9,10,11,12))
@@ -809,17 +809,58 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     break
             except (ValueError,np.linalg.LinAlgError) as ex:
                 diagnostics.append({'method':'v2_'+seed_label,'failure':str(ex)})
+    # Pelvis/shoulder junctions need a separate measure: the limb
+    # sections cannot observe the branching surface there.
+    bridge_specs=large_body_bridge.prepare(a,new,reference[0])
+    before_bridge=best
+    bridge_reference=large_body_bridge.metrics(best[0],bridge_specs,h)
+    if large_body_field.large_body_profiles.soft_mass_request(values*f3):
+        for prefix in ('hip','shoulder'):
+            seed=best[0]
+            try:
+                target,coef=large_body_bridge.optimize(a,seed,new,protect,seams,bridge_specs,prefix)
+                if not coef:continue
+                for amount in (1.,.75,.50,.25):
+                    x=seed+(target-seed)*amount
+                    if not valid(x):continue
+                    bm=large_body_bridge.metrics(x,bridge_specs,h)
+                    if bm.keys()!=bridge_reference.keys():continue
+                    names=[n for n in bm if n.startswith(prefix)]
+                    if not names:continue
+                    score=lambda m:sum(m[n]['p95']+.5*m[n]['worst'] for n in names)
+                    old_bridge=large_body_bridge.metrics(seed,bridge_specs,h)
+                    if score(bm)>=.94*score(old_bridge):continue
+                    if any(bm[n][k]>bridge_reference[n][k]+.012 for n in bm for k in ('p95','worst')):continue
+                    method='bridge_'+prefix
+                    mm=metrics(x,fit_target,f3,method)
+                    if mm is None:continue
+                    # Local junction candidates must preserve limb envelope,
+                    # shape request, strain and pose. Require actual bridge
+                    # improvement rather than a change in an unrelated score.
+                    if choose_balanced(pre_fit,(x,mm),active,improvement=-.01) is pre_fit:continue
+                    if choose_balanced(best,(x,mm),active,improvement=-.015) is best:continue
+                    vm=v2_measure(x);pv=v2_measure(seed)
+                    if vm['pose'].keys()!=pv['pose'].keys() or vm['envelope'].keys()!=pv['envelope'].keys():continue
+                    if any(vm['pose'][n][k]>pv['pose'][n][k]+.012 for n in pv['pose'] for k in ('compression','shape')):continue
+                    if any(vm['envelope'][n][k]>pv['envelope'][n][k]+.012 for n in pv['envelope'] for k in ('peak','notch','worst')):continue
+                    candidate=accept(x,fit_target,f3,method)
+                    if candidate is None:continue
+                    best=candidate
+                    structural_trials.append(dict(method=method,passed=True,chosen=True,coefficient_fraction=amount,coefficients=coef,metrics=candidate[1],bridge=bm))
+                    break
+            except (ValueError,np.linalg.LinAlgError) as ex:
+                diagnostics.append({'method':'bridge_'+prefix,'failure':str(ex)})
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
         # A failed full-BVH check of the new candidate must not discard the
         # original winner; it can be better than the legacy reference.
         fallback=None
-        for previous in (before_v2,pre_fit,previous_engine,verified_winner,baseline):
+        for previous in (before_bridge,before_v2,pre_fit,previous_engine,verified_winner,baseline):
             if previous is None or previous is best:continue
             if audit(previous[0],full_query)[0]:
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,bridge=large_body_bridge.metrics(x,bridge_specs,h),bridge_before=bridge_reference,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

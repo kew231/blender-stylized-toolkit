@@ -969,31 +969,40 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             for weight in (.45,.85,1.5):
                 try:
                     target=large_body_redistribute.optimize(a,seed,reference[2],js,ps,protect,seams,h,front,weight,iterations=15)
-                    for amount in (1.,.75,.50,.30):
-                        x=(seed+(target-seed)*amount).astype(np.float32).astype(float)
-                        method='surface_redistribute_'+region
-                        if not valid(x):reject('strain');continue
-                        mm=metrics(x,fit_target,f3,method)
-                        if mm is None:reject('target');continue
-                        pv=large_body_v2.pose_metrics(x,a,poses)
-                        if pv.keys()!=pm.keys():reject('coverage');continue
-                        score=pose_excess(pv,region)
-                        if score>=min(.96*pose_excess(pm,region),winner_score):reject('pose_objective');continue
-                        if any(pv[n][k]>pm[n][k]+.015 for n in pm for k in ('compression','shape')):reject('local_pose');continue
-                        if any(pv[n][k]>pose_before_redistribute[n][k]+.02 for n in pm for k in ('compression','shape')):reject('cumulative_pose');continue
-                        nm=integrity_measure(x)
-                        if any(nm[k].keys()!=im[k].keys() for k in nm):reject('integrity_coverage');continue
-                        if any(nm[k][n][v]>im[k][n][v]+.012 for k in ('sections','polar') for n in im[k] for v in ('notch99','area95')):reject('notch');continue
-                        if any(abs(nm[k][n]['mean_area']/max(im[k][n]['mean_area'],1e-12)-1)>.02 for k in ('sections','polar') for n in im[k]):reject('area');continue
-                        if any(nm['strain'][n][k]>im['strain'][n][k]+.025 for n in im['strain'] for k in im['strain'][n]):reject('principal_strain');continue
-                        if mm['normalized_roughness']>best[1]['normalized_roughness']*1.12:reject('roughness');continue
-                        if mm['normalized_transition_p95']>best[1]['normalized_transition_p95']*1.12:reject('transition');continue
-                        if choose_balanced(best,(x,mm),active,improvement=-.025) is best:reject('neutral_guard');continue
-                        candidate=accept(x,fit_target,f3,method)
-                        if candidate is None:reject('sample_audit');continue
-                        winner=candidate;winner_score=score
-                        structural_trials.append(dict(method=method,passed=True,chosen=True,pose_weight=weight,coefficient_fraction=amount,metrics=candidate[1],pose_before=pm,pose_after=pv))
-                        break
+                    def proposals():
+                        yield 'surface',target,[]
+                        if winner is None and weight==.85 and not dense:
+                            chain='legs' if region=='knee' else 'arms'
+                            fitted,coef=large_body_integrity.constrained_restore(
+                                a,seed,new,integrity_specs,protect,seams,chain,strain_specs,poses,
+                                front=front,pose_tol=.01,target=target,reverse_tol=.01,strain_tol=(.02,.02))
+                            yield 'constrained',fitted,coef
+                    for kind,proposal,coef in proposals():
+                        for amount in (1.,.75,.50,.30):
+                            x=(seed+(proposal-seed)*amount).astype(np.float32).astype(float)
+                            method='surface_redistribute_'+region+('_constrained' if kind=='constrained' else '')
+                            if not valid(x):reject('strain');continue
+                            mm=metrics(x,fit_target,f3,method)
+                            if mm is None:reject('target');continue
+                            pv=large_body_v2.pose_metrics(x,a,poses)
+                            if pv.keys()!=pm.keys():reject('coverage');continue
+                            score=pose_excess(pv,region)
+                            if score>=min(.96*pose_excess(pm,region),winner_score):reject('pose_objective');continue
+                            if any(pv[n][k]>pm[n][k]+.015 for n in pm for k in ('compression','shape')):reject('local_pose');continue
+                            if any(pv[n][k]>pose_before_redistribute[n][k]+.02 for n in pm for k in ('compression','shape')):reject('cumulative_pose');continue
+                            nm=integrity_measure(x)
+                            if any(nm[k].keys()!=im[k].keys() for k in nm):reject('integrity_coverage');continue
+                            if any(nm[k][n][v]>im[k][n][v]+.012 for k in ('sections','polar') for n in im[k] for v in ('notch99','area95')):reject('notch');continue
+                            if any(abs(nm[k][n]['mean_area']/max(im[k][n]['mean_area'],1e-12)-1)>.02 for k in ('sections','polar') for n in im[k]):reject('area');continue
+                            if any(nm['strain'][n][k]>im['strain'][n][k]+.025 for n in im['strain'] for k in im['strain'][n]):reject('principal_strain');continue
+                            if mm['normalized_roughness']>best[1]['normalized_roughness']*1.12:reject('roughness');continue
+                            if mm['normalized_transition_p95']>best[1]['normalized_transition_p95']*1.12:reject('transition');continue
+                            if choose_balanced(best,(x,mm),active,improvement=-.025) is best:reject('neutral_guard');continue
+                            candidate=accept(x,fit_target,f3,method)
+                            if candidate is None:reject('sample_audit');continue
+                            winner=candidate;winner_score=score
+                            structural_trials.append(dict(method=method,passed=True,chosen=True,pose_weight=weight,coefficient_fraction=amount,coefficients=coef,metrics=candidate[1],pose_before=pm,pose_after=pv))
+                            break
                 except (ValueError,np.linalg.LinAlgError) as ex:
                     diagnostics.append(dict(method='surface_redistribute_'+region,failure=str(ex)))
             if counts:diagnostics.append(dict(method='surface_redistribute_'+region,rejections=counts))

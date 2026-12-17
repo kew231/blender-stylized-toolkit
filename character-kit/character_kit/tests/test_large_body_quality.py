@@ -251,4 +251,34 @@ class Selection(unittest.TestCase):
         spans=np.ptp(y.reshape(len(t),24,3),axis=1)
         np.testing.assert_allclose(spans[:,1],.08*1.35,atol=1e-12)
         np.testing.assert_allclose(spans[:,2],.06*1.35,atol=1e-12)
+    def test_balanced_gain_redistributes_without_zero_or_negative_growth(self):
+        p=q.large_body_field.large_body_profiles
+        z=np.linspace(0,1,201);ang=np.linspace(0,2*np.pi,32,endpoint=False)
+        rad=.08+.045*np.exp(-((z-.34)/.11)**2)-.018*np.exp(-((z-.62)/.10)**2)
+        a=np.array([[r*np.cos(u),r*np.sin(u),t] for t,r in zip(z,rad) for u in ang])
+        mask=np.ones(len(a));axes=(np.array([1.,0.,0.]),np.array([0.,1.,0.]))
+        g=p.balanced_gain(a,a[:,2],mask,axes,.35)
+        self.assertTrue(np.all((g>=.42-1e-12)&(g<=1.85+1e-12)))
+        self.assertLess(g[np.isclose(a[:,2],.34)].mean(),g[np.isclose(a[:,2],.62)].mean())
+        np.testing.assert_array_equal(p.balanced_gain(a,a[:,2],mask,axes,0.),1.)
+        np.testing.assert_array_equal(p.balanced_gain(a,a[:,2],mask,axes,-.3),1.)
+    def test_prominence_detects_bulges_and_notches(self):
+        z=np.linspace(0,1,201);ang=np.linspace(0,2*np.pi,32,endpoint=False)
+        a=np.array([[.15+.08*np.cos(u),.08*np.sin(u),t] for t in z for u in ang])
+        plan=dict(legs=[(np.array([.15,0,1.]),np.array([.15,0,.5]),np.array([.15,0,0.]),np.ones(len(a)))],arms=[])
+        spec=q.chain_profile_specs(a,plan)
+        normal=q.prominence_metrics(a,spec)['leg_0']
+        b=a.copy();gain=1+.4*np.exp(-((a[:,2]-.34)/.08)**2)-.25*np.exp(-((a[:,2]-.64)/.08)**2)
+        b[:,:2]=(a[:,:2]-[.15,0.])*gain[:,None]+[.15,0.]
+        changed=q.prominence_metrics(b,spec)['leg_0']
+        self.assertGreater(changed['peak_p95'],normal['peak_p95']+.05)
+        self.assertGreater(changed['notch_p95'],normal['notch_p95']+.05)
+    def test_balanced_selection_never_rewards_weaker_expansion(self):
+        a=self.result([1]*13,.10);b=self.result([1]*13,.102)
+        for item in (a,b):item[1]['normalized_transition_p95']=.1
+        a[1]['prominence']={'leg_0':dict(peak_p95=.18,notch_p95=.16,mean_scale=1.35)}
+        b[1]['prominence']={'leg_0':dict(peak_p95=.12,notch_p95=.11,mean_scale=1.34)}
+        self.assertIs(q.choose_balanced(a,b,np.ones(13,bool)),b)
+        b[1]['prominence']['leg_0']['mean_scale']=1.20
+        self.assertIs(q.choose_balanced(a,b,np.ones(13,bool)),a)
 if __name__=='__main__':unittest.main()

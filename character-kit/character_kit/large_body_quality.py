@@ -2,7 +2,7 @@
 with a lower-retention or rougher alternative. All acceptance is discrete.
 """
 import numpy as np
-from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth
+from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field
 NAMES=modern.NAMES
 SAMPLES=(.125,.25,.375,.5,.625,.75,.875,1.)
 GROUPS=((0,1,2,3,4),(5,6),(7,8),(9,10,11,12))
@@ -230,6 +230,74 @@ def joint_face_metrics(x,specs):
                    'aspect_loss_p95':float(np.percentile(loss,95))}
     return out
 
+def chain_profile_specs(base,plan):
+    """Fixed source-vertex bands spanning entire chains, including joints.
+    Track both transverse axes independently rather than radial RMS alone.
+    """
+    a=np.asarray(base,float);out={}
+    def add(name,path,mask,axis1,axis2,centers):
+        bands=[]
+        for center in centers:
+            ids=np.flatnonzero((np.abs(path-center)<.055)&(mask>.75))
+            if len(ids)<12:bands.append(None);continue
+            p=a[ids]
+            span=np.array([np.ptp(np.percentile(p@axis,[5,95])) for axis in (axis1,axis2)])
+            bands.append((ids,span) if np.min(span)>1e-8 else None)
+        if sum(b is not None for b in bands)>=7:out[name]=(axis1,axis2,bands)
+    for i,(p,k,an,mask) in enumerate(plan['legs']):
+        length=p[2]-an[2]
+        if length<=1e-8:continue
+        add('leg_'+str(i),(a[:,2]-an[2])/length,mask,np.array([1.,0.,0.]),np.array([0.,1.,0.]),np.linspace(.10,.94,17))
+    for i,(sh,el,wr,mask) in enumerate(plan['arms']):
+        axis=wr-sh;l=np.linalg.norm(axis)
+        if l<1e-8:continue
+        axis/=l;front=np.array([0.,1.,0.]);front-=axis*np.dot(front,axis)
+        n=np.linalg.norm(front)
+        if n<1e-8:continue
+        front/=n;other=np.cross(axis,front)
+        add('arm_'+str(i),(a-sh)@axis/l,mask,front,other,np.linspace(.10,.94,17))
+    return out
+
+def chain_profile_metrics(x,specs):
+    out={}
+    for name,(axis1,axis2,bands) in specs.items():
+        ratios=[]
+        for b in bands:
+            if b is None:ratios.append([np.nan,np.nan]);continue
+            ids,rest=b;p=x[ids]
+            span=np.array([np.ptp(np.percentile(p@axis,[5,95])) for axis in (axis1,axis2)])
+            ratios.append(np.log(np.maximum(span/rest,1e-12)))
+        ratios=np.array(ratios)
+        second=np.abs(np.diff(ratios,n=2,axis=0))
+        if np.isfinite(second).any():
+            out[name]={'width_bend_p95':float(np.nanpercentile(second[:,0],95)),
+                       'depth_bend_p95':float(np.nanpercentile(second[:,1],95))}
+    return out
+
+def choose_structural(baseline,candidate,active):
+    """Same safety checks, favor lower whole-chain directional discontinuity.
+    Never accept a worse active channel or severe joint/face regression."""
+    if candidate is None:return baseline
+    if baseline is None:return candidate
+    a,b=baseline[1],candidate[1]
+    fa=np.array([a['channel_factors'][k] for k in NAMES])[active]
+    fb=np.array([b['channel_factors'][k] for k in NAMES])[active]
+    if np.any(fb<fa-1e-9):return baseline
+    if b['normalized_roughness']>a['normalized_roughness']*1.12+1e-12:return baseline
+    if b['normalized_transition_p95']>a['normalized_transition_p95']*1.15+1e-12:return baseline
+    for field,keys,tol in (
+        ('joint_quality',('compression_p95','strain_p95','compression_p99'),.035),
+        ('joint_face_quality',('area_compression_p95','aspect_loss_p95'),.045),
+        ('chain_profile',('width_bend_p95','depth_bend_p95'),.035),
+        ('limb_contour',('bend_p95','step_p95'),.045)):
+        for name in a.get(field,{}):
+            if name not in b.get(field,{}):return baseline
+            if any(b[field][name][k]>a[field][name][k]+tol for k in keys):return baseline
+    sa=sum(sum(v.values()) for v in a.get('chain_profile',{}).values())
+    sb=sum(sum(v.values()) for v in b.get('chain_profile',{}).values())
+    if sa>1e-10 and sb<sa*.92:return candidate
+    return choose(baseline,candidate,active)
+
 def choose(baseline,candidate,active,joint_guard=True):
     if baseline is None:return candidate
     if candidate is None:return baseline
@@ -282,6 +350,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     transition&=~fixed
     joint_cache={};face_cache={}
     contour=contour_specs(a,new)
+    chain_profiles=chain_profile_specs(a,new)
     def specs(f):
         key=tuple(f)
         if key not in joint_cache:joint_cache[key]=joint_targets(a,new,values*f,reference)
@@ -321,7 +390,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             if ids.sum()<6:continue
             width=lambda y:float(np.percentile(y[ids,0],95)-np.percentile(y[ids,0],5))
             sections[name]={'base_mm':width(a)*1000,'target_mm':width(r)*1000,'actual_mm':width(x)*1000}
-        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)))
+        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)),chain_profile=chain_profile_metrics(x,chain_profiles))
     def accept(x,r,f,method):
         x=np.asarray(x,np.float32).astype(float)
         if not valid(x):return None
@@ -462,17 +531,26 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     if not np.array_equal(corrected,x):
         candidate=accept(corrected,r,f,m['method']+'_joint')
         best=choose(best,candidate,active)
+    # Compare a new directly generated anatomical field with the complete
+    # previous engine output. It is not a polish of that output.
+    previous_engine=best
+    for f2 in (np.ones(len(values)),f):
+        if np.array_equal(f2,f) and not np.array_equal(f,np.ones(len(values))) and best[1]['factor']>=.999:continue
+        raw=large_body_field.deform(a,new,values*f2,protect,seams)
+        candidate=attempt(raw,f2,'anatomical_c2')
+        best=choose_structural(best,candidate,active)
+        if np.array_equal(f2,f):break
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
         # A failed full-BVH check of the new candidate must not discard the
         # original winner; it can be better than the legacy reference.
         fallback=None
-        for previous in (verified_winner,baseline):
+        for previous in (previous_engine,verified_winner,baseline):
             if previous is None or previous is best:continue
             if audit(previous[0],full_query)[0]:
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,previous_engine=None if best is previous_engine else previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

@@ -287,7 +287,7 @@ def limit_medial_motion(x,dx,plane):
     inward=np.where(inward>start,limited,inward)
     return np.where(side*dx<0,-side*inward,dx)
 
-def deform_clearance(base,plan,values,protect,seams,arm_field=None):
+def deform_clearance(base,plan,values,protect,seams,arm_field=None,leg_field=None):
     """Continuous lower-body field with smooth medial clearance and broad
     pelvis-to-leg blending. No hard support cutoff at the upper thigh.
     """
@@ -312,7 +312,7 @@ def deform_clearance(base,plan,values,protect,seams,arm_field=None):
         # A broad taper toward the waist removes the sharp proximal notch.
         w=1-structure.smooth((z-(p[2]-.07*h))/(levels[1]-(p[2]-.07*h)))
         shift=(p[0]-plane)*hip
-        rad=leg_radial(a,p,kn,an,lr)
+        rad=leg_radial(a,p,kn,an,lr) if leg_field is None else leg_field(a,p,kn,an,lr,mask)
         # Near the crotch preserve the medial skin bridge; lateral silhouette
         # gets the intended hip/radius change without a sidewise step.
         dx=(shift+rad[:,0])*sidegate

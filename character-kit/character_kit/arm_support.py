@@ -238,6 +238,14 @@ def weights(base,graph,profile,region,point,radius):
     lateral_ok=lateral>floor
     if 'anchors' in profile or profile.get('oblique'):lateral_ok|=along>length*.35
     allowed=same&lateral_ok&(along>=begin)&(along<=length+height*.10)&(radial<=limit)
+    # A projected steep arm may include a connected strip of thigh. The
+    # independently validated foot-to-calf component has exclusive ownership
+    # of the lower limb. Remove it BEFORE component selection or attachment.
+    from . import body_chain
+    body=body_chain.detect(a,profile['plane'])
+    if body is not None:
+        leg=body_chain.leg_component(a,graph,body,profile['side'])
+        if leg is not None:allowed &= ~leg
     # A connected tube (and small nearby distal islands such as nails), not
     # whatever happens to share a projected X coordinate.
     remaining=allowed.copy();components=[]

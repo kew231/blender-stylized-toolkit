@@ -387,4 +387,20 @@ class Selection(unittest.TestCase):
         np.testing.assert_array_equal(x[outside],raw[outside])
         self.assertLessEqual(np.max(np.linalg.norm(x-raw,axis=1)),.012+1e-12)
         self.assertLess(b.metrics(x,specs,1.)['hip_0']['p95'],b.metrics(raw,specs,1.)['hip_0']['p95'])
+    def test_v2_locked_field_preserves_hinge_and_pivot_samples(self):
+        v=q.large_body_v2
+        z=np.linspace(0,1,81);theta=np.linspace(0,2*np.pi,32,endpoint=False)
+        a=np.array([[.20+.08*np.cos(t),.08*np.sin(t),k] for k in z for t in theta])
+        p=np.array([.20,0.,1.]);j=np.array([.20,0.,.5]);an=np.array([.20,0.,0.])
+        plan=dict(legs=[(p,j,an,np.ones(len(a)))],arms=[],plane=0.,h=1.)
+        n=len(theta);tri=np.array([(i*n+k,i*n+(k+1)%n,(i+1)*n+k) for i in range(len(z)-1) for k in range(n)])
+        ps=v.pose_specs(a,plan,tri);self.assertIn('knee_0',ps)
+        b=v.locked_basis(a,plan,'legs',np.zeros(len(a)),[],ps)
+        ids,_,_,_,near,_,_=ps['knee_0']
+        np.testing.assert_array_equal(b[np.r_[ids,near]],0.)
+        self.assertGreater(np.max(np.abs(b)),.001)
+        x=a+np.einsum('ijk,k->ij',b,np.full(b.shape[2],.02))
+        for angle in (-120,-90,45,90,120):
+            y,_=v.pose(x,a,ps['knee_0'],angle);ref,_=v.pose(a,a,ps['knee_0'],angle)
+            np.testing.assert_allclose(y,ref,atol=1e-12)
 if __name__=='__main__':unittest.main()

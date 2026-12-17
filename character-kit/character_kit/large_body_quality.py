@@ -785,14 +785,14 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     before_v2_metrics=v2_measure(best[0])
     v2_current=before_v2_metrics
     if large_body_field.large_body_profiles.soft_mass_request(values*f3) and angular and poses:
-        jobs=[('neutral',None,.15,None),('pose',None,.50,None),('direct',pre_fit[0],.30,None)]
+        jobs=[('locked',None,0.,None),('neutral',None,.15,None),('pose',None,.50,None),('direct',pre_fit[0],.30,None)]
         if not dense:
             # Isolate a chain family so one elbow cannot hide a knee
             # improvement, and the reverse. Use the current verified seed.
-            jobs.extend([('leg',None,.12,'leg'),('arm',None,.12,'arm'),
+            jobs.extend([('locked_leg',None,0.,'leg'),('locked_arm',None,0.,'arm'),('leg',None,.12,'leg'),('arm',None,.12,'arm'),
                          ('leg_pose',None,.65,'leg'),('arm_pose',None,.65,'arm')])
         for seed_label,source,pw,prefix in jobs:
-            if dense and seed_label!='neutral':continue
+            if dense and seed_label not in ('neutral','locked'):continue
             seed=best[0] if source is None else source
             cs=angular if prefix is None else {k:v for k,v in angular.items() if k.startswith(prefix)}
             joint_prefix='knee' if prefix=='leg' else 'elbow'
@@ -802,7 +802,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             counts={}
             def reject(reason):counts[reason]=counts.get(reason,0)+1
             try:
-                target,coef=large_body_v2.optimize(a,seed,new,protect,seams,cs,js,ps,pose_weight=pw)
+                target,coef=large_body_v2.optimize(a,seed,new,protect,seams,cs,js,ps,pose_weight=pw,lock_joints=seed_label.startswith('locked'))
                 for amount in (1.,.75,.50,.30,.15):
                     x=seed+(target-seed)*amount
                     if not valid(x):reject('strain');continue

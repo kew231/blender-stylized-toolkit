@@ -160,6 +160,37 @@ def limb_patch(base,current,donor,plan,protect,seams,region,strength):
     correction/=np.maximum(support,1.)[:,None]
     return final_solver.share_correction(x,x+strength*correction,movable&(support>0),seams)
 
+def contact_blend(base,safe,donor,protect,seams,reference,graph,query,triangles,strength=.9):
+    """Transfer a continuous field while preserving a previously safe shape
+    near newly detected intersections. Bounded, sampled, non-destructive.
+    """
+    a=np.asarray(base,float);x=np.asarray(safe,float);d=np.asarray(donor,float)-x
+    t=np.asarray(triangles,int).reshape(-1,3)
+    movable=(np.asarray(protect)<=1e-8)&np.any(x!=a,axis=1)
+    weight=np.full(len(a),float(strength));weight[~movable]=0.
+    for iteration in range(4):
+        y=final_solver.share_correction(x,x+d*weight[:,None],movable,seams)
+        y=np.asarray(y,np.float32).astype(float)
+        seeds=np.zeros(len(a),bool)
+        for u in SAMPLES:
+            p=a+(y-a)*u
+            if any(adaptive_engine.distortion_counts(p,reference)):return None
+            hit=query(p)
+            if hit:
+                pairs=np.asarray(list(hit),int).reshape(-1,2)
+                seeds[t[pairs].ravel()]=True
+        if not seeds.any():return y
+        # Preserve the safe field exactly at contact triangles and smoothly
+        # fade the rejected difference over adjacent mesh rings.
+        zone=final_solver.grow(seeds,graph,2+iteration)
+        atten=np.ones(len(a));atten[zone]=0.
+        for _ in range(5):
+            v=np.repeat(atten[:,None],3,axis=1)
+            atten=surface_smooth.average(v,graph)[:,0]
+            atten[zone]=0.
+        weight*=np.clip(atten,0.,1.)
+    return None
+
 def choose(baseline,candidate,active,joint_guard=True):
     if baseline is None:return candidate
     if candidate is None:return baseline
@@ -326,6 +357,22 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     # Only try extra candidates on demonstrably high-strain joints.
     donor=modern.deform_clearance(a,new,values*f,protect,seams)
     jq=m.get('joint_quality',{})
+    # The old segment envelopes can produce visible circumferential rings.
+    # Try a coherent full-body transfer before falling back to limb patches.
+    # Only the high-strain reference cases warrant the extra sampled audits.
+    if m['method'].startswith('reference') and any(max(j['strain_p95'],j['compression_p95'])>.12 for j in jq.values()):
+        for amount in (.95,.65,.35):
+            hybrid=contact_blend(a,best[0],donor,protect,seams,reference,graph,counted,triangles,amount)
+            if hybrid is None:continue
+            # The desired continuous field is itself a valid request model,
+            # but compare error to the previous request as well.
+            if np.sqrt(np.mean(np.sum((hybrid-r)**2,axis=1)))>np.sqrt(np.mean(np.sum((r-a)**2,axis=1)))*.12:continue
+            candidate=accept(hybrid,r,f,m['method']+'_contact_blend')
+            chosen=choose(best,candidate,active)
+            if chosen is not best:
+                best=chosen
+                break
+    jq=best[1].get('joint_quality',{})
     for region in ('knee','elbow'):
         if not any(n.startswith(region) and max(j['compression_p95'],j['strain_p95'])>.12 for n,j in jq.items()):continue
         for strength in (1.,.65,.35):

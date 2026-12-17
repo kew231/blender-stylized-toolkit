@@ -236,9 +236,15 @@ for name,a,faces,head,front,frac,eye_fixtures in fixtures:
                         for view in ('front','side','rear'):
                             render(mass,faces,name+'_diagnostic_soft_mass_'+view,head,front,full=True,view=view)
                         render(mass,faces,name+'_diagnostic_soft_mass_front_wire',head,front,full=True,view='front',wire=True)
+                        balanced=large_body_field.deform(a,plan,values,fixed,c['seam_batches'],balanced=True)
+                        assert np.isfinite(balanced).all()
+                        metrics['balanced_raw_sample_contacts']=[len(ck.overlap_query(c,True)(a+(balanced-a)*u)) for u in ck.large_body_quality.SAMPLES]
+                        for view in ('front','side','rear'):
+                            render(balanced,faces,name+'_diagnostic_balanced_'+view,head,front,full=True,view=view)
+                        render(balanced,faces,name+'_diagnostic_balanced_front_wire',head,front,full=True,view='front',wire=True)
                         # Export only the public CC0 test fixture, never a user mesh.
                         # This enables offline numerical inspection between native runs.
-                        fixture=dict(base=a,selected=x,raw_c2=raw,raw_measured=measured,raw_mass=mass,
+                        fixture=dict(base=a,selected=x,raw_c2=raw,raw_measured=measured,raw_mass=mass,raw_balanced=balanced,
                                      edges=np.asarray(c['edges'],int),triangles=np.asarray(c['triangles'],int),
                                      fixed=fixed,values=values,k=plan['k'],levels=plan['levels'],cy=plan['cy'],
                                      h=plan['h'],plane=plan['plane'],sh=plan['sh'],arm=plan['arm'],margins=plan['margins'])

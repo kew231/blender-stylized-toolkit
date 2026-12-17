@@ -947,6 +947,36 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                 except (ValueError,np.linalg.LinAlgError) as ex:
                     diagnostics.append(dict(method='anti_crush_'+region+'_'+label,failure=str(ex)))
             if chosen is not None:best=chosen
+    # A second broad-ring restoration pass is justified only where a
+    # substantial localized notch remains after the first audited pass.
+    # Keep the original integrity reference fixed to avoid cumulative drift.
+    if not dense and large_body_field.large_body_profiles.soft_mass_request(values*f3) and surface_specs and strain_specs and poses:
+        for region in ('legs','arms'):
+            seed=best[0];prior=integrity_measure(seed)
+            if integrity_score(prior,region)<.20:continue
+            winner=None;winner_score=integrity_score(prior,region)
+            for width,axial in ((.085,.35),(.105,.65),(.125,.9)):
+                try:
+                    target=large_body_integrity.polar_restore(a,seed,new,surface_specs,protect,seams,region,width=width,axial=axial)
+                    fitted,coef=large_body_integrity.constrained_restore(
+                        a,seed,new,integrity_specs,protect,seams,region,strain_specs,poses,
+                        front=front,pose_tol=.01,target=target,reverse_tol=.01,strain_tol=(.015,.02))
+                    for amount in (1.,.75,.50):
+                        x=(seed+(fitted-seed)*amount).astype(np.float32).astype(float)
+                        if not valid(x):continue
+                        method='anti_crush_refine_'+region
+                        mm=metrics(x,fit_target,f3,method)
+                        if mm is None:continue
+                        im=integrity_measure(x);score=integrity_score(im,region)
+                        if score>=winner_score or not integrity_guard(x,mm,im,seed,prior,region):continue
+                        candidate=accept(x,fit_target,f3,method)
+                        if candidate is None:continue
+                        winner=candidate;winner_score=score
+                        structural_trials.append(dict(method=method,passed=True,chosen=True,ring_width=width,coefficient_fraction=amount,coefficients=coef,metrics=candidate[1],integrity=im))
+                        break
+                except (ValueError,np.linalg.LinAlgError) as ex:
+                    diagnostics.append(dict(method='anti_crush_refine_'+region,failure=str(ex)))
+            if winner is not None:best=winner
     # Vertex redistribution on the actual accepted surface is distinct
     # from radial reconstruction. Improve posed triangle compactness while
     # retaining shape and the independently established request reference.

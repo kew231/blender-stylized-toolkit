@@ -191,6 +191,45 @@ def contact_blend(base,safe,donor,protect,seams,reference,graph,query,triangles,
         weight*=np.clip(atten,0.,1.)
     return None
 
+def triangle_measure(p):
+    """Double area and scale-independent triangle compactness."""
+    u=p[:,1]-p[:,0];v=p[:,2]-p[:,0]
+    area=np.linalg.norm(np.cross(u,v),axis=1)
+    den=np.sum(u*u+v*v+(v-u)**2,axis=1)
+    return area,2*np.sqrt(3.)*area/np.maximum(den,1e-30)
+
+def joint_face_targets(base,plan,values,reference,specs):
+    """Compare local triangles against the same directional target as edges."""
+    a=np.asarray(base,float);v=np.asarray(values,float);tri=reference[2];out={}
+    harmonic=lambda u,v:2*u*v/(u+v)
+    for name,(_,_,_,w) in specs.items():
+        region,idx=name.split('_');idx=int(idx)
+        if region=='knee':
+            axis=np.array([0.,0.,1.]);rad=1+v[6];ax=harmonic(1+v[9],1+v[10])
+        else:
+            sh,el,wr,_=plan['arms'][idx];u=el-sh;vv=wr-el
+            axis=u/max(np.linalg.norm(u),1e-12)+vv/max(np.linalg.norm(vv),1e-12)
+            axis/=max(np.linalg.norm(axis),1e-12)
+            rad=1+v[5];ax=harmonic(1+v[7],1+v[8])
+        t=tri[np.min(w[tri],axis=1)>.05]
+        if len(t)<8:continue
+        p=a[t];p=p-p[:,:1]
+        along=(p@axis)[...,None]*axis
+        area,quality=triangle_measure(rad*(p-along)+ax*along)
+        good=(area>1e-20)&(quality>1e-8)
+        if good.sum()>=8:out[name]=(t[good],area[good],quality[good])
+    return out
+
+def joint_face_metrics(x,specs):
+    out={}
+    for name,(t,ref_area,ref_quality) in specs.items():
+        area,quality=triangle_measure(x[t])
+        compression=np.maximum(-np.log(np.maximum(area/ref_area,1e-12)),0.)
+        loss=np.maximum(-np.log(np.maximum(quality/ref_quality,1e-12)),0.)
+        out[name]={'area_compression_p95':float(np.percentile(compression,95)),
+                   'aspect_loss_p95':float(np.percentile(loss,95))}
+    return out
+
 def choose(baseline,candidate,active,joint_guard=True):
     if baseline is None:return candidate
     if candidate is None:return baseline
@@ -208,6 +247,10 @@ def choose(baseline,candidate,active,joint_guard=True):
     for name in common:
         for key in ('compression_p95','strain_p95','compression_p99'):
             if jb[name][key]>ja[name][key]+.025:return baseline
+    qa=a.get('joint_face_quality',{});qb=b.get('joint_face_quality',{})
+    for name in (qa.keys()&qb.keys()) if joint_guard else ():
+        for key in ('area_compression_p95','aspect_loss_p95'):
+            if qb[name][key]>qa[name][key]+.04:return baseline
     if np.mean(fb)>np.mean(fa)+1e-9:
         return candidate if b['normalized_roughness']<=a['normalized_roughness']*1.15+1e-12 else baseline
     ca=a.get('limb_contour',{});cb=b.get('limb_contour',{})
@@ -237,12 +280,16 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
     for p,kn,an,mask in new['legs']:
         transition|=(mask>.55)&(np.abs(z-kn[2])<h*.075)
     transition&=~fixed
-    joint_cache={}
+    joint_cache={};face_cache={}
     contour=contour_specs(a,new)
     def specs(f):
         key=tuple(f)
         if key not in joint_cache:joint_cache[key]=joint_targets(a,new,values*f,reference)
         return joint_cache[key]
+    def face_specs(f):
+        key=tuple(f)
+        if key not in face_cache:face_cache[key]=joint_face_targets(a,new,values*f,reference,specs(f))
+        return face_cache[key]
     dense=len(a)>=40000;calls=0;attempts=0;diagnostics=[]
     def counted(x):
         nonlocal calls
@@ -274,7 +321,7 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             if ids.sum()<6:continue
             width=lambda y:float(np.percentile(y[ids,0],95)-np.percentile(y[ids,0],5))
             sections[name]={'base_mm':width(a)*1000,'target_mm':width(r)*1000,'actual_mm':width(x)*1000}
-        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour))
+        return dict(method=method,factor=float(np.min(f[active])),mean_factor=float(np.mean(f[active])),channel_factors={k:float(v) for k,v in zip(NAMES,f)},target_error_mm=err*1000,target_rms_mm=request*1000,roughness_mm=rough*1000,normalized_roughness=rough/rms,transition_p95_mm=p95*1000,normalized_transition_p95=p95/rms,max_mm=float(np.max(np.linalg.norm(delta,axis=1))*1000),height_mm=float(np.ptp(x[:,2])*1000),sections=sections,joint_quality=joint_metrics(x,specs(f)),limb_contour=contour_metrics(x,contour),joint_face_quality=joint_face_metrics(x,face_specs(f)))
     def accept(x,r,f,method):
         x=np.asarray(x,np.float32).astype(float)
         if not valid(x):return None
@@ -394,6 +441,18 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
             names=[n for n in pm if n.startswith(region)]
             if not names or sum(pm[n]['strain_p95']+pm[n]['compression_p95'] for n in names)>=sum(previous[n]['strain_p95']+previous[n]['compression_p95'] for n in names)*.98:continue
             candidate=accept(patched,r,f,best[1]['method']+'_'+region+'_patch')
+            chosen=choose(best,candidate,active)
+            if chosen is not best:
+                best=chosen
+                break
+    if any(n.startswith('elbow') and j['strain_p95']>.12 for n,j in best[1].get('joint_quality',{}).items()):
+        arm_donor=modern.deform_clearance(a,new,values*f,protect,seams,arm_field=modern.arm_delta_axial)
+        movable=(~fixed)&np.any(best[0]!=a,axis=1)&(new['arm']>1e-8)
+        for amount in (1.,.65,.35):
+            x=best[0]
+            blend=np.clip(new['arm'],0.,1.)[:,None]*amount
+            shaped=final_solver.share_correction(x,x+(arm_donor-x)*blend,movable,seams)
+            candidate=accept(shaped,r,f,best[1]['method']+'_axial_arm')
             chosen=choose(best,candidate,active)
             if chosen is not best:
                 best=chosen

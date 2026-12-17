@@ -3410,7 +3410,7 @@ class CK_OT_large_body(SafeOp,Operator):
         for label,items in [('몸체 단면',('shoulder','chest','waist','hip','depth')),('팔다리 두께',('arm_radius','leg_radius')),('길이',('upper_arm','forearm','thigh','calf','torso','neck'))]:
             box=l.box();box.label(text=label)
             for k in items:box.prop(self,k)
-        l.label(text='중립 상태 · 적용 강도 자동 검증 / 값 0 저장')
+        l.label(text='중립 상태 · 부위별 적용 강도 자동 검증 / 값 0 저장')
         l.label(text='기존 골격의 자동 재설정은 지원하지 않음')
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];neutral_controls(b,d,c['handles']);name=detail_key_name(b,self.name)
@@ -3420,7 +3420,7 @@ class CK_OT_large_body(SafeOp,Operator):
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
         x,metrics=large_body.solve(a,plan,values,fixed,c['seam_batches'],ref,c['smooth_graph'],overlap_query(c,True),c['triangles'])
         detail_key_write(b,name,x);c['large_body_metrics']=metrics
-        self.report({'WARNING'} if metrics['factor']<1 else {'INFO'},f"대폭 체형 Shape Key 생성 / 적용 강도 {metrics['factor']:.0%}")
+        self.report({'WARNING'} if metrics['factor']<1 else {'INFO'},f"대폭 체형 Shape Key 생성 / 평균 적용 {metrics['mean_factor']:.0%} · 최소 {metrics['factor']:.0%}")
 
 class CK_OT_inspect_intersections(SafeOp,Operator):
     bl_idname='ck.inspect_intersections';bl_label='메시 겹침 후보 검사';bl_options={'REGISTER'}
@@ -3590,6 +3590,10 @@ def draw_morph(l,s,b,d,ctx):
         sub.prop(s,'live_rate');sub.operator('ck.release_cache',icon='TRASH')
         cache=CACHE.get(b.as_pointer());ms=cache.get('last_eval_ms') if cache else None
         if ms is not None:sub.label(text=f'최근 계산 {ms:.1f} ms')
+        if cache and cache.get('large_body_metrics'):
+            m=cache['large_body_metrics'];sub.label(text=f"대폭 체형 평균 {m['mean_factor']:.0%} / 최소 {m['factor']:.0%}")
+            for k,f in m['channel_factors'].items():
+                if f<.999:sub.label(text=f'{k}: {f:.0%}',icon='INFO')
         if cache and cache.get('final_status'):
             for note in cache['final_status'].split(' | '):sub.label(text=note[:110],icon='INFO')
         if cache and cache.get('strain_local'):sub.label(text='국소 왜곡 보정 적용',icon='INFO')

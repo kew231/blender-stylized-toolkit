@@ -2,7 +2,7 @@
 with a lower-retention or rougher alternative. All acceptance is discrete.
 """
 import numpy as np
-from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit,large_body_v2,large_body_bridge
+from . import large_body as modern,large_body_reference as legacy,adaptive_engine,final_solver,surface_smooth,large_body_field,large_body_fit,large_body_v2,large_body_bridge,large_body_integrity
 NAMES=modern.NAMES
 SAMPLES=(.125,.25,.375,.5,.625,.75,.875,1.)
 GROUPS=((0,1,2,3,4),(5,6),(7,8),(9,10,11,12))
@@ -435,7 +435,7 @@ def choose(baseline,candidate,active,joint_guard=True):
     if b['normalized_roughness']<a['normalized_roughness']*.995:return candidate
     return baseline
 
-def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_query=None):
+def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_query=None,front=0):
     a=np.asarray(base,float);values=np.asarray(values,float);fixed=np.asarray(protect)>1e-8
     active=np.abs(values)>1e-8
     if not active.any():raise ValueError('neutral request')
@@ -865,17 +865,99 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     break
             except (ValueError,np.linalg.LinAlgError) as ex:
                 diagnostics.append({'method':'bridge_'+prefix,'failure':str(ex)})
+    # Prioritize actual local crushing, not aggregate silhouette polish.
+    # The fixed fit_target and all sampled collision checks remain in force.
+    before_integrity=best
+    integrity_specs=large_body_integrity.chain_specs(a,new,reference[0])
+    surface_specs=large_body_integrity.surface_specs(a,new,reference[2])
+    strain_specs=large_body_integrity.triangle_specs(a,new,values*f3,reference[2])
+    def integrity_measure(x):
+        return dict(sections=large_body_integrity.evaluate(x,integrity_specs),
+                    polar=large_body_integrity.polar_measure(x,surface_specs),
+                    strain=large_body_integrity.strain_report(x,strain_specs))
+    integrity_reference=integrity_measure(best[0])
+    def integrity_score(m,region):
+        # Real polar rays and independent support envelopes; don't select
+        # a candidate that merely moves the defect out of a sampled axis.
+        return sum(v['notch99']+v['area95']+.6*v.get('ring95',0.)
+                   for field in ('sections','polar') for n,v in m[field].items() if n.startswith(region))
+    def integrity_guard(x,mm,im,seed,old_im,region):
+        for k in ('sections','polar','strain'):
+            if old_im[k].keys()!=im[k].keys() or integrity_reference[k].keys()!=im[k].keys():return False
+        for k in ('sections','polar'):
+            for n,v in im[k].items():
+                old=integrity_reference[k][n];prior=old_im[k][n]
+                if not .955<=v['mean_area']/max(old['mean_area'],1e-12)<=1.045:return False
+                if any(v[key]>old[key]+.015 or v[key]>prior[key]+.012 for key in ('notch99','area95')):return False
+                if k=='polar' and (v['ring95']>old['ring95']+.008 or v['cuts']<.95*old['cuts']):return False
+        for n,v in im['strain'].items():
+            for key,val in v.items():
+                tol=.04 if key.endswith('99') else .025
+                if val>integrity_reference['strain'][n][key]+tol or val>old_im['strain'][n][key]+tol:return False
+        if integrity_score(im,region)>=.90*integrity_score(old_im,region):return False
+        if mm['normalized_roughness']>before_integrity[1]['normalized_roughness']*1.15:return False
+        if mm['normalized_transition_p95']>before_integrity[1]['normalized_transition_p95']*1.15:return False
+        for field,keys,tol in (('joint_quality',('compression_p95','strain_p95','compression_p99'),.035),
+                               ('joint_face_quality',('area_compression_p95','aspect_loss_p95'),.045)):
+            for name,refm in before_integrity[1][field].items():
+                if name not in mm[field] or any(mm[field][name][k]>refm[k]+tol for k in keys):return False
+        for name,refm in before_integrity[1]['prominence'].items():
+            if name not in mm['prominence']:return False
+            cur=mm['prominence'][name]
+            if abs(cur['mean_scale']-refm['mean_scale'])>.035:return False
+            if any(cur[k]>refm[k]+.03 for k in ('peak_p95','notch_p95')):return False
+        pv=v2_measure(before_integrity[0]);nv=v2_measure(x)
+        if pv['pose'].keys()!=nv['pose'].keys():return False
+        for name,oldp in pv['pose'].items():
+            angle=int(name.rsplit('_',1)[1])
+            tol=.035 if front==0 or angle*front>0 else .065
+            if any(nv['pose'][name][k]>oldp[k]+tol+1e-6 for k in ('compression','shape')):return False
+        return True
+    if large_body_field.large_body_profiles.soft_mass_request(values*f3) and integrity_specs and strain_specs and poses:
+        for region in ('legs','arms'):
+            seed=best[0];old_im=integrity_measure(seed)
+            if not any(k.startswith(region) for k in old_im['sections']):continue
+            targets=[('polar',large_body_integrity.polar_restore(a,seed,new,surface_specs,protect,seams,region)),
+                     ('radius',large_body_integrity.restore(a,seed,new,integrity_specs,protect,seams,region))]
+            if not dense:
+                targets.append(('redistribute',large_body_integrity.restore(a,seed,new,integrity_specs,protect,seams,region,mode='redistribute')))
+            chosen=None;chosen_score=integrity_score(old_im,region)
+            for label,target in targets:
+                if np.max(np.linalg.norm(target-seed,axis=1))<1e-8:continue
+                try:
+                    # Evaluate the direct target and the independently
+                    # constrained continuous field. A candidate may never
+                    # be its own requested target in the quality audit.
+                    fitted,coef=large_body_integrity.constrained_restore(a,seed,new,integrity_specs,protect,seams,region,strain_specs,poses,front=front,target=target)
+                    for kind,proposal,coeff in (('direct',target,[]),('fit',fitted,coef)):
+                        for amount in (1.,.75,.5):
+                            x=(seed+(proposal-seed)*amount).astype(np.float32).astype(float)
+                            if not valid(x):continue
+                            method='anti_crush_'+region+'_'+label+'_'+kind
+                            mm=metrics(x,fit_target,f3,method)
+                            if mm is None:continue
+                            im=integrity_measure(x)
+                            sc=integrity_score(im,region)
+                            if sc>=chosen_score or not integrity_guard(x,mm,im,seed,old_im,region):continue
+                            candidate=accept(x,fit_target,f3,method)
+                            if candidate is None:continue
+                            chosen=candidate;chosen_score=sc
+                            structural_trials.append(dict(method=method,passed=True,chosen=True,coefficient_fraction=amount,coefficients=coeff,metrics=candidate[1],integrity=im))
+                            break
+                except (ValueError,np.linalg.LinAlgError) as ex:
+                    diagnostics.append(dict(method='anti_crush_'+region+'_'+label,failure=str(ex)))
+            if chosen is not None:best=chosen
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
         # A failed full-BVH check of the new candidate must not discard the
         # original winner; it can be better than the legacy reference.
         fallback=None
-        for previous in (before_bridge,before_v2,pre_fit,previous_engine,verified_winner,baseline):
+        for previous in (before_integrity,before_bridge,before_v2,pre_fit,previous_engine,verified_winner,baseline):
             if previous is None or previous is best:continue
             if audit(previous[0],full_query)[0]:
                 fallback=previous;break
         if fallback is None:raise ValueError('대폭 체형 최종 전체 BVH 실패 '+str(reason))
         x,m=fallback
-    m=dict(m,bridge=large_body_bridge.metrics(x,bridge_specs,h),bridge_before=bridge_reference,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
+    m=dict(m,anti_crush_before=integrity_reference,anti_crush=integrity_measure(x),bridge=large_body_bridge.metrics(x,bridge_specs,h),bridge_before=bridge_reference,v2=v2_measure(x),v2_before=before_v2_metrics,fit_target_error_mm=float(np.sqrt(np.mean(np.sum((x-fit_target)**2,axis=1)))*1000),source_prominence=prominence_metrics(a,chain_profiles),source_exact_prominence=large_body_fit.cut_metrics(a,exact_sections),structural_trials=structural_trials,pre_fit=pre_fit[1],previous_engine=previous_engine[1],reference=None if baseline is None else baseline[1],attempts=attempts,query_calls=calls,checked_weights=list(SAMPLES),rejected=diagnostics)
     return x,m

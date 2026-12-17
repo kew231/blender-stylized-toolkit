@@ -322,4 +322,21 @@ class Selection(unittest.TestCase):
         self.assertLess(new['peak_p95']+new['notch_p95'],old['peak_p95']+old['notch_p95'])
         self.assertLess(abs(new['mean_scale']-old['mean_scale']),.035)
         self.assertIn('legs',report)
+    def test_exact_material_cut_width_and_interpolation(self):
+        z=np.array([0.,.13,.32,.59,.81,1.]);ang=np.linspace(0,2*np.pi,64,endpoint=False)
+        a=np.array([[.2+.08*np.cos(u),.06*np.sin(u),t] for t in z for u in ang])
+        p=np.array([.2,0.,1.]);k=np.array([.2,0.,.5]);an=np.array([.2,0.,0.])
+        plan=dict(legs=[(p,k,an,np.ones(len(a)))],arms=[])
+        n=len(ang);e=np.array([(i*n+j,(i+1)*n+j) for i in range(len(z)-1) for j in range(n)])
+        f=q.large_body_fit;spec=f.cut_specs(a,plan,e)
+        self.assertIn('leg_0',spec)
+        self.assertGreaterEqual(sum(c is not None for c in spec['leg_0'][2]),19)
+        b=a.copy();b[:,:2]=(a[:,:2]-[.2,0.])*1.3+[.2,0.]
+        m=f.cut_metrics(b,spec)['leg_0']
+        self.assertAlmostEqual(m['mean_scale'],1.3,places=10)
+        self.assertLess(m['peak_p95']+m['notch_p95'],1e-10)
+        c=next(c for c in spec['leg_0'][2] if c is not None)
+        basis=np.zeros((len(a),3,1));basis[:,0,0]=a[:,0]-.2
+        width,deriv=f.cut_width(a,c,np.array([1.,0.,0.]),basis)
+        self.assertAlmostEqual(width,deriv[0],places=10)
 if __name__=='__main__':unittest.main()

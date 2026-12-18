@@ -1,45 +1,23 @@
-# Blender Stylized Toolkit
+# Blender Stylized Toolkit — Character Kit
 
-블렌더 캐릭터 제작의 반복 작업을 줄이는 실험적 로컬 도구 모음입니다. 외부 AI 모델이나 유료 API를 사용하지 않습니다.
+[English](README.md) · [Character Kit 사용법](character-kit/README.ko.md) · [릴리스](https://github.com/kew231/blender-stylized-toolkit/releases)
 
-[English](README.md) · [변경 기록](CHANGELOG.ko.md) · [보안 및 개인정보](.github/SECURITY.ko.md)
+**Character Kit 0.12.2 Freeform**은 현재 공개 배포판입니다. 캐릭터 표면의 레이어 기반 변형, 기준점 조작, 파츠 재사용 및 Shape Key 작업을 돕는 Blender 로컬 애드온입니다. 외부 AI 서비스나 API 키가 필요하지 않습니다.
 
-## 도구
+[설치 ZIP 다운로드](character-kit/releases/Character_Kit_0.12.2_Freeform.zip?raw=true) · [릴리스 안내](character-kit/RELEASE_NOTES.md) · [검증 결과](https://github.com/kew231/blender-stylized-toolkit/actions/runs/50226846296)
 
-| 도구 | 주요 기능 | 사용법 |
-| --- | --- | --- |
-| Character Kit 0.12.2 Freeform | 자동 세밀점, 팔·목·하체 연결 웨이트, 정밀 변형, 국소 왜곡 보정, 표면 회전축·체적·자기교차 제약 | [한글 안내](character-kit/README.ko.md) |
-| Footwear 2.5 | 부츠 형상 및 기본 UV 생성 | [신발 도구](scripts/footwear/README.ko.md) |
-| Hair Strip 1.4 | 가이드 엣지 기반 머리카락 메시 | [머리카락 형상](scripts/hair_geometry/README.ko.md) |
-| Hair MToon | VRM 머리카락 재질 보조 | [머리카락 재질](scripts/hair_materials/README.ko.md) |
+## 설치
+Blender 환경설정 → 애드온 → 디스크에서 설치에서 ZIP을 선택합니다. 3D 뷰포트에서 N 키 → Character Kit 탭을 열고 원본을 백업합니다.
 
-## 설치 및 실행
+## 안내
+- [사용법·환경·한계](character-kit/README.ko.md)
+- [영문 사용법 및 한영 메뉴 대응표](character-kit/README.md)
+- [오류 제보](https://github.com/kew231/blender-stylized-toolkit/issues/new)
+- [변경 기록](CHANGELOG.ko.md) · [보안](.github/SECURITY.ko.md)
 
-[Character_Kit_0.12.2_Freeform.zip](character-kit/releases/Character_Kit_0.12.2_Freeform.zip?raw=true)
+Blender 5.3.1 Linux에서 합성 모델 검증(최대 71,458정점)을 통과한 0.x 버전입니다. 다른 환경과 실제 제작 모델에 대한 품질은 보장하지 않습니다.
 
-Blender 환경설정 → 애드온 → 디스크에서 설치에서 ZIP을 그대로 선택하세요. 3D 뷰에서 N → Character Kit을 엽니다.
+## 기존 실험 도구
+신발, 머리카락, 재질 및 뷰어의 소스와 기록은 [scripts](scripts/) · [viewer](viewer/) · [tests](tests/)에 보존합니다. Character Kit 설치 ZIP에는 포함하지 않습니다.
 
-나머지 도구는 각 폴더의 실행 안내를 참고하세요. MToon 도구에는 호환되는 VRM 애드온이 필요합니다. 실행 전 작업 파일을 백업하세요.
-
-## 저장소 구조
-
-각 도구에는 영문(README.md)과 한글(README.ko.md) 안내가 있습니다. 실행 소스는 하나로 관리하며, Blender 내부 UI는 기존 언어를 유지합니다.
-
-```text
-character-kit/      캐릭터 애드온 및 독립 테스트
-scripts/            신발·머리카락 도구
-tests/              기존 도구 자동 검사
-viewer/             오프라인 메시 뷰어
-tools/              소스 개인정보 검사
-.github/workflows/  자동 검증
-```
-
-## 검증 및 제한
-
-[기존 테스트](tests/README.ko.md) · [오프라인 뷰어](viewer/README.ko.md) · [개인정보 보호 도구](tools/README.ko.md)
-
-[Character Kit 검증 안내](character-kit/history/TESTING.ko.md) · [이전 버전 로컬 검증 기록](character-kit/history/TEST_REPORT.txt) · [기존 도구 및 모델 뷰어](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)
-
-Blender 5.3.1을 주요 검증 대상으로 합니다. 실험적 도구이므로 모든 모델과 운영체제에서의 동작, 완성된 시각 품질, 관통 방지까지 보장하지 않습니다.
-
-라이선스: GPL-3.0-or-later. 개인 프로젝트, 원본 캐릭터 자료, 인증정보 및 생성 바이너리는 저장소에 포함하지 않습니다.
+GPL-3.0-or-later ([LICENSE](LICENSE)). Blender 또는 OpenAI 공식 제품이 아닌 독립 프로젝트입니다.

@@ -1,49 +1,23 @@
-# Blender Stylized Toolkit
+# Blender Stylized Toolkit — Character Kit
 
-Experimental, local-first Blender tools for stylized character production. No AI model, online API, or private project assets are required.
+[한국어](README.ko.md) · [Character Kit guide](character-kit/README.md) · [Releases](https://github.com/kew231/blender-stylized-toolkit/releases)
 
-[한국어 안내](README.ko.md) · [Changelog](CHANGELOG.md) · [Security and privacy](.github/SECURITY.md)
+**Character Kit 0.12.2 Freeform** is the current public download: a local Blender add-on for layered surface deformation, character landmark controls, reusable parts, and shape workflows. No external AI service or API key is required.
 
-## Tools
+[Download the installation ZIP](character-kit/releases/Character_Kit_0.12.2_Freeform.zip?raw=true) · [Release notes](character-kit/RELEASE_NOTES.md) · [Verified CI](https://github.com/kew231/blender-stylized-toolkit/actions/runs/50226846296)
 
-| Tool | Purpose | Guide |
-| --- | --- | --- |
-| Character Kit 0.12.2 Freeform | Guided landmarks, continuous limb/neck weights, automatic detail pivots, adaptive morphs, local strain repair, optional surface-frame, volume and collision constraints | [Character Kit](character-kit/README.md) |
-| Footwear 2.5 | Adjustable stylized boot geometry and starter UVs | [Footwear](scripts/footwear/README.md) |
-| Hair Strip 1.4 | Editable hair geometry from guide edges | [Hair geometry](scripts/hair_geometry/README.md) |
-| Hair MToon | Assign and configure VRM hair materials | [Hair materials](scripts/hair_materials/README.md) |
+## Install
+In Blender Preferences → Add-ons → Install from Disk, select the ZIP. Open the 3D Viewport sidebar (N) → Character Kit. Back up your file first. The English guide includes a Korean UI reference; the current UI is Korean.
 
-## Get started
+## Start here
+- [Usage, requirements and limitations](character-kit/README.md)
+- [Korean guide](character-kit/README.ko.md)
+- [Report an issue](https://github.com/kew231/blender-stylized-toolkit/issues/new)
+- [Changelog](CHANGELOG.md) · [Security and privacy](.github/SECURITY.md)
 
-[Character_Kit_0.12.2_Freeform.zip](character-kit/releases/Character_Kit_0.12.2_Freeform.zip?raw=true)
+Verified on Blender 5.3.1 Linux with synthetic test cases, including a 71,458-vertex case. This is a 0.x release; other runtimes and production meshes are not guaranteed.
 
-Install the ZIP via Preferences → Add-ons → Install from Disk. In the 3D Viewport press N and open Character Kit.
-- Footwear and hair: follow each tool's guide. Back up your project before executing scripts.
-- MToon requires a compatible VRM Add-on for Blender. Existing material assignments are preserved by default.
+## Other experimental tools
+The source and history of the footwear, hair geometry, hair materials and viewer remain available: [scripts](scripts/) · [viewer](viewer/) · [tests](tests/). They are not included in the Character Kit release ZIP.
 
-## Repository
-
-Each tool has English (`README.md`) and Korean (`README.ko.md`) documentation. These guides share the same maintained source code; Blender UI labels may still be in the original language.
-
-```text
-character-kit/      Character Kit add-on, guides, build script and tests
-scripts/            Footwear, hair geometry and hair material tools
-tests/              Regression checks for the original tools
-viewer/             Offline geometry preview
-tools/              Source privacy checks
-.github/workflows/  Automated verification
-```
-
-## Verification
-
-[Tests](tests/README.md) · [Offline viewer](viewer/README.md) · [Privacy tools](tools/README.md)
-
-Run `python -m unittest discover -s tests -v` for the original tools. Character Kit requires NumPy for standalone tests; see [its testing guide](character-kit/history/TESTING.md) and [local legacy verification report](character-kit/history/TEST_REPORT.txt).
-
-[Character Kit CI](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/character-kit.yml) · [Geometry CI and sample viewer](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/blender-runtime.yml)
-
-The tools are experimental. Blender 5.3.1 is the primary runtime target; individual scripts may support earlier versions. Numerical tests are not a guarantee of artistic quality, collision-free geometry, or compatibility with every Blender release. Test copies before production use.
-
-## License
-
-GPL-3.0-or-later; see [LICENSE](LICENSE). Original art, personal assets, credentials and generated binaries are excluded from the tracked source. Independent project, not an official Blender or OpenAI product.
+GPL-3.0-or-later ([LICENSE](LICENSE)). Independent project, not an official Blender or OpenAI product.

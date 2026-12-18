@@ -1,17 +1,49 @@
 # Character Kit 0.12.2 Freeform
 
-[Character_Kit_0.12.2_Freeform.zip](releases/Character_Kit_0.12.2_Freeform.zip?raw=true)
+[English](README.md) · [최신 릴리스](https://github.com/kew231/blender-stylized-toolkit/releases/latest) · [검증 결과](https://github.com/kew231/blender-stylized-toolkit/actions/runs/50226846296)
 
-Blender 환경설정 → 애드온 → 디스크에서 설치에서 ZIP을 그대로 선택하세요. 3D 뷰에서 N → Character Kit을 엽니다.
+스타일라이즈 캐릭터 메시를 반복해서 변형하고 재사용할 수 있게 돕는 로컬 Blender 애드온입니다. Freeform 계열의 첫 공개 릴리스(0.x)이며 모든 모델에서 제작 품질을 보장하는 완성판은 아닙니다.
 
-작업 전에 원본을 복사해 두세요.
+## 다운로드와 설치
 
-## 빌드 및 검증
+1. [Character_Kit_0.12.2_Freeform.zip](releases/Character_Kit_0.12.2_Freeform.zip?raw=true)을 다운로드합니다. 압축을 풀지 않습니다.
+2. 기존 .blend 파일을 백업하고, Blender 편집 → 환경설정 → 애드온 → 디스크에서 설치에서 ZIP을 선택합니다. 필요하면 활성화하고 이전 버전과 중복 설치하지 않습니다.
+3. 3D 뷰포트에서 N 키 → Character Kit 탭을 엽니다.
 
-저장소 루트에서 실행 `python character-kit/build_zip.py`
+**검증 환경:** Blender 5.3.1 Linux CI. 애드온 메타데이터의 최소 버전은 4.2이나, 이번 릴리스에서 다른 버전·Windows·macOS는 검증하지 않았습니다. 외부 AI 서비스와 API 키가 필요하지 않습니다.
 
-[Blender 5.3.1](https://github.com/kew231/blender-stylized-toolkit/actions/workflows/ck-freeform.yml) · SHA-256 `81ad8cfcfdc747de0b9d597e6e57cd9bd1b4e70cafd44f97d9934fcfab778f69`
+## 빠른 사용법: 표면 자유 변형
 
-## 이전 버전 기록
+1. Object Mode에서 중립 자세의 로컬 베이스 메시를 선택하고 **복제하여 등록**을 누릅니다.
+2. **변형 → 표면 조절**에서 방식(이동·볼륨·크기·비틀기), 반경(메시 대각선 대비 %), X 대칭과 영향선을 설정합니다.
+3. 도구 버튼을 누르고 표면을 드래그합니다. 휠은 반경, Shift는 미세 조절, X/Y/Z는 축 고정/해제, Esc는 스트로크 취소입니다. 이동 외 도구는 좌우로 드래그하며 비틀기는 회전축을 지정합니다.
+4. 레이어를 편집·비활성화·순서 변경·삭제할 수 있습니다. **변형 전 보기**는 Freeform 레이어를 잠시 숨깁니다. 편집으로 돌아간 후 작업을 계속합니다.
+5. 정확한 수치가 필요하면 **정밀 설정 · 수치 입력 → 선택 정점으로 수치 조절**을 사용합니다. 동일한 등록 구조에서 반복할 경우 프리셋을 저장합니다.
+6. **보관/출력 → 데이터 검사 → 독립 메시 생성**으로 결과를 확인합니다. 내보내기 전 토폴로지, UV, 웨이트, 리그 동작을 직접 점검합니다.
 
-[기능 및 사용법](history/README.ko.md) · [테스트](history/TESTING.ko.md) · [검증 기록](history/TEST_REPORT.txt)
+## 기타 기능
+
+- 기준점 등록 마법사: 얼굴/몸체 범위를 선택하고 기준점을 정확히 배치합니다. 조작점의 연속 웨이트, 대칭 이동, 영향 브러시를 사용할 수 있습니다.
+- 파츠: 눈과 재사용 부품 연결, 로컬 에셋 저장/불러오기를 지원합니다. 장착 상태는 직접 확인합니다.
+- Shape Key: Basis 기반 일반 상대 키 하나만 활성화된 상태에서 레이어 변환을 지원합니다. 정점 그룹이 지정됐거나 CK_ 예약 이름인 키는 제외되며 변환 후 원본 키 값은 0으로 유지합니다.
+- 얼굴 프리셋·팔 길이 전용 기능은 호환되는 기준 메시에서만 표시됩니다.
+
+0.12.2 애드온 내부 UI는 기존 한국어를 유지합니다. [영문 안내](README.md)에 실제 메뉴 한영 대응표를 제공합니다. 완전한 UI 다국어 전환은 이번 버전에 포함되지 않습니다.
+
+## 검증 및 알려진 한계
+
+[실제 CI 실행 결과](https://github.com/kew231/blender-stylized-toolkit/actions/runs/50226846296): 패키지 통합 테스트, 실제 뷰포트 드래그/취소, 합성 캐릭터 3종(4,474 / 4,474 / 71,458정점), 기존 기능 스모크 테스트 9종, 개인정보 패턴 검사 통과. 해당 테스트 스트로크에서 측정상 대칭 오차 0, 감지된 접촉/왜곡 위반 0이었습니다. 미리보기 계산 커널의 중앙값은 약 0.45 / 0.45 / 5.65ms이며 전체 뷰포트 FPS나 모든 PC의 성능을 의미하지 않습니다.
+
+- 정점 순서·토폴로지와 원본 Shape Key가 바뀌면 재등록 또는 레이어 재생성이 필요할 수 있습니다. 링크 메시의 로컬 복사본이 필요하며 Absolute Shape Key, CK_PROTECT 및 CK_PREVIEW 예약 이름은 충돌할 수 있습니다.
+- 반드시 중립 자세에서 등록합니다. Armature modifier 유지가 가능하나 본의 자동 재배치 기능은 미구현입니다. 변형 후 스키닝과 애니메이션을 직접 점검합니다.
+- 극단적 체형, 비대칭, 고밀도/불규칙 메시, 관통에 민감한 부위 및 분리된 파츠에서는 품질이나 속도가 달라질 수 있습니다. 관통 방지와 시각 품질을 보장하지 않습니다.
+- 합성 검증 모델은 전체 외부 모델이나 제작 환경을 대표하지 않습니다. 이전 0.x 저장 파일, 다른 Blender 버전, 임의 리그와의 호환성은 보장하지 않습니다.
+- 자동 리깅, 리토폴로지, 캐릭터 전체 자동 생성 기능의 대체 도구가 아닙니다. 원본 백업과 소폭 변형을 권장합니다.
+
+## 빌드 및 문제 제보
+
+저장소 루트에서 `python character-kit/build_zip.py` 실행. 검증 ZIP SHA-256: `81ad8cfcfdc747de0b9d597e6e57cd9bd1b4e70cafd44f97d9934fcfab778f69`.
+
+[이슈 제보](https://github.com/kew231/blender-stylized-toolkit/issues/new) 시 Blender/OS 버전, 재현 단계, 기대/실제 결과 및 비공개 정보가 없는 최소 재현 자료를 첨부해 주세요. [이전 기능 기록](history/README.ko.md) · [이전 테스트](history/TESTING.ko.md).
+
+GPL-3.0-or-later. [LICENSE](../LICENSE) 참조. Blender 또는 OpenAI의 공식 제품이 아닌 독립 프로젝트입니다.

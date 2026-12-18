@@ -4,7 +4,7 @@ from pathlib import Path
 from mathutils import Quaternion,Vector
 from bpy_extras import view3d_utils
 root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root/'Character_Kit_0.12.0_Freeform.zip'))
+sys.path.insert(0,str(root/'Character_Kit_0.12.1_Freeform.zip'))
 import character_kit as ck
 from character_kit import addon as a
 out=root/'results'/'freeform'

@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib, zipfile
 root=Path(__file__).resolve().parents[1]
-package=root/'Character_Kit_0.12.0_Freeform.zip'
+package=root/'Character_Kit_0.12.1_Freeform.zip'
 
 def build():
     with zipfile.ZipFile(package,'w') as z:

@@ -2,7 +2,7 @@
 import numpy as np
 from . import core, final_solver, adaptive_engine
 
-MODES=('MOVE','INFLATE','SCALE','TWIST','KEY')
+MODES=('MOVE','INFLATE','SCALE','TWIST','KEY','PROFILE')
 
 def validate(layers,n):
     if not isinstance(layers,list) or len(layers)>256:
@@ -13,6 +13,10 @@ def validate(layers,n):
         if not isinstance(r['label'],str) or not isinstance(r['on'],bool) or not isinstance(r['mirror'],bool):
             raise ValueError('레이어 속성 오류')
         if not 0<=r['gain']<=1:raise ValueError('강도 범위 오류')
+        if r['mode']=='PROFILE':
+            from . import profile
+            profile.checked(r['params'])
+            continue
         if r['mode']=='KEY':
             if not isinstance(r['key'],str) or not isinstance(r['hash'],str):raise ValueError('체형 키 정보 오류')
             continue

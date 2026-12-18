@@ -17,7 +17,7 @@ from . import core, precision, eye, face, volume, wizard, surface_smooth, landma
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
 FOLLOW_ROT='ck_detail_follow_rotation'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.12.0'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.12.1'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -1032,6 +1032,8 @@ def weight_seams(c):
     ref=c.get('geometry_ref',c)
     if 'seam_pairs' not in ref:
         ref['seam_pairs']=landmark_weights.seam_pairs(ref['base'],ref['faces'],ref['diag']*2e-6)
+        extra=profile.boundary_pairs(ref['base'],ref['faces'])
+        if len(extra):ref['seam_pairs']=np.vstack((ref['seam_pairs'],extra))
         ref['seam_groups']=landmark_weights.seam_groups(len(ref['base']),ref['seam_pairs'])
     if 'seam_batches' not in ref:ref['seam_batches']=landmark_weights.prepare_seam_batches(ref['seam_groups'])
     for key in ('seam_pairs','seam_groups','seam_batches'):c[key]=ref[key]
@@ -1821,7 +1823,7 @@ class CK_OT_validate(SafeOp,Operator):
         except Exception as e: self.report({'ERROR'},str(e)); ctx.scene.ck.status='오류: '+str(e); return {'CANCELLED'}
 
 # Freeform operates in the master's local space, after handle deformation.
-from . import freeform
+from . import freeform, profile
 from bpy.props import FloatVectorProperty
 FREE_MODES=[('MOVE','이동',''),('INFLATE','볼륨','표면 법선 방향으로 밀거나 당기기'),
             ('SCALE','축별 크기',''),('TWIST','비틀기','')]
@@ -1838,7 +1840,10 @@ def free_stack(b,c,start,strict=False):
     result=start
     for rec in layers:
         if not rec['on'] or rec['gain']==0:continue
-        if rec['mode']=='KEY':
+        if rec['mode']=='PROFILE':
+            delta=profile.offset(c['base'],**rec['params'])*rec['gain']*(1-c['protect'][:,None])
+            result=final_solver.share_correction(result,result+delta,c['protect']<1.-1e-8,c['seam_batches'])
+        elif rec['mode']=='KEY':
             sk=b.data.shape_keys
             k=sk.key_blocks.get(rec['key'])
             if not k or k.relative_key!=sk.reference_key or k.vertex_group or k.name.startswith('CK_'):
@@ -1893,6 +1898,44 @@ class CK_OT_free_compare(SafeOp,Operator):
             put(b,previous)
             evaluate(b,ctx,True,False)
             raise
+
+
+class CK_OT_character_design(SafeOp,Operator):
+    bl_idname='ck.character_design';bl_label='얼굴 · 팔 비율 디자인';bl_options={'REGISTER','UNDO'}
+    style:EnumProperty(name='스타일',items=[('CUSTOM','직접 조절',''),('SOFT','둥근 인상',''),('SHARP','날카로운 인상',''),('WIDE','활발한 인상','')])
+    eye:FloatProperty(name='눈 크기',min=-100,max=100)
+    tilt:FloatProperty(name='눈꼬리',min=-100,max=100)
+    spacing:FloatProperty(name='눈 사이 간격',min=-100,max=100)
+    nose:FloatProperty(name='코 돌출',min=-100,max=100)
+    mouth:FloatProperty(name='입 너비',min=-100,max=100)
+    smile:FloatProperty(name='입꼬리',min=-100,max=100)
+    jaw:FloatProperty(name='턱 폭 · 길이',min=-100,max=100)
+    upper:FloatProperty(name='위팔 길이 변화 (%)',min=-30,max=30)
+    lower:FloatProperty(name='아래팔 길이 변화 (%)',min=-30,max=30)
+    def invoke(self,ctx,event):
+        b=require_body(ctx)
+        self.style='CUSTOM'
+        for rec in meta(b).get('free_layers',[]):
+            if rec['mode']=='PROFILE':
+                for k,v in rec['params'].items():setattr(self,k,v)
+        return ctx.window_manager.invoke_props_dialog(self,width=420)
+    def draw(self,ctx):
+        l=self.layout;l.prop(self,'style')
+        if self.style=='CUSTOM':
+            for k in profile.FIELDS[:-2]:l.prop(self,k,slider=True)
+        else:l.label(text='적용 후 다시 열면 세부 수치를 조절할 수 있습니다.')
+        l.separator()
+        l.prop(self,'upper',slider=True);l.prop(self,'lower',slider=True)
+        l.label(text='기존 디자인 레이어를 교체합니다. 손은 함께 이동합니다.')
+    def run(self,ctx):
+        b=require_body(ctx);c=get_cache(b)
+        if not profile.matches(c['base']):raise ValueError('전용 원본의 복제 마스터가 필요합니다.')
+        params={k:getattr(self,k) for k in profile.FIELDS}
+        params.update(profile.PRESETS.get(self.style,{}))
+        rec=dict(mode='PROFILE',label='얼굴 · 팔 디자인',mirror=True,on=True,gain=1.,params=params)
+        layers=[r for r in meta(b).get('free_layers',[]) if r['mode']!='PROFILE']
+        if any(params.values()):layers.insert(0,rec)
+        free_replace(ctx,b,layers)
 
 
 class CK_OT_free_key(SafeOp,Operator):
@@ -2130,6 +2173,8 @@ def draw_free(l,s,b,d):
         if hidden:
             box.label(text='비교 중 · 결과로 돌아온 뒤 편집하세요.')
             return
+    if d.get('basis_hash')==profile.HASH:
+        box.operator('ck.character_design',icon='MOD_ARMATURE')
     box.prop(s,'free_mode',expand=True)
     if s.free_mode=='TWIST':box.prop(s,'free_axis',expand=True)
     box.prop(s,'free_radius');box.prop(s,'free_hard',slider=True);box.prop(s,'free_mirror')
@@ -2144,6 +2189,11 @@ def draw_free(l,s,b,d):
     box.label(text=f'변형 레이어 {len(layers)}개 · 위에서 아래로 적용')
     for i,r in enumerate(layers):
         row=box.row(align=True)
+        if r['mode']=='PROFILE':
+            row.operator('ck.character_design',text=r['label'])
+            for action,icon in [('TOGGLE','HIDE_OFF' if r['on'] else 'HIDE_ON'),('REMOVE','X')]:
+                op=row.operator('ck.free_layer',text='',icon=icon);op.action=action;op.index=i
+            continue
         for act,icon in [('TOGGLE','HIDE_OFF' if r['on'] else 'HIDE_ON'),('EDIT','PREFERENCES'),('UP','TRIA_UP'),('DOWN','TRIA_DOWN'),('REMOVE','X')]:
             op=row.operator('ck.free_layer',text=r['label'] if act=='EDIT' else '',icon=icon)
             op.action=act;op.index=i
@@ -4111,7 +4161,7 @@ class CK_PT_main(Panel):
         else:draw_library(l,s)
         status_box(l,s)
 
-CLASSES=(CK_Preferences,CK_Settings,CK_OT_free_compare,CK_OT_free_key,CK_OT_free_layer,CK_OT_free_drag,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_character_design,CK_OT_free_compare,CK_OT_free_key,CK_OT_free_layer,CK_OT_free_drag,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
 
 def draw_centerline():
     global CENTER_DRAW_COUNT,CENTER_DRAW_ERROR,CENTER_SHADER,CENTER_BATCH,CENTER_BATCH_KEY

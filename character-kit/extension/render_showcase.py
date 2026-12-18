@@ -25,8 +25,15 @@ for o in list(ctx.scene.objects):
     if o not in (before,after): bpy.data.objects.remove(o,do_unlink=True)
 def mat(name,rgb):
     m=bpy.data.materials.new(name);m.diffuse_color=(*rgb,1)
-    m.use_nodes=True;m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value=(*rgb,1)
-    m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value=.62
+    m.use_nodes=True
+    nodes=m.node_tree.nodes
+    shader=next((n for n in nodes if n.bl_idname=="ShaderNodeBsdfPrincipled"),None)
+    if shader is None: shader=nodes.new("ShaderNodeBsdfPrincipled")
+    output=next((n for n in nodes if n.bl_idname=="ShaderNodeOutputMaterial"),None)
+    if output is None: output=nodes.new("ShaderNodeOutputMaterial")
+    shader.inputs["Base Color"].default_value=(*rgb,1)
+    shader.inputs["Roughness"].default_value=.62
+    m.node_tree.links.new(shader.outputs[0],output.inputs["Surface"])
     return m
 for o,col in [(before,(.38,.48,.58)),(after,(.16,.56,.60))]:
     o.data.materials.clear();o.data.materials.append(mat(o.name,col))

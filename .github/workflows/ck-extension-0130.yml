@@ -1,0 +1,90 @@
+name: Character Kit Extension 0.13.0 candidate
+on:
+  push:
+    branches: ['release/character-kit-extension-0.13.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Privacy source gate
+        run: python3 tools/privacy_check.py
+      - uses: actions/cache@v4
+        id: runtime
+        with:
+          path: ${{ runner.temp }}/blender
+          key: blender-531-freeform-linux-x64
+      - name: Blender 5.3.1 verified download
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=blender-5.3.1-linux-x64.tar.xz
+          for host in mirror.blender.org download.blender.org mirror.blender.org; do
+            base="https://$host/release/Blender5.3"
+            if curl -fsSL --connect-timeout 8 --max-time 30 "$base/blender-5.3.1.sha256" -o checksums.txt && curl -fsSL --connect-timeout 10 --max-time 170 "$base/$archive" -o "$archive" && grep -F "$archive" checksums.txt | sha256sum --check --strict; then
+              mkdir -p blender
+              tar -xJf "$archive" -C blender --strip-components=1
+              exit 0
+            fi
+          done
+          exit 1
+      - name: Stage, build and validate official extension format
+        working-directory: character-kit
+        run: |
+          set -euo pipefail
+          b="$RUNNER_TEMP/blender/blender"
+          "$b" --version
+          python3 extension/stage.py
+          "$b" --command extension validate extension-stage/character_kit
+          mkdir -p extension-dist results/freeform
+          "$b" --command extension build --source-dir extension-stage/character_kit --output-dir extension-dist
+          "$b" --command extension validate extension-dist/character_kit-0.13.0.zip
+          python3 extension/audit.py extension-dist/character_kit-0.13.0.zip | tee results/freeform/extension-audit.json
+      - name: Install and verify namespace, locales and lifecycle
+        working-directory: character-kit
+        run: |
+          set -euo pipefail
+          export BLENDER_USER_RESOURCES="$RUNNER_TEMP/ck-ext-profile"
+          mkdir -p "$BLENDER_USER_RESOURCES"
+          export CK_EXTENSION_ZIP="$PWD/extension-dist/character_kit-0.13.0.zip"
+          b="$RUNNER_TEMP/blender/blender"
+          "$b" --command extension install-file -r user_default -e "$CK_EXTENSION_ZIP"
+          CK_TEST_MODE=locale "$b" -b --python-exit-code 1 -P extension/test_installed.py
+          CK_TEST_MODE=integration "$b" -b --python-exit-code 1 -P extension/test_installed.py
+          CK_TEST_MODE=body "$b" -b --python-exit-code 1 -P extension/test_installed.py
+      - name: Actual viewport interactions and bilingual screenshots
+        working-directory: character-kit
+        run: |
+          set -euo pipefail
+          export BLENDER_USER_RESOURCES="$RUNNER_TEMP/ck-ext-profile"
+          export CK_EXTENSION_ZIP="$PWD/extension-dist/character_kit-0.13.0.zip"
+          CK_TEST_MODE=viewport timeout 120s xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" --enable-event-simulate --python-exit-code 1 -P extension/test_installed.py
+          test -s results/freeform/viewport.json
+          test -s results/freeform/viewport_en_US.png
+          test -s results/freeform/viewport_ko_KR.png
+      - name: Actual character before and after showcase
+        working-directory: character-kit
+        run: |
+          export BLENDER_USER_RESOURCES="$RUNNER_TEMP/ck-ext-profile"
+          timeout 90s xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" results/freeform/Character_Kit_Freeform_Demo.blend --python-exit-code 1 -P extension/showcase.py
+          test -s results/freeform/character-before-after.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: character-kit-extension-0.13.0
+          path: |
+            character-kit/extension-dist/character_kit-0.13.0.zip
+            character-kit/results/freeform/*.json
+            character-kit/results/freeform/*.png
+            character-kit/results/freeform/Character_Kit_Freeform_Demo.blend
+          if-no-files-found: warn

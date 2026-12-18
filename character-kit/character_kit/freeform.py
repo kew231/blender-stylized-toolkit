@@ -40,6 +40,7 @@ def weight_field(c,rec,graph,mirror):
     parts=[(ids,w[ids],np.asarray(seeds,int),False)]
     if rec['mirror']:
         m=mirror()
+        c['free_pairs']=m
         other=m[seeds]
         if (other<0).any():raise ValueError('대칭 정점이 없습니다. 대칭을 끄거나 중앙면을 확인하세요.')
         # Reflect weights exactly on symmetric pairs even if triangulation differs.
@@ -86,6 +87,19 @@ def edit(c,x,r,parts,normals=None):
         total[ids]+=w
         peak[ids]=np.maximum(peak[ids],w)
     delta*=((peak/np.maximum(total,1e-15))*r['gain']*(1-np.clip(c['protect'],0,1)))[:,None]
+    if r['mirror']:
+        # Triangulation-dependent normals can differ even at matched vertices.
+        # Project paired offsets onto the reflection constraint. Use the more
+        # protected side for both so no mirror stroke bypasses a painted lock.
+        m=c['free_pairs']
+        ids=np.flatnonzero((m>=0)&(m>=np.arange(len(m))))
+        other=m[ids]
+        reflect=np.array([-1.,1.,1.])
+        pair=.5*(delta[ids]+delta[other]*reflect)
+        p=1-c['protect'][ids];q=1-c['protect'][other]
+        pair*=(2*np.minimum(p,q)/np.maximum(p+q,1e-15))[:,None]
+        delta[ids]=pair
+        delta[other]=pair*reflect
     return final_solver.share_correction(x,x+delta,c['protect']<1.-1e-8,c['seam_batches'])
 
 def verify(c,start,end,query=None):

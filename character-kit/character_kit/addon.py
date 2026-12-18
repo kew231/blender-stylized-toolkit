@@ -1859,7 +1859,12 @@ def free_replace(ctx,b,layers):
     previous=meta(b)
     freeform.validate(layers,len(b.data.vertices))
     try:
-        put(b,dict(previous,free_layers=layers))
+        # Layer-only changes leave the mesh, weights and handle bindings intact.
+        c=get_cache(b)
+        updated=dict(previous,free_layers=layers)
+        b[META]=json.dumps(updated,ensure_ascii=False,separators=(',',':'),allow_nan=False)
+        c['d']=updated
+        c['last']=None
         if evaluate(b,ctx,True,False) is None:raise ValueError('미리보기 갱신 실패')
     except Exception:
         put(b,previous)
@@ -2448,6 +2453,7 @@ class CK_OT_edit_master(SafeOp,Operator):
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);neutral_controls(b,d,objects_for(b,CID))
         c=get_cache(b)
+        if d.get('free_layers'):raise ValueError('자유 변형 프리셋을 저장하고 전체 초기화 후 Basis를 편집하세요.')
         # Preserve the verified neutral preview as a relocation reference.
         if evaluate(b,ctx,True,False) is None:raise ValueError('중립 미리보기 갱신 실패')
         # Basis editing can propagate into other shape keys, so retain an

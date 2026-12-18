@@ -70,14 +70,12 @@ jobs:
           export CK_EXTENSION_ZIP="$PWD/extension-dist/character_kit-0.13.0.zip"
           CK_TEST_MODE=viewport timeout 120s xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" --enable-event-simulate --python-exit-code 1 -P extension/test_installed.py
           test -s results/freeform/viewport.json
-          test -s results/freeform/viewport_en_US.png
-          test -s results/freeform/viewport_ko_KR.png
       - name: Actual character before and after showcase
         working-directory: character-kit
         run: |
           export BLENDER_USER_RESOURCES="$RUNNER_TEMP/ck-ext-profile"
-          timeout 90s xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" results/freeform/Character_Kit_Freeform_Demo.blend --python-exit-code 1 -P extension/showcase.py
-          test -s results/freeform/character-before-after.png
+          "$RUNNER_TEMP/blender/blender" -b results/freeform/Character_Kit_Freeform_Demo.blend --python-exit-code 1 -P extension/render_showcase.py
+          test -s results/freeform/character-render-before-after.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:

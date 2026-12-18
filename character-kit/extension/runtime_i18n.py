@@ -43,7 +43,7 @@ def display(value):
     for old, new in DYNAMIC:
         match = old.fullmatch(value)
         if match:
-            return new.format(*match.groups())
+            return new.format(*(english(x) for x in match.groups()))
     if value.startswith("오류: ") or value.startswith("완료: "):
         return english(value[:4]) + display(value[4:])
     return value

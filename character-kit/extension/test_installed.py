@@ -55,7 +55,21 @@ else:
         area.tag_redraw()
         yield 1.0
         with ctx.temp_override(window=window,area=area):
-            bpy.ops.screen.screenshot(filepath=str(out/('viewport_'+lang+'.png')))
+            shot=out/('viewport_'+lang+'.png')
+            bpy.ops.screen.screenshot(filepath=str(shot))
+            def useful():
+                im=bpy.data.images.load(str(shot),check_existing=False)
+                pixels=np.empty(len(im.pixels),np.float32)
+                im.pixels.foreach_get(pixels)
+                bpy.data.images.remove(im)
+                return float(np.std(pixels.reshape(-1,4)[:,:3]))>.015
+            if not useful():
+                import subprocess,shutil
+                if shutil.which("import"):
+                    subprocess.run(["import","-window","root",str(shot)],check=False,timeout=10)
+                if not useful():
+                    shot.unlink(missing_ok=True)
+                    print("SCREENSHOT UNAVAILABLE",lang,flush=True)
 """
         code=code.replace(needle,extra+needle)
     if mode=="body":

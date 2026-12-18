@@ -1,0 +1,59 @@
+name: Character Kit freeform
+on:
+  push:
+    branches: ['verify/character-kit-freeform53']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Privacy
+        run: python3 tools/privacy_check.py
+      - uses: actions/cache@v4
+        id: runtime
+        with:
+          path: ${{ runner.temp }}/blender
+          key: blender-531-freeform-linux-x64
+      - name: Blender 5.3.1 verified download
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=blender-5.3.1-linux-x64.tar.xz
+          for host in mirror.blender.org download.blender.org mirror.blender.org mirror.blender.org; do
+            base="https://$host/release/Blender5.3"
+            if curl -fsSL --connect-timeout 8 --max-time 30 "$base/blender-5.3.1.sha256" -o checksums.txt && curl -fsSL --connect-timeout 10 --max-time 170 "$base/$archive" -o "$archive" && grep -F "$archive" checksums.txt | sha256sum --check --strict; then
+              mkdir -p blender
+              tar -xJf "$archive" -C blender --strip-components=1
+              blender/blender --version
+              exit 0
+            fi
+          done
+          exit 1
+      - name: Freeform integration from packaged add-on
+        working-directory: character-kit
+        run: |
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --disable-autoexec --python-exit-code 1 -P qa/freeform_check.py
+      - name: Existing interactive features
+        working-directory: character-kit
+        run: |
+          for name in smoke auto_detail_smoke adaptive_engine_smoke quick_shape_smoke; do
+            "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 -P "character_kit/tests/blender_$name.py"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: freeform-evidence
+          path: |
+            character-kit/results/freeform/*.json
+            character-kit/results/freeform/*.png
+          if-no-files-found: warn

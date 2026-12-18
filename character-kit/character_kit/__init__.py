@@ -1,7 +1,7 @@
 bl_info = {
     'name': 'Character Kit | Morph Rig',
     'author': 'OpenAI / Character Kit',
-    'version': (0, 11, 1),
+    'version': (0, 12, 0),
     'blender': (4, 2, 0),
     'location': '3D View > Sidebar > Character Kit',
     'description': 'Register custom character meshes, paint morph controls, attach reusable parts, and save local kits.',

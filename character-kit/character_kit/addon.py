@@ -17,7 +17,7 @@ from . import core, precision, eye, face, volume, wizard, surface_smooth, landma
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
 FOLLOW_ROT='ck_detail_follow_rotation'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.11.1'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.12.0'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -665,6 +665,8 @@ def evaluate(b,context,force=False,mirror=True):
                 c['strain_factor']=min(main_factor,factor)
                 c['residual_strain_factor']=factor;c['strain_local']=main_local or local
         result=final_constraints(c,currents,result)
+        if d.get('free_layers'):
+            result=free_stack(b,c,result,strict=force)
         c['polish_status']='';c['polish_metrics']=None
         if d.get('face_polish',False) and not d.get('physical_volume',False) and not np.array_equal(result,c['base']):
             masks=shape_quality.influence(d['controls'],currents,c['weights'],c['base'])
@@ -685,11 +687,14 @@ def evaluate(b,context,force=False,mirror=True):
         if d.get('reject_extreme',True) and not np.array_equal(result,c['base']):
             q=face.severe_quality_cached(c['base'],result,c['quality_reference'])
             if sum(q.values()): raise ValueError(f"극단적 변형 차단: 단축 {q['short']} / 신장 {q['long']} / 붕괴 {q['collapsed']}. 조작량을 줄이거나 정밀 설정에서 제한을 해제하세요.")
+        if force and d.get('free_layers') and any(r['on'] for r in d['free_layers']):
+            if overlap_query(c,True)(np.asarray(result,np.float32).astype(float)):
+                raise ValueError('최종 표면에 겹침이 있습니다.')
         visible=visible_shapes(b,result) if d.get('follow_shape_keys',True) else result
         plans=part_transforms(c,visible)
         curve_plans=curve_transforms(b,c,visible)
         offsets=detail_follow_positions(b,c,currents,raw_result)
-        if (d.get('structure_scale',False) or d.get('face_polish',False) or any(p.get('lid_rim') for p in d['parts'].values())) and offsets and c.get('adaptive') and c.get('adaptive_field'):
+        if (d.get('free_layers') or d.get('structure_scale',False) or d.get('face_polish',False) or any(p.get('lid_rim') for p in d['parts'].values())) and offsets and c.get('adaptive') and c.get('adaptive_field'):
             primary=c['adaptive_field'][1]; corrected=primary+(result-raw_result)
             bindings=c['adaptive']['bindings']
             offsets={i:adaptive_engine.follow(c['base'],corrected,bindings[i]) if i in bindings else v for i,v in offsets.items()}
@@ -755,6 +760,7 @@ def poll_signature(b,c,ctx):
     return (tuple((i,tuple(v for row in o.matrix_basis for v in row)) for i,o in sorted(handles.items())),shape_signature(b),ctx.scene.ck.mirror_move)
 
 def timer():
+    if FREE_DRAG:return .1
     global LAST_ERROR, PAINT
     key=None; snap=None
     try:
@@ -840,6 +846,12 @@ def wizard_visibility_update(self,ctx):
     except (RuntimeError,ValueError,ReferenceError,AttributeError) as exc:print('[Character Kit] Wizard visibility:',exc)
 
 class CK_Settings(PropertyGroup):
+    free_mode:EnumProperty(name='변형 방식',items=[('MOVE','이동',''),('INFLATE','볼륨',''),('SCALE','크기',''),('TWIST','비틀기','')])
+    free_axis:EnumProperty(name='회전축',items=[(x,x,'') for x in 'XYZ'],default='Z')
+    free_radius:FloatProperty(name='반경 (% 대각선)',min=.01,max=100,default=4,precision=3)
+    free_hard:FloatProperty(name='중심 강도 범위',min=0,max=.95,default=.12)
+    free_mirror:BoolProperty(name='X 대칭',default=False)
+    free_label:StringProperty(name='레이어 이름',maxlen=64)
     body:PointerProperty(type=bpy.types.Object)
     wizard_profile:EnumProperty(name='등록 범위',items=[('ESSENTIAL','핵심 전체 (14단계)',''),('QUICK','빠른 전체 (25단계)',''),('QUICK_FACE','빠른 얼굴',''),('QUICK_BODY','빠른 몸체',''),('FACE','얼굴 상세',''),('BODY','몸체 상세',''),('FULL','전체 상세','')],default='ESSENTIAL')
     wizard_head_only:BoolProperty(name='머리만 있는 메시',default=False)
@@ -1376,6 +1388,9 @@ class CK_OT_reset(SafeOp,Operator):
             p=d['controls'][cid].get('parent'); rest=Matrix(d['controls'][cid]['rest'])
             if p and p not in ids: rest=local_matrix(h[p],b) @ Matrix(d['controls'][p]['rest']).inverted_safe() @ rest
             set_local(h[cid],b,rest)
+        if self.all and d.get('free_layers'):
+            d['free_layers']=[]
+            put(b,d)
         invalidate(b); evaluate(b,ctx,True,False)
 
 class CK_OT_remove_control(SafeOp,Operator):
@@ -1677,6 +1692,9 @@ class CK_OT_load_kit(SafeOp,Operator,ImportHelper):
             s.kit_name=manifest['name']; s.plane=c['d']['plane']; s.mirror_tol=c['d']['mirror_tol']*100; s.smooth=c['d']['smooth']; s.smooth_mode=c['d'].get('smooth_mode','LEGACY'); s.iterations=c['d']['iterations']; s.control_group=''; s.part_id=''; s.socket_id=''; s.socket_parent_id=''; s.blend_mode=c['d'].get('blend_mode','BALANCED'); s.quality_guard=c['d'].get('quality_guard',True); s.reject_extreme=c['d'].get('reject_extreme',True); s.follow_shape_keys=c['d'].get('follow_shape_keys',True); s.section='MORPH'
             if self.reset:
                 h=c['handles']; d=c['d']; levels=core.depths(d['controls'])
+                if d.get('free_layers'):
+                    d['free_layers']=[]
+                    put(b,d)
                 for cid in sorted(h,key=lambda i:levels[i]): set_local(h[cid],b,d['controls'][cid]['rest'])
                 for key in b.data.shape_keys.key_blocks:
                     if key.name!=KEY: key.value=0
@@ -1743,6 +1761,7 @@ class CK_OT_save_preset(SafeOp,Operator):
               'morph_engine':d.get('morph_engine','LEGACY'),
               'controls':{cid:matlist(local_matrix(o,b)) for cid,o in c['handles'].items()},
               'parts':{pid:p['offset'] for pid,p in d['parts'].items() if p['mode'] not in {'SURFACE','CURVE_FIT'}}}
+        data['free_layers']=d.get('free_layers',[])
         core.atomic_json(p/'preset.json',data); self.report({'INFO'},str(p))
 
 class CK_OT_load_preset(SafeOp,Operator,ImportHelper):
@@ -1759,6 +1778,8 @@ class CK_OT_load_preset(SafeOp,Operator,ImportHelper):
         if p.get('morph_engine','LEGACY')!=d.get('morph_engine','LEGACY'):raise ValueError('프리셋의 변형 엔진 모드가 다릅니다.')
         if set(p['controls'])!=set(d['controls']):p['controls']=adaptive_engine.preset_controls(p['controls'],d['controls'])
         levels=core.depths(d['controls']); order=sorted(h,key=lambda i:levels[i])
+        freeform.validate(p.get('free_layers',[]),len(b.data.vertices))
+        d['free_layers']=p.get('free_layers',[])
         previous=meta(b); matrices={cid:matlist(local_matrix(h[cid],b)) for cid in order}
         try:
             for cid in order: set_local(h[cid],b,p['controls'][cid])
@@ -1797,6 +1818,256 @@ class CK_OT_validate(SafeOp,Operator):
             if ctx.scene.ck.edit_owner:raise ValueError('마스터 편집을 먼저 완료하세요.')
             self.run(ctx); return {'FINISHED'}
         except Exception as e: self.report({'ERROR'},str(e)); ctx.scene.ck.status='오류: '+str(e); return {'CANCELLED'}
+
+# Freeform operates in the master's local space, after handle deformation.
+from . import freeform
+from bpy.props import FloatVectorProperty
+FREE_MODES=[('MOVE','이동',''),('INFLATE','볼륨','표면 법선 방향으로 밀거나 당기기'),
+            ('SCALE','축별 크기',''),('TWIST','비틀기','')]
+FREE_AXES=[(k,k,'') for k in 'XYZ']
+FREE_DRAG=False
+
+
+def free_stack(b,c,start,strict=False):
+    layers=c['d'].get('free_layers',[])
+    if not layers:return start
+    freeform.validate(layers,len(start))
+    graph=weight_graph(c,True)
+    result=start
+    for rec in layers:
+        if not rec['on'] or rec['gain']==0:continue
+        if rec['mode']=='KEY':
+            sk=b.data.shape_keys
+            k=sk.key_blocks.get(rec['key'])
+            if not k or k.relative_key!=sk.reference_key or k.vertex_group or k.name.startswith('CK_'):
+                raise ValueError('원본 체형 키 확인 필요: '+rec['key'])
+            coords=key_coords(k)
+            if base_hash(coords)!=rec['hash']:raise ValueError('체형 키가 변경됐습니다. 해당 레이어를 다시 만드세요.')
+            if k.value!=0:raise ValueError('중복 적용 방지: '+k.name+' 키를 0으로 돌리세요.')
+            delta=(coords-c['base'])*rec['gain']*(1-c['protect'][:,None])
+            result=final_solver.share_correction(result,result+delta,c['protect']<1.-1e-8,c['seam_batches'])
+        else:
+            parts=freeform.weight_field(c,rec,graph,lambda:mirror_mapping(b,c,c['d']))
+            result=freeform.edit(c,result,rec,parts)
+    freeform.verify(c,start,result,overlap_query(c,True) if strict else None)
+    return result
+
+
+def free_replace(ctx,b,layers):
+    require_no_mixed_shapes(b)
+    if b.mode!='OBJECT':raise ValueError('Object Mode에서 사용하세요.')
+    previous=meta(b)
+    freeform.validate(layers,len(b.data.vertices))
+    try:
+        put(b,dict(previous,free_layers=layers))
+        if evaluate(b,ctx,True,False) is None:raise ValueError('미리보기 갱신 실패')
+    except Exception:
+        put(b,previous)
+        try:evaluate(b,ctx,True,False)
+        except Exception:pass
+        raise
+
+
+def make_record(s,seeds):
+    return dict(mode=s.free_mode,axis=s.free_axis,label=s.free_label.strip() or dict((a,b) for a,b,_ in FREE_MODES)[s.free_mode],
+                seeds=list(map(int,seeds)),radius=float(s.free_radius),hard=float(s.free_hard),mirror=s.free_mirror,
+                gain=1.,move=[0.,0.,0.],scale=[0.,0.,0.],push=0.,angle=0.,on=True)
+
+
+class CK_OT_free_key(SafeOp,Operator):
+    bl_idname='ck.free_key';bl_label='현재 체형 키를 레이어로 전환';bl_options={'REGISTER','UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx);keys=active_shapes(b);sk=b.data.shape_keys
+        if len(keys)!=1:raise ValueError('원하는 일반 체형 키 하나만 0 초과 1 이하로 켜세요.')
+        key=keys[0]
+        if key.relative_key!=sk.reference_key or key.vertex_group or key.name.startswith('CK_') or not 0<key.value<=1:
+            raise ValueError('Basis 기준 일반 체형 키만 사용할 수 있습니다.')
+        if sk.animation_data and (sk.animation_data.action or sk.animation_data.drivers or sk.animation_data.nla_tracks):
+            raise ValueError('애니메이션 또는 드라이버가 있는 키 묶음은 전환하지 않습니다.')
+        layers=meta(b).get('free_layers',[])
+        if any(r.get('key')==key.name for r in layers):raise ValueError('기존 레이어에서 강도를 수정하세요.')
+        value=key.value
+        layers.append(dict(mode='KEY',label=key.name,key=key.name,hash=base_hash(key_coords(key)),on=True,gain=value,mirror=False))
+        key.value=0.
+        try:free_replace(ctx,b,layers)
+        except Exception:
+            key.value=value
+            raise
+
+
+class CK_OT_free_layer(SafeOp,Operator):
+    bl_idname='ck.free_layer';bl_label='자유 변형 조절';bl_options={'REGISTER','UNDO'}
+    action:EnumProperty(items=[(k,k,'') for k in ('ADD','EDIT','TOGGLE','REMOVE','UP','DOWN')])
+    index:IntProperty(default=-1)
+    seed:IntProperty(default=-1)
+    label:StringProperty(name='이름')
+    mode:EnumProperty(items=FREE_MODES,name='방식')
+    radius:FloatProperty(name='반경 (% 대각선)',min=.01,max=100,default=4,precision=3)
+    hard:FloatProperty(name='중심 강도 범위',min=0,max=.95,default=.12)
+    mirror:BoolProperty(name='X 대칭')
+    gain:FloatProperty(name='적용 강도',min=0,max=1,default=1,subtype='FACTOR')
+    move:FloatVectorProperty(name='이동량',size=3,subtype='TRANSLATION',precision=5)
+    push:FloatProperty(name='돌출 거리',precision=5,subtype='DISTANCE')
+    scale:FloatVectorProperty(name='크기 변화 (%)',min=-95,max=300,size=3,precision=2)
+    axis:EnumProperty(items=FREE_AXES,name='회전축')
+    angle:FloatProperty(name='각도',subtype='ANGLE',min=-3.142,max=3.142)
+    is_key:BoolProperty(default=False,options={'HIDDEN'})
+    def invoke(self,ctx,event):
+        if self.action not in ('ADD','EDIT'):return self.execute(ctx)
+        b=require_body(ctx)
+        rec=meta(b)['free_layers'][self.index] if self.action=='EDIT' else make_record(ctx.scene.ck,[])
+        self.is_key=rec['mode']=='KEY'
+        for name in ('label','gain') if self.is_key else ('label','gain','mode','radius','hard','mirror','move','push','scale','axis','angle'):
+            setattr(self,name,rec[name])
+        return ctx.window_manager.invoke_props_dialog(self,width=370)
+    def draw(self,ctx):
+        l=self.layout;l.prop(self,'label');l.prop(self,'gain',slider=True)
+        if self.is_key:return
+        l.prop(self,'mode',expand=True);l.prop(self,'radius');l.prop(self,'hard',slider=True);l.prop(self,'mirror')
+        if self.mode=='TWIST':l.prop(self,'axis',expand=True)
+        l.prop(self,{'MOVE':'move','INFLATE':'push','TWIST':'angle','SCALE':'scale'}[self.mode])
+        if self.action=='ADD':l.label(text='편집 모드에서 선택해 둔 정점을 중심으로 적용')
+    def run(self,ctx):
+        b=require_body(ctx);layers=meta(b).get('free_layers',[]);i=self.index
+        if self.action!='ADD' and not 0<=i<len(layers):raise ValueError('레이어를 다시 선택하세요.')
+        if self.action=='REMOVE':layers.pop(i)
+        elif self.action=='TOGGLE':layers[i]['on']=not layers[i]['on']
+        elif self.action in ('UP','DOWN'):
+            j=i+(-1 if self.action=='UP' else 1)
+            if not 0<=j<len(layers):return
+            layers[i],layers[j]=layers[j],layers[i]
+        else:
+            if self.action=='ADD':
+                ids=[self.seed] if self.seed>=0 else selected_vertices(ctx,b)
+                if not ids:raise ValueError('중심 정점을 선택하세요.')
+                rec=make_record(ctx.scene.ck,ids)
+                layers.append(rec)
+            else:rec=layers[i]
+            rec.update(label=self.label.strip() or rec['label'],gain=self.gain)
+            if rec['mode']!='KEY':
+                rec.update(mode=self.mode,radius=self.radius,hard=self.hard,mirror=self.mirror,move=list(self.move),
+                           push=self.push,scale=list(self.scale),axis=self.axis,angle=self.angle)
+        free_replace(ctx,b,layers)
+
+
+class CK_OT_free_drag(Operator):
+    bl_idname='ck.free_drag';bl_label='표면을 잡아 변형';bl_options={'UNDO','BLOCKING'}
+    bl_description='표면을 누른 채 드래그 · 휠 반경 · Shift 미세 · X/Y/Z 축 · Esc 취소'
+    def invoke(self,ctx,event):
+        global FREE_DRAG
+        if not ctx.area or ctx.area.type!='VIEW_3D' or FREE_DRAG:return {'CANCELLED'}
+        try:
+            self.body=b=require_body(ctx)
+            s=ctx.scene.ck
+            if b.mode!='OBJECT' or s.wizard_index>=0 or s.edit_owner or PAINT or not b.visible_get():
+                raise ValueError('마스터를 표시하고 등록 및 편집을 마치세요.')
+            require_no_mixed_shapes(b)
+            self.region=next(r for r in ctx.area.regions if r.type=='WINDOW')
+            self.rv=ctx.space_data.region_3d
+            self.x=evaluate(b,ctx,True,False).copy()
+            self.cache=c=get_cache(b)
+            self.graph=weight_graph(c,True)
+            self.tree=BVHTree.FromPolygons(self.x.tolist(),c['triangles'],all_triangles=True)
+            self.rec=make_record(s,[])
+            self.anchor=None
+            self.axis=None
+            self.normals=None
+            self.area=ctx.area
+            self.area.header_text_set('모델 표면을 누르고 드래그  |  휠 반경  ·  Shift 미세  ·  X/Y/Z 축  ·  Esc 취소')
+            ctx.window.cursor_modal_set('CROSSHAIR')
+            ctx.window_manager.modal_handler_add(self)
+            FREE_DRAG=True
+            return {'RUNNING_MODAL'}
+        except Exception as e:
+            self.report({'ERROR'},str(e));return {'CANCELLED'}
+    def finish(self,ctx):
+        global FREE_DRAG
+        FREE_DRAG=False
+        ctx.window.cursor_modal_restore()
+        self.area.header_text_set(None)
+        self.area.tag_redraw()
+    def preview(self,xyz):
+        b=self.body
+        k=b.data.shape_keys.key_blocks[KEY]
+        k.data.foreach_set('co',np.asarray(xyz,np.float32).ravel())
+        b.data.update()
+    def cancel(self,ctx):
+        try:self.preview(self.x)
+        finally:self.finish(ctx)
+    def modal(self,ctx,event):
+        try:
+            if event.type in {'ESC','RIGHTMOUSE','WINDOW_DEACTIVATE'}:
+                self.cancel(ctx);return {'CANCELLED'}
+            b=self.body;c=self.cache;r=self.rec
+            mouse=(event.mouse_x-self.region.x,event.mouse_y-self.region.y)
+            if event.type in {'WHEELUPMOUSE','WHEELDOWNMOUSE'}:
+                r['radius']=float(np.clip(r['radius']*(1.15 if event.type=='WHEELUPMOUSE' else 1/1.15),.01,100))
+            if event.type in {'X','Y','Z'} and event.value=='PRESS':
+                self.axis=None if self.axis==event.type else event.type
+                r['axis']=self.axis or ctx.scene.ck.free_axis
+            if self.anchor is None:
+                if event.type!='LEFTMOUSE' or event.value!='PRESS':return {'RUNNING_MODAL'}
+                inv=b.matrix_world.inverted()
+                origin=view3d_utils.region_2d_to_origin_3d(self.region,self.rv,mouse)
+                ray=view3d_utils.region_2d_to_vector_3d(self.region,self.rv,mouse)
+                hit,_,face_id,_=self.tree.ray_cast(inv@origin,(inv.to_3x3()@ray).normalized())
+                if hit is None:return {'RUNNING_MODAL'}
+                tri=np.asarray(c['triangles'][face_id])
+                seed=int(tri[np.argmin(np.linalg.norm(self.x[tri]-np.array(hit),axis=1))])
+                self.anchor=b.matrix_world@hit
+                self.mouse=mouse;r['seeds']=[seed]
+                if r['mode']=='INFLATE':self.normals=freeform.vertex_normals(self.x,c['triangles'])
+                return {'RUNNING_MODAL'}
+            if event.type not in {'MOUSEMOVE','LEFTMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','X','Y','Z'}:return {'RUNNING_MODAL'}
+            dist=.1 if event.shift else 1.
+            pos=view3d_utils.region_2d_to_location_3d(self.region,self.rv,mouse,self.anchor)
+            move=np.array(b.matrix_world.inverted().to_3x3()@(pos-self.anchor))*dist
+            mask=np.ones(3) if self.axis is None else np.eye(3)['XYZ'.index(self.axis)]
+            r['move']=(move*mask).tolist()
+            px=(mouse[0]-self.mouse[0])*dist
+            r['push']=px*c['diag']*.00025
+            r['angle']=float(np.clip(px*.007,-np.pi,np.pi))
+            r['scale']=(mask*np.clip(px*.4,-95,300)).tolist()
+            parts=freeform.weight_field(c,r,self.graph,lambda:mirror_mapping(b,c,c['d']))
+            y=freeform.edit(c,self.x,r,parts,self.normals)
+            if event.type=='LEFTMOUSE' and event.value=='RELEASE':
+                self.preview(self.x)
+                if np.max(np.abs(y-self.x))<1e-10:
+                    self.finish(ctx);return {'CANCELLED'}
+                free_replace(ctx,b,meta(b).get('free_layers',[])+[r])
+                ctx.scene.ck.free_radius=r['radius']
+                self.finish(ctx)
+                return {'FINISHED'}
+            self.preview(y)
+            self.area.header_text_set(f"반경 {r['radius']:.3f}%  |  {self.axis or '자유'}  |  휠 반경 · Shift 미세 · 놓으면 검사 · Esc 취소")
+            self.area.tag_redraw()
+            return {'RUNNING_MODAL'}
+        except Exception as e:
+            self.cancel(ctx);self.report({'ERROR'},str(e));return {'CANCELLED'}
+
+
+def draw_free(l,s,b,d):
+    box=l.box()
+    box.label(text='자유 변형 · 표면 직접 편집',icon='MOD_SMOOTH')
+    box.prop(s,'free_mode',expand=True)
+    if s.free_mode=='TWIST':box.prop(s,'free_axis',expand=True)
+    box.prop(s,'free_radius');box.prop(s,'free_hard',slider=True);box.prop(s,'free_mirror')
+    box.prop(s,'free_label')
+    box.operator('ck.free_drag',icon='ORIENTATION_VIEW')
+    box.label(text='이동은 화면 방향 · 나머지는 좌우 드래그')
+    box.label(text='휠 반경 · Shift 미세 · X/Y/Z 축 · Esc 취소')
+    box.operator('ck.free_layer',text='선택 정점으로 수치 조절',icon='ADD').action='ADD'
+    if active_shapes(b):box.operator('ck.free_key',icon='SHAPEKEY_DATA')
+    layers=d.get('free_layers',[])
+    if not layers:return
+    box.label(text=f'변형 레이어 {len(layers)}개 · 위에서 아래로 적용')
+    for i,r in enumerate(layers):
+        row=box.row(align=True)
+        for act,icon in [('TOGGLE','HIDE_OFF' if r['on'] else 'HIDE_ON'),('EDIT','PREFERENCES'),('UP','TRIA_UP'),('DOWN','TRIA_DOWN'),('REMOVE','X')]:
+            op=row.operator('ck.free_layer',text=r['label'] if act=='EDIT' else '',icon=icon)
+            op.action=act;op.index=i
+    box.operator('ck.bake',text='독립 메시 생성',icon='MESH_DATA')
+
 
 class CK_OT_bake(SafeOp,Operator):
     bl_idname='ck.bake'; bl_label='독립 캐릭터 메시 복제 확정'; bl_options={'REGISTER','UNDO'}
@@ -3617,8 +3888,9 @@ def draw_setup(l,s,b,d):
     if sub:draw_advanced_morph(sub,s,b)
 
 def draw_morph(l,s,b,d,ctx):
+    draw_free(l,s,b,d)
     if not d['controls']:
-        l.label(text='먼저 등록 탭에서 기준점을 만드세요.',icon='INFO');return
+        l.label(text='기준점 도구는 등록 탭에서 추가할 수 있습니다.',icon='INFO');return
     draw_auto_detail(l,s,b,d)
     numeric=fold(l,s,'ui_quick_shape','수치 형태 조절 · 얼굴/몸체')
     if numeric:
@@ -3749,7 +4021,7 @@ class CK_PT_main(Panel):
         else:draw_library(l,s)
         status_box(l,s)
 
-CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_free_key,CK_OT_free_layer,CK_OT_free_drag,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
 
 def draw_centerline():
     global CENTER_DRAW_COUNT,CENTER_DRAW_ERROR,CENTER_SHADER,CENTER_BATCH,CENTER_BATCH_KEY

@@ -72,8 +72,8 @@ jobs:
         run: python character-kit/build_zip.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Character-Kit-0.11.1-RC
-          path: character-kit/Character_Kit_0.11.1_RC.zip
+          name: Character-Kit-0.12.2-Freeform
+          path: character-kit/Character_Kit_0.12.2_Freeform.zip
           if-no-files-found: error
           retention-days: 30
 

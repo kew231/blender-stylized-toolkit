@@ -70,3 +70,9 @@ venv/
 # Local numeric benchmark fixtures
 *.npz
 *.npy
+
+# Local Character Kit QA output
+/character-kit/results/
+.pytest_cache/
+.DS_Store
+Thumbs.db

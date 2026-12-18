@@ -4,6 +4,7 @@ This is a heuristic, not a replacement for native secret scanning/push protectio
 By default report categories and counts only, never file contents or paths.
 """
 import argparse
+import hashlib
 import pathlib
 import re
 import subprocess
@@ -72,6 +73,12 @@ def inspect_index():
         findings = path_findings(path)
         if stage != "0" or mode not in {"100644", "100755"}:
             findings.add("non-regular or conflicted index entry")
+        elif path == "character-kit/releases/Character_Kit_0.12.2_Freeform.zip" and mode == "100644":
+            # Only the audited source-only installer is allowed at this path.
+            if int(git("cat-file", "-s", oid)) == 673363:
+                digest = hashlib.sha256(git("cat-file", "blob", oid)).hexdigest()
+                if digest == "81ad8cfcfdc747de0b9d597e6e57cd9bd1b4e70cafd44f97d9934fcfab778f69":
+                    findings.clear()
         elif not findings:
             size = int(git("cat-file", "-s", oid))
             if size > MAX_BYTES:

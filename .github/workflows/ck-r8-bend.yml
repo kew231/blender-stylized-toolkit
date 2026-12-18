@@ -37,6 +37,10 @@ jobs:
         working-directory: character-kit
         run: |
           "$RUNNER_TEMP/blender/blender" -b --factory-startup --disable-autoexec --python-exit-code 1 -P qa/main.py -- r8 all test
+      - name: Load archive and reopen saved rigs
+        working-directory: character-kit
+        run: |
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --disable-autoexec --python-exit-code 1 -P qa/reopen.py -- r8
       - name: Render verified joint views
         working-directory: character-kit
         run: |

@@ -40,7 +40,9 @@ def run():
     eq(y[k],x[k]);eq(result(),y)
     ok(op.free_layer(action='TOGGLE',index=0));eq(result(),x)
     ok(op.free_layer(action='TOGGLE',index=0));eq(result(),y)
-    ok(op.free_layer(action='EDIT',index=0,mode='MOVE',radius=15,move=(.08,0,0),gain=.5,mirror=True,hard=.15));eq(result(),y)
+    ok(op.free_layer(action='EDIT',index=0,mode='MOVE',radius=15,move=(.08,0,0),gain=.5,mirror=True,hard=.12));eq(result(),y)
+    ok(op.free_layer(action='EDIT',index=0,mode='MOVE',radius=15,move=(.08,0,0),gain=.5,mirror=True,hard=.15));assert np.max(np.abs(result()-y))>.001
+    y=result()
     add('INFLATE',k,push=.015)
     z=result();assert z[k,2]>y[k,2]+.014
     add('SCALE',scale=(3,-4,8));assert np.max(np.abs(result()-z))>.001

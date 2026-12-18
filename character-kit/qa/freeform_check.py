@@ -38,6 +38,7 @@ def run():
     add('MOVE',move=(.04,0,0),mirror=True)
     y=result();eq(y[i]-x[i],np.array([.04,0,0]));eq(y[j]-x[j],np.array([-.04,0,0]))
     eq(y[k],x[k]);eq(result(),y)
+    ok(op.free_compare());eq(result(),x);ok(op.free_compare());eq(result(),y)
     ok(op.free_layer(action='TOGGLE',index=0));eq(result(),x)
     ok(op.free_layer(action='TOGGLE',index=0));eq(result(),y)
     ok(op.free_layer(action='EDIT',index=0,mode='MOVE',radius=15,move=(.08,0,0),gain=.5,mirror=True,hard=.12));eq(result(),y)

@@ -687,7 +687,7 @@ def evaluate(b,context,force=False,mirror=True):
         if d.get('reject_extreme',True) and not np.array_equal(result,c['base']):
             q=face.severe_quality_cached(c['base'],result,c['quality_reference'])
             if sum(q.values()): raise ValueError(f"극단적 변형 차단: 단축 {q['short']} / 신장 {q['long']} / 붕괴 {q['collapsed']}. 조작량을 줄이거나 정밀 설정에서 제한을 해제하세요.")
-        if force and d.get('free_layers') and any(r['on'] for r in d['free_layers']):
+        if force and d.get('free_layers') and not d.get('free_hidden') and any(r['on'] for r in d['free_layers']):
             if overlap_query(c,True)(np.asarray(result,np.float32).astype(float)):
                 raise ValueError('최종 표면에 겹침이 있습니다.')
         visible=visible_shapes(b,result) if d.get('follow_shape_keys',True) else result
@@ -1780,6 +1780,7 @@ class CK_OT_load_preset(SafeOp,Operator,ImportHelper):
         levels=core.depths(d['controls']); order=sorted(h,key=lambda i:levels[i])
         freeform.validate(p.get('free_layers',[]),len(b.data.vertices))
         d['free_layers']=p.get('free_layers',[])
+        d['free_hidden']=False
         previous=meta(b); matrices={cid:matlist(local_matrix(h[cid],b)) for cid in order}
         try:
             for cid in order: set_local(h[cid],b,p['controls'][cid])
@@ -1826,11 +1827,12 @@ FREE_MODES=[('MOVE','이동',''),('INFLATE','볼륨','표면 법선 방향으로
             ('SCALE','축별 크기',''),('TWIST','비틀기','')]
 FREE_AXES=[(k,k,'') for k in 'XYZ']
 FREE_DRAG=False
+FREE_GUIDE_DRAWS=0
 
 
 def free_stack(b,c,start,strict=False):
     layers=c['d'].get('free_layers',[])
-    if not layers:return start
+    if not layers or c['d'].get('free_hidden'):return start
     freeform.validate(layers,len(start))
     graph=weight_graph(c,True)
     result=start
@@ -1861,7 +1863,7 @@ def free_replace(ctx,b,layers):
     try:
         # Layer-only changes leave the mesh, weights and handle bindings intact.
         c=get_cache(b)
-        updated=dict(previous,free_layers=layers)
+        updated=dict(previous,free_layers=layers,free_hidden=False)
         b[META]=json.dumps(updated,ensure_ascii=False,separators=(',',':'),allow_nan=False)
         c['d']=updated
         c['last']=None
@@ -1877,6 +1879,20 @@ def make_record(s,seeds):
     return dict(mode=s.free_mode,axis=s.free_axis,label=s.free_label.strip() or dict((a,b) for a,b,_ in FREE_MODES)[s.free_mode],
                 seeds=list(map(int,seeds)),radius=float(s.free_radius),hard=float(s.free_hard),mirror=s.free_mirror,
                 gain=1.,move=[0.,0.,0.],scale=[0.,0.,0.],push=0.,angle=0.,on=True)
+
+
+class CK_OT_free_compare(SafeOp,Operator):
+    bl_idname='ck.free_compare';bl_label='자유 변형 전후 비교';bl_options={'UNDO'}
+    def run(self,ctx):
+        b=require_body(ctx);previous=meta(b)
+        require_no_mixed_shapes(b)
+        try:
+            put(b,dict(previous,free_hidden=not previous.get('free_hidden',False)))
+            if evaluate(b,ctx,True,False) is None:raise ValueError('Object Mode에서 실행하세요.')
+        except Exception:
+            put(b,previous)
+            evaluate(b,ctx,True,False)
+            raise
 
 
 class CK_OT_free_key(SafeOp,Operator):
@@ -1967,6 +1983,7 @@ class CK_OT_free_drag(Operator):
             if b.mode!='OBJECT' or s.wizard_index>=0 or s.edit_owner or PAINT or not b.visible_get():
                 raise ValueError('마스터를 표시하고 등록 및 편집을 마치세요.')
             require_no_mixed_shapes(b)
+            if meta(b).get('free_hidden'):raise ValueError('전후 비교를 먼저 종료하세요.')
             self.region=next(r for r in ctx.area.regions if r.type=='WINDOW')
             self.rv=ctx.space_data.region_3d
             self.x=evaluate(b,ctx,True,False).copy()
@@ -1979,15 +1996,63 @@ class CK_OT_free_drag(Operator):
             self.normals=None
             self.area=ctx.area
             self.area.header_text_set('모델 표면을 누르고 드래그  |  휠 반경  ·  Shift 미세  ·  X/Y/Z 축  ·  Esc 취소')
+            self.guides=None
+            self.guide_radius=None
+            self.overlay=bpy.types.SpaceView3D.draw_handler_add(self.outline,(),'WINDOW','POST_VIEW')
             ctx.window.cursor_modal_set('CROSSHAIR')
             ctx.window_manager.modal_handler_add(self)
             FREE_DRAG=True
             return {'RUNNING_MODAL'}
         except Exception as e:
             self.report({'ERROR'},str(e));return {'CANCELLED'}
+    def outline(self):
+        """Draw isolines of the actual connected weights on the preview surface."""
+        global FREE_GUIDE_DRAWS
+        if bpy.context.area!=self.area or self.guides is None:return
+        import gpu
+        from gpu_extras.batch import batch_for_shader
+        shader=gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+        gpu.state.depth_test_set('LESS_EQUAL')
+        gpu.state.blend_set('ALPHA')
+        try:
+            shader.bind()
+            shader.uniform_float('viewportSize',(self.region.width,self.region.height))
+            shader.uniform_float('lineWidth',2.)
+            for ids,factor,color in self.guides:
+                coords=self.view_points[ids]
+                pts=coords[:,0]+(coords[:,1]-coords[:,0])*factor[:,None]
+                with gpu.matrix.push_pop():
+                    gpu.matrix.multiply_matrix(self.body.matrix_world)
+                    batch=batch_for_shader(shader,'LINES',{'pos':pts.astype('f')})
+                    shader.uniform_float('color',color)
+                    batch.draw(shader)
+                    FREE_GUIDE_DRAWS+=1
+        finally:
+            gpu.state.depth_test_set('NONE')
+            gpu.state.blend_set('NONE')
+    def build_guides(self,parts):
+        # Marching triangles. A triangle that crosses the threshold always
+        # has two crossing edges, including a threshold vertex.
+        weight=np.zeros(len(self.x))
+        for ids,w,_,_ in parts:weight[ids]=np.maximum(weight[ids],w)
+        weight*=1-self.cache['protect']
+        tri=np.asarray(self.cache['triangles'],int)
+        t=tri[weight[tri].max(1)>0]
+        guides=[]
+        for level,color in ((.04,(0.,1.,.8,.95)),(.75,(1.,.65,.1,.95))):
+            pairs=np.stack((t,np.roll(t,1,axis=1)),axis=2)
+            crossed=pairs[(weight[pairs[:,:,0]]>level)!=(weight[pairs[:,:,1]]>level)]
+            if not len(crossed):continue
+            v=weight[crossed]
+            guides.append((crossed,(level-v[:,0])/(v[:,1]-v[:,0]),color))
+        self.guides=guides
+        self.guide_radius=self.rec['radius']
     def finish(self,ctx):
         global FREE_DRAG
         FREE_DRAG=False
+        if self.overlay is not None:
+            bpy.types.SpaceView3D.draw_handler_remove(self.overlay,'WINDOW')
+            self.overlay=None
         ctx.window.cursor_modal_restore()
         self.area.header_text_set(None)
         self.area.tag_redraw()
@@ -2021,6 +2086,9 @@ class CK_OT_free_drag(Operator):
                 seed=int(tri[np.argmin(np.linalg.norm(self.x[tri]-np.array(hit),axis=1))])
                 self.anchor=b.matrix_world@hit
                 self.mouse=mouse;r['seeds']=[seed]
+                self.view_points=self.x
+                self.build_guides(freeform.weight_field(c,r,self.graph,lambda:mirror_mapping(b,c,c['d'])))
+                self.area.tag_redraw()
                 if r['mode']=='INFLATE':self.normals=freeform.vertex_normals(self.x,c['triangles'])
                 return {'RUNNING_MODAL'}
             if event.type not in {'MOUSEMOVE','LEFTMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','X','Y','Z'}:return {'RUNNING_MODAL'}
@@ -2043,6 +2111,8 @@ class CK_OT_free_drag(Operator):
                 ctx.scene.ck.free_radius=r['radius']
                 self.finish(ctx)
                 return {'FINISHED'}
+            self.view_points=y
+            if self.guide_radius!=r['radius']:self.build_guides(parts)
             self.preview(y)
             self.area.header_text_set(f"반경 {r['radius']:.3f}%  |  {self.axis or '자유'}  |  휠 반경 · Shift 미세 · 놓으면 검사 · Esc 취소")
             self.area.tag_redraw()
@@ -2054,6 +2124,12 @@ class CK_OT_free_drag(Operator):
 def draw_free(l,s,b,d):
     box=l.box()
     box.label(text='자유 변형 · 표면 직접 편집',icon='MOD_SMOOTH')
+    if d.get('free_layers'):
+        hidden=d.get('free_hidden',False)
+        box.operator('ck.free_compare',text='변형 결과로 돌아가기' if hidden else '전체 레이어 적용 전 보기',icon='HIDE_ON' if hidden else 'HIDE_OFF')
+        if hidden:
+            box.label(text='비교 중 · 결과로 돌아온 뒤 편집하세요.')
+            return
     box.prop(s,'free_mode',expand=True)
     if s.free_mode=='TWIST':box.prop(s,'free_axis',expand=True)
     box.prop(s,'free_radius');box.prop(s,'free_hard',slider=True);box.prop(s,'free_mirror')
@@ -2072,13 +2148,19 @@ def draw_free(l,s,b,d):
             op=row.operator('ck.free_layer',text=r['label'] if act=='EDIT' else '',icon=icon)
             op.action=act;op.index=i
     box.operator('ck.bake',text='독립 메시 생성',icon='MESH_DATA')
+    if not d['controls']:
+        row=box.row(align=True)
+        row.operator('ck.save_preset',text='프리셋 저장')
+        row.operator('ck.reset',text='전체 초기화').all=True
 
 
 class CK_OT_bake(SafeOp,Operator):
     bl_idname='ck.bake'; bl_label='독립 캐릭터 메시 복제 확정'; bl_options={'REGISTER','UNDO'}
     keep_keys:BoolProperty(name='기존 표정키 근사 유지',default=True)
     def run(self,ctx):
-        b=require_body(ctx); require_no_mixed_shapes(b); result=evaluate(b,ctx,True,False)
+        b=require_body(ctx); require_no_mixed_shapes(b)
+        if meta(b).get('free_layers') and meta(b).get('free_hidden'):raise ValueError('전후 비교를 종료하고 확정하세요.')
+        result=evaluate(b,ctx,True,False)
         if result is None:raise ValueError('Object Mode에서 확정하세요.')
         c=get_cache(b); d=c['d']; delta=result-c['base']
         coll=bpy.data.collections.new('Character_'+core.safe_name(ctx.scene.ck.kit_name)); ctx.scene.collection.children.link(coll)
@@ -2385,7 +2467,9 @@ class CK_OT_fit_curve(SafeOp,Operator):
 class CK_OT_shape_reference(SafeOp,Operator):
     bl_idname='ck.shape_reference'; bl_label='현재 중립/표정 기준 스냅샷 저장'; bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
-        b=require_body(ctx); require_no_mixed_shapes(b); result=evaluate(b,ctx,True,False)
+        b=require_body(ctx); require_no_mixed_shapes(b)
+        if meta(b).get('free_layers') and meta(b).get('free_hidden'):raise ValueError('전후 비교를 종료하고 확정하세요.')
+        result=evaluate(b,ctx,True,False)
         if result is None: raise ValueError('Object Mode에서 실행하세요.')
         key=b.data.shape_keys.key_blocks.get(REF_KEY) or b.shape_key_add(name=REF_KEY,from_mix=False)
         key.relative_key=b.data.shape_keys.reference_key; key.data.foreach_set('co',np.asarray(result,np.float32).ravel()); key.value=0; key.mute=True; b.data.update()
@@ -4027,7 +4111,7 @@ class CK_PT_main(Panel):
         else:draw_library(l,s)
         status_box(l,s)
 
-CLASSES=(CK_Preferences,CK_Settings,CK_OT_free_key,CK_OT_free_layer,CK_OT_free_drag,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_free_compare,CK_OT_free_key,CK_OT_free_layer,CK_OT_free_drag,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
 
 def draw_centerline():
     global CENTER_DRAW_COUNT,CENTER_DRAW_ERROR,CENTER_SHADER,CENTER_BATCH,CENTER_BATCH_KEY

@@ -56,7 +56,7 @@ jobs:
       - name: Existing interactive features
         working-directory: character-kit
         run: |
-          for name in smoke auto_detail_smoke adaptive_engine_smoke quick_shape_smoke; do
+          for name in smoke auto_detail_smoke adaptive_engine_smoke quick_shape_smoke face_smoke weight_seam_smoke detail_link_smoke clean_copy_keys_smoke smoothing_smoke; do
             "$RUNNER_TEMP/blender/blender" -b --factory-startup --python-exit-code 1 -P "character_kit/tests/blender_$name.py"
           done
       - uses: actions/upload-artifact@v4

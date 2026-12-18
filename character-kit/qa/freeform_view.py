@@ -47,8 +47,9 @@ def run():
         else:
             event('LEFTMOUSE','RELEASE',12,7);yield .4
             assert not a.FREE_DRAG and len(a.meta(b)['free_layers'])==1 and np.max(abs(coords()-x))>1e-5
-    (out/'viewport.json').write_text(json.dumps(dict(cancel=True,commit=True,peak=float(delta))))
-    print('FREEFORM VIEW PASS',flush=True)
+    assert a.FREE_GUIDE_DRAWS>0
+    (out/'viewport.json').write_text(json.dumps(dict(cancel=True,commit=True,peak=float(delta),guide_draws=a.FREE_GUIDE_DRAWS)))
+    print('FREEFORM VIEW PASS',a.FREE_GUIDE_DRAWS,flush=True)
 steps=run()
 def tick():
     try:return next(steps)

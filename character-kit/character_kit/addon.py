@@ -17,7 +17,7 @@ from . import core, precision, eye, face, volume, wizard, surface_smooth, landma
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
 FOLLOW_ROT='ck_detail_follow_rotation'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.12.1'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.12.2'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -846,6 +846,10 @@ def wizard_visibility_update(self,ctx):
     except (RuntimeError,ValueError,ReferenceError,AttributeError) as exc:print('[Character Kit] Wizard visibility:',exc)
 
 class CK_Settings(PropertyGroup):
+    free_guides:BoolProperty(name='영향선',default=True)
+    ui_free_more:BoolProperty(default=False)
+    free_filter:StringProperty(name='이름 검색',options={'SKIP_SAVE'},update=lambda self,ctx:setattr(self,'free_page',0))
+    free_page:IntProperty(default=0,min=0,options={'SKIP_SAVE'})
     free_mode:EnumProperty(name='변형 방식',items=[('MOVE','이동',''),('INFLATE','볼륨',''),('SCALE','크기',''),('TWIST','비틀기','')])
     free_axis:EnumProperty(name='회전축',items=[(x,x,'') for x in 'XYZ'],default='Z')
     free_radius:FloatProperty(name='반경 (% 대각선)',min=.01,max=100,default=4,precision=3)
@@ -1922,10 +1926,12 @@ class CK_OT_character_design(SafeOp,Operator):
     def draw(self,ctx):
         l=self.layout;l.prop(self,'style')
         if self.style=='CUSTOM':
-            for k in profile.FIELDS[:-2]:l.prop(self,k,slider=True)
+            for title,fields in [('눈',profile.FIELDS[:3]),('코 · 입 · 턱',profile.FIELDS[3:-2])]:
+                section=l.box();section.label(text=title)
+                for k in fields:section.prop(self,k,slider=True)
         else:l.label(text='적용 후 다시 열면 세부 수치를 조절할 수 있습니다.')
-        l.separator()
-        l.prop(self,'upper',slider=True);l.prop(self,'lower',slider=True)
+        arm=l.box();arm.label(text='팔 길이')
+        arm.prop(self,'upper',slider=True);arm.prop(self,'lower',slider=True)
         l.label(text='기존 디자인 레이어를 교체합니다. 손은 함께 이동합니다.')
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b)
@@ -1977,6 +1983,7 @@ class CK_OT_free_layer(SafeOp,Operator):
     angle:FloatProperty(name='각도',subtype='ANGLE',min=-3.142,max=3.142)
     is_key:BoolProperty(default=False,options={'HIDDEN'})
     def invoke(self,ctx,event):
+        if self.action=='REMOVE':return ctx.window_manager.invoke_confirm(self,event)
         if self.action not in ('ADD','EDIT'):return self.execute(ctx)
         b=require_body(ctx)
         rec=meta(b)['free_layers'][self.index] if self.action=='EDIT' else make_record(ctx.scene.ck,[])
@@ -2041,7 +2048,7 @@ class CK_OT_free_drag(Operator):
             self.area.header_text_set('모델 표면을 누르고 드래그  |  휠 반경  ·  Shift 미세  ·  X/Y/Z 축  ·  Esc 취소')
             self.guides=None
             self.guide_radius=None
-            self.overlay=bpy.types.SpaceView3D.draw_handler_add(self.outline,(),'WINDOW','POST_VIEW')
+            self.overlay=bpy.types.SpaceView3D.draw_handler_add(self.outline,(),'WINDOW','POST_VIEW') if s.free_guides else None
             ctx.window.cursor_modal_set('CROSSHAIR')
             ctx.window_manager.modal_handler_add(self)
             FREE_DRAG=True
@@ -2076,6 +2083,7 @@ class CK_OT_free_drag(Operator):
     def build_guides(self,parts):
         # Marching triangles. A triangle that crosses the threshold always
         # has two crossing edges, including a threshold vertex.
+        if self.overlay is None:return
         weight=np.zeros(len(self.x))
         for ids,w,_,_ in parts:weight[ids]=np.maximum(weight[ids],w)
         weight*=1-self.cache['protect']
@@ -2152,6 +2160,8 @@ class CK_OT_free_drag(Operator):
                     self.finish(ctx);return {'CANCELLED'}
                 free_replace(ctx,b,meta(b).get('free_layers',[])+[r])
                 ctx.scene.ck.free_radius=r['radius']
+                ctx.scene.ck.free_filter=''
+                ctx.scene.ck.free_page=0
                 self.finish(ctx)
                 return {'FINISHED'}
             self.view_points=y
@@ -2165,43 +2175,82 @@ class CK_OT_free_drag(Operator):
 
 
 def draw_free(l,s,b,d):
-    box=l.box()
-    box.label(text='자유 변형 · 표면 직접 편집',icon='MOD_SMOOTH')
-    if d.get('free_layers'):
-        hidden=d.get('free_hidden',False)
-        box.operator('ck.free_compare',text='변형 결과로 돌아가기' if hidden else '전체 레이어 적용 전 보기',icon='HIDE_ON' if hidden else 'HIDE_OFF')
-        if hidden:
-            box.label(text='비교 중 · 결과로 돌아온 뒤 편집하세요.')
-            return
-    if d.get('basis_hash')==profile.HASH:
-        box.operator('ck.character_design',icon='MOD_ARMATURE')
-    box.prop(s,'free_mode',expand=True)
-    if s.free_mode=='TWIST':box.prop(s,'free_axis',expand=True)
-    box.prop(s,'free_radius');box.prop(s,'free_hard',slider=True);box.prop(s,'free_mirror')
-    box.prop(s,'free_label')
-    box.operator('ck.free_drag',icon='ORIENTATION_VIEW')
-    box.label(text='이동은 화면 방향 · 나머지는 좌우 드래그')
-    box.label(text='휠 반경 · Shift 미세 · X/Y/Z 축 · Esc 취소')
-    box.operator('ck.free_layer',text='선택 정점으로 수치 조절',icon='ADD').action='ADD'
-    if active_shapes(b):box.operator('ck.free_key',icon='SHAPEKEY_DATA')
     layers=d.get('free_layers',[])
-    if not layers:return
-    box.label(text=f'변형 레이어 {len(layers)}개 · 위에서 아래로 적용')
-    for i,r in enumerate(layers):
-        row=box.row(align=True)
+    hidden=bool(layers and d.get('free_hidden'))
+    if hidden:
+        box=l.box()
+        box.label(text='변형 전 비교 중',icon='HIDE_ON')
+        box.operator('ck.free_compare',text='편집으로 돌아가기',icon='LOOP_BACK')
+        return
+    if d.get('basis_hash')==profile.HASH:
+        row=l.row();row.scale_y=1.25
+        row.operator('ck.character_design',text='얼굴 프리셋 · 팔 길이',icon='MOD_ARMATURE')
+    box=l.box()
+    box.label(text='표면 조절',icon='MOD_SMOOTH')
+    row=box.row(align=True)
+    row.prop(s,'free_mode',expand=True)
+    if s.free_mode=='TWIST':box.prop(s,'free_axis',expand=True)
+    box.prop(s,'free_radius',text='반경 (%)')
+    row=box.row(align=True)
+    row.prop(s,'free_mirror',toggle=True,icon='MOD_MIRROR')
+    row.prop(s,'free_guides',toggle=True,icon='OVERLAY')
+    row=box.row();row.scale_y=1.35
+    row.operator('ck.free_drag',text={'MOVE':'잡아 이동','INFLATE':'밀기 · 당기기','SCALE':'크기 조절','TWIST':'비틀기'}[s.free_mode],icon='ORIENTATION_VIEW')
+    box.label(text='휠 반경 · Shift 미세 · Esc 취소')
+    advanced=fold(box,s,'ui_free_more','정밀 설정 · 수치 입력')
+    if advanced:
+        advanced.prop(s,'free_hard',slider=True)
+        advanced.prop(s,'free_label')
+        advanced.operator('ck.free_layer',text='선택 정점으로 수치 조절',icon='ADD').action='ADD'
+        advanced.label(text='이동 외 도구는 좌우로 드래그')
+        advanced.label(text='X/Y/Z 축 고정 · 같은 키로 해제')
+    if active_shapes(b):box.operator('ck.free_key',icon='SHAPEKEY_DATA')
+    if not layers:
+        box.operator('ck.load_preset',text='프리셋 불러오기',icon='FILE_FOLDER')
+        return
+    stack=l.box()
+    row=stack.row(align=True)
+    row.label(text=f"레이어 {sum(r['on'] for r in layers)} / {len(layers)}")
+    row.operator('ck.free_compare',text='변형 전 보기',icon='HIDE_OFF')
+    if len(layers)>5 or s.free_filter:
+        stack.prop(s,'free_filter',text='',icon='VIEWZOOM')
+    kw=s.free_filter.strip().casefold()
+    entries=[(i,r) for i,r in enumerate(layers) if kw in r['label'].casefold()]
+    pages=max(1,(len(entries)+7)//8)
+    page=pages if s.free_page==0 else min(pages,s.free_page)
+    if pages>1:
+        row=stack.row(align=True)
+        row.operator('ck.layer_page',text='',icon='TRIA_LEFT').page=max(1,page-1)
+        row.label(text=f'{page} / {pages}')
+        row.operator('ck.layer_page',text='',icon='TRIA_RIGHT').page=0 if page+1>=pages else page+1
+    if not entries:stack.label(text='일치하는 레이어가 없습니다.')
+    for i,r in entries[8*(page-1):8*page]:
+        row=stack.row(align=True)
+        def button(action,icon,text='',enabled=True):
+            cell=row.row(align=True);cell.enabled=enabled
+            op=cell.operator('ck.free_layer',text=text,icon=icon)
+            op.action=action;op.index=i
+        button('TOGGLE','HIDE_OFF' if r['on'] else 'HIDE_ON')
         if r['mode']=='PROFILE':
             row.operator('ck.character_design',text=r['label'])
-            for action,icon in [('TOGGLE','HIDE_OFF' if r['on'] else 'HIDE_ON'),('REMOVE','X')]:
-                op=row.operator('ck.free_layer',text='',icon=icon);op.action=action;op.index=i
-            continue
-        for act,icon in [('TOGGLE','HIDE_OFF' if r['on'] else 'HIDE_ON'),('EDIT','PREFERENCES'),('UP','TRIA_UP'),('DOWN','TRIA_DOWN'),('REMOVE','X')]:
-            op=row.operator('ck.free_layer',text=r['label'] if act=='EDIT' else '',icon=icon)
-            op.action=act;op.index=i
-    box.operator('ck.bake',text='독립 메시 생성',icon='MESH_DATA')
-    if not d['controls']:
-        row=box.row(align=True)
-        row.operator('ck.save_preset',text='프리셋 저장')
-        row.operator('ck.reset',text='전체 초기화').all=True
+        else:
+            button('EDIT','PREFERENCES',f"{r['label']}  {r['gain']:.0%}")
+            button('UP','TRIA_UP',enabled=i>0)
+            button('DOWN','TRIA_DOWN',enabled=i<len(layers)-1)
+        button('REMOVE','X')
+    row=stack.row(align=True)
+    row.operator('ck.save_preset',text='프리셋 저장',icon='FILE_TICK')
+    row.operator('ck.load_preset',text='불러오기',icon='FILE_FOLDER')
+    stack.operator('ck.bake',text='독립 메시 생성',icon='MESH_DATA')
+    if not d['controls']:stack.operator('ck.reset',text='전체 초기화').all=True
+
+
+class CK_OT_layer_page(Operator):
+    bl_idname='ck.layer_page';bl_label='레이어 페이지 이동'
+    page:IntProperty(min=0)
+    def execute(self,ctx):
+        ctx.scene.ck.free_page=self.page
+        return {'FINISHED'}
 
 
 class CK_OT_bake(SafeOp,Operator):
@@ -4029,6 +4078,7 @@ def draw_setup(l,s,b,d):
 
 def draw_morph(l,s,b,d,ctx):
     draw_free(l,s,b,d)
+    if d.get('free_layers') and d.get('free_hidden'):return
     if not d['controls']:
         l.label(text='기준점 도구는 등록 탭에서 추가할 수 있습니다.',icon='INFO');return
     draw_auto_detail(l,s,b,d)
@@ -4161,7 +4211,7 @@ class CK_PT_main(Panel):
         else:draw_library(l,s)
         status_box(l,s)
 
-CLASSES=(CK_Preferences,CK_Settings,CK_OT_character_design,CK_OT_free_compare,CK_OT_free_key,CK_OT_free_layer,CK_OT_free_drag,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_layer_page,CK_OT_character_design,CK_OT_free_compare,CK_OT_free_key,CK_OT_free_layer,CK_OT_free_drag,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
 
 def draw_centerline():
     global CENTER_DRAW_COUNT,CENTER_DRAW_ERROR,CENTER_SHADER,CENTER_BATCH,CENTER_BATCH_KEY

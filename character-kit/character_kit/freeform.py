@@ -41,7 +41,7 @@ def weight_field(c,rec,graph,mirror):
     w=core.geodesic_weights(graph,seeds,radius,rec['hard'],c['protect']<1.-1e-8)
     if not np.any(w):raise ValueError('보호 영역 바깥의 정점을 선택하세요.')
     ids=np.flatnonzero(w)
-    parts=[(ids,w[ids],np.asarray(seeds,int),False)]
+    parts=BrushField([(ids,w[ids],np.asarray(seeds,int),False)])
     if rec['mirror']:
         m=mirror()
         c['free_pairs']=m
@@ -55,9 +55,42 @@ def weight_field(c,rec,graph,mirror):
             mw[orphan]=alt[orphan]
         ids=np.flatnonzero(mw)
         parts.append((ids,mw[ids],other,True))
+    parts.subset=compact_field(c,parts,rec['mirror'])
     if len(cache)>=48:cache.pop(next(iter(cache)))
     cache[key]=parts
     return parts
+
+class BrushField(list):
+    subset=None
+
+
+def compact_field(c,parts,mirror):
+    """Precompute a local index map once per cached surface footprint."""
+    n=len(c['protect'])
+    if sum(len(row[0]) for row in parts)>n*.45:return None
+    live=np.zeros(n,bool)
+    for ids,_,seeds,_ in parts:
+        live[ids]=True
+        live[seeds]=True
+    if mirror:
+        m=c['free_pairs']
+        live[m[live & (m>=0)]]=True
+    groups=[]
+    for batch in c['seam_batches']:
+        group=batch[live[batch].any(axis=1)]
+        if group.size:
+            groups.append(group)
+            live[group]=True
+    idx=np.flatnonzero(live)
+    if len(idx)>n*.5:return None
+    lookup=np.full(n,-1,dtype=np.intp)
+    lookup[idx]=np.arange(len(idx))
+    local=dict(seam_batches=[lookup[b] for b in groups])
+    if mirror:
+        other=m[idx]
+        local['free_pairs']=np.where(other>=0,lookup[other],-1)
+    return idx,local,[(lookup[i],w,lookup[j],flag) for i,w,j,flag in parts]
+
 
 def vertex_normals(x,tri):
     p=x[np.asarray(tri,int)]
@@ -69,12 +102,22 @@ def vertex_normals(x,tri):
 def edit(c,x,r,parts,normals=None):
     # Use normalized overlap to avoid doubling a drag near the midsagittal plane.
     if r['mode']=='INFLATE' and normals is None:normals=vertex_normals(x,c['triangles'])
+    plan=getattr(parts,'subset',None)
+    if plan is None:return _edit(c,x,r,parts,normals)
+    ids,local,mini=plan
+    local['protect']=c['protect'][ids]
+    y=x.copy()
+    y[ids]=_edit(local,x[ids],r,mini,normals[ids] if normals is not None and r['mode']=='INFLATE' else None)
+    return y
+
+
+def _edit(c,x,r,parts,normals):
     delta=np.zeros_like(x)
     total=np.zeros(len(x));peak=np.zeros(len(x))
     for ids,w,seeds,flipped in parts:
         reflect=np.array([-1.,1.,1.]) if flipped else np.ones(3)
-        center=x[seeds].mean(0)
-        local=(x[ids]-center)*reflect
+        if r['mode'] in ('SCALE','TWIST'):
+            local=(x[ids]-x[seeds].mean(0))*reflect
         if r['mode']=='MOVE':
             motion=np.asarray(r['move'])*reflect
         elif r['mode']=='INFLATE':

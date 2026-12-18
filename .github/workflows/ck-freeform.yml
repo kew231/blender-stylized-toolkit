@@ -49,7 +49,7 @@ jobs:
           timeout 90s xvfb-run -a -s "-screen 0 1440x900x24" "$RUNNER_TEMP/blender/blender" --factory-startup --disable-autoexec --enable-event-simulate --python-exit-code 1 -P qa/freeform_view.py
           test -f results/freeform/viewport.json
       - name: Character and dense mesh cases
-        if: always() && hashFiles('character-kit/Character_Kit_0.12.1_Freeform.zip') != ''
+        if: always() && hashFiles('character-kit/Character_Kit_0.12.2_Freeform.zip') != ''
         working-directory: character-kit
         run: |
           "$RUNNER_TEMP/blender/blender" -b --factory-startup --disable-autoexec --python-exit-code 1 -P qa/freeform_body.py

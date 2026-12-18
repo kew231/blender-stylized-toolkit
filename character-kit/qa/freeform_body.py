@@ -3,7 +3,7 @@ import sys,time,json
 from pathlib import Path
 import bpy,numpy as np
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'qa'),str(root/'Character_Kit_0.12.1_Freeform.zip')]
+sys.path[:0]=[str(root/'qa'),str(root/'Character_Kit_0.12.2_Freeform.zip')]
 from model import build
 import character_kit as ck
 from character_kit import addon as a

@@ -435,11 +435,84 @@ def choose(baseline,candidate,active,joint_guard=True):
     if b['normalized_roughness']<a['normalized_roughness']*.995:return candidate
     return baseline
 
+def paired_displacement(a,seed,target,plan,edges,fixed,seams,indices=None):
+    """Average only optimization drift on demonstrably mirrored geometry.
+
+    No rest coordinates are symmetrized. Ambiguous matches, non-mirrored
+    rest edges, asymmetric requests, split seams and protection opt out.
+    """
+    if any(len(batch) for batch in seams) or np.any(fixed):return None
+    try:
+        from mathutils.kdtree import KDTree
+    except ImportError:return None
+    reflected=a.copy();reflected[:,0]=2*plan['plane']-a[:,0]
+    tree=KDTree(len(a))
+    for i,point in enumerate(a):tree.insert(point,i)
+    tree.balance();eps=plan['h']*1.e-6;opp=[]
+    for point in reflected:
+        hits=tree.find_range(point,eps)
+        if len(hits)!=1:return None
+        opp.append(hits[0][1])
+    opp=np.asarray(opp,dtype=np.int64)
+    if not np.array_equal(opp[opp],np.arange(len(a))):return None
+    def edge_ids(e):
+        return np.sort(np.minimum(e[:,0],e[:,1]).astype(np.int64)*len(a)+np.maximum(e[:,0],e[:,1]))
+    if not np.array_equal(edge_ids(edges),edge_ids(opp[edges])):return None
+    sign=np.array([-1.,1.,1.]);request=target-a
+    if np.max(np.linalg.norm(request-request[opp]*sign,axis=1))>eps:return None
+    delta=seed-a;err=delta[opp]*sign-delta
+    mag=np.linalg.norm(err,axis=1).max()
+    if not 2*eps<mag<.002*plan['h']:return None
+    y=seed+.5*err
+    stationary=np.all(delta==0,axis=1)
+    y[stationary]=seed[stationary]
+    if indices is not None:indices.append(opp)
+    return y
+
+
+def paired_elbow_step(a,x,opp,poses,front,h,mobile):
+    """Share the compactness gradient across mirrored elbow patches.
+    The proposal is bounded in rest-height units and independently audited.
+    """
+    if not front:return x
+    red=large_body_redistribute
+    u=x.copy();angle=120*np.sign(front);half=.5*np.deg2rad(angle)
+    for _ in range(3):
+        grad=np.zeros_like(a)
+        for name,spec in poses.items():
+            if not name.startswith('elbow'):continue
+            ids,tri,w,_,_,_,axis=spec
+            neutral,ng=red.log_grad(u[ids][tri])
+            bent,cg=red.log_grad(large_body_v2.pose(u,a,spec,angle)[0])
+            loss=neutral[:,1]-bent[:,1]
+            threshold=np.percentile(loss,95)
+            if threshold<=0:continue
+            use=np.abs(loss-threshold)<.045
+            theta=2*np.arctan2(w*np.sin(half),1-w+w*np.cos(half))
+            g=(ng-red.rotate_back(cg,axis,theta[tri]))[:,:,:,1]
+            np.add.at(grad,ids[tri[use]].ravel(),g[use].reshape(-1,3))
+        grad+=grad[opp]*np.array([-1.,1.,1.])
+        scale=np.minimum(.0000335*h/np.maximum(np.linalg.norm(grad,axis=1),1e-12),1.56e-7*h*h)
+        u-=grad*(scale*mobile)[:,None]
+    return u
+
+
 def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_query=None,front=0,allow_clearance_pose=True):
     a=np.asarray(base,float);values=np.asarray(values,float);fixed=np.asarray(protect)>1e-8
     active=np.abs(values)>1e-8
     if not active.any():raise ValueError('neutral request')
     old,new=plans;full_query=full_query or query
+    # Only the shape solver needs a proximal taper. Keep the reference,
+    # rig masks and the original plan used for pose keys unchanged.
+    if (active[3] or active[6]) and not large_body_field.large_body_profiles.soft_mass_request(values):
+        spread=max(0.,values[3]-values[6])
+        width=.020+.004*large_body_field.quintic((spread-.12)/.18)
+        new=dict(new,legs=[])
+        for p,j,end,mask in plans[1]['legs']:
+            lateral=np.abs(a[:,0]-new['plane'])/new['h']
+            proximal=modern.structure.smooth(((a[:,2]-p[2])/new['h']+.08)/.04)
+            center=modern.structure.smooth(lateral/width)
+            new['legs'].append((p,j,end,mask*(1.-proximal*(1.-center))))
     z=a[:,2];h=old['h'];transition=(z>old['k'][2]-.09*h)&(z<old['levels'][1]+.015*h)
     for sh,el,wr,mask in old['arms']:
         transition|=(mask>.05)&((np.linalg.norm(a-el,axis=1)<h*.085)|(np.linalg.norm(a-sh,axis=1)<h*.09))
@@ -701,6 +774,36 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                                           'chosen':best is not old_best,
                                           'metrics':None if candidate is None else candidate[1]})
         if np.array_equal(f2,f):break
+    if not active[:7].any() and not active[11:].any() and values[7:11].min()<=-.25:
+        donor=large_body_field.short_chain(a,new,values,protect,seams)
+        for polished in (False,True):
+            label='short_chain_polished' if polished else 'short_chain'
+            proposal=attempt(donor,full,label,polish=polished)
+            old_best=best
+            best=choose_structural(best,proposal,active)
+            structural_trials.append(dict(method=label,chosen=best is not old_best,passed=proposal is not None,
+                                         metrics=None if proposal is None else proposal[1]))
+        if values[9]<=-.25 and best[1]['method'].startswith('short_chain'):
+            # Preserve the r3 winner unless both the localized junction and
+            # overall displacement improve at unchanged active strength.
+            donor=large_body_field.short_chain(a,new,values,protect,seams,pelvic_join=True)
+            label='short_pelvic_join'
+            proposal=attempt(donor,full,label,polish=True)
+            old_best=best
+            if proposal is not None:
+                zone=(a[:,2]>new['k'][2]-.11*h)&(a[:,2]<new['k'][2]+.04*h)
+                def residuals(coords):
+                    delta=coords-a
+                    return np.linalg.norm(delta-surface_smooth.average(delta,graph),axis=1)
+                if zone.sum()>=16:
+                    left,right=residuals(best[0]),residuals(proposal[0])
+                    if (np.percentile(right[zone],95)<np.percentile(left[zone],95)
+                            and right[zone].max()<=left[zone].max()
+                            and np.percentile(right,95)<=np.percentile(left,95)
+                            and proposal[1]['normalized_roughness']<=best[1]['normalized_roughness']):
+                        best=choose_structural(best,proposal,active)
+            structural_trials.append(dict(method=label,chosen=best is not old_best,passed=proposal is not None,
+                                         metrics=None if proposal is None else proposal[1]))
     # Keep the complete previously verified winner. Fit continuous field
     # coefficients, not mesh coordinates independently. The generated
     # alternatives and the verified field are separate starting conditions.
@@ -906,6 +1009,61 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     break
             except (ValueError,np.linalg.LinAlgError) as ex:
                 diagnostics.append({'method':'bridge_'+prefix,'failure':str(ex)})
+    # Ordinary side expansion used to miss the junction pass entirely. Audit
+    # a lateral-only field against the same verified geometry and factors.
+    hip,leg=(values*f3)[[3,6]]
+    if hip >= .18 and hip-leg >= .12 and all('hip_'+str(i) in bridge_reference for i in range(2)):
+        seed=best[0]
+        lateral=large_body_bridge.lateral_transition(a,seed,new,hip,leg,protect,seams)
+        try:
+            bridge,_=large_body_bridge.optimize(a,seed,new,protect,seams,bridge_specs,'hip')
+        except (ValueError,np.linalg.LinAlgError):
+            bridge=seed
+        proposal=seed+.30*(bridge-seed)+.65*(lateral-seed)
+        # One local gradient step on displacement, not the source surface.
+        # Pin originally static vertices and all seam batches with a fixed member.
+        zone=np.abs(z-new['levels'][0])/h
+        w=large_body_field.quintic((.135-zone)/.055)*(1-new['arm'])
+        # Reserve extra distortion margin along the branching inner seam.
+        e,length,_,_=reference
+        stretched=np.linalg.norm(seed[e[:,0]]-seed[e[:,1]],axis=1)/length
+        # Use the same medial exclusion on both sides. Triangle diagonals
+        # are not necessarily mirrored, even on a perfectly symmetric body.
+        medial=np.abs(a[:,0]-new['plane'])/h
+        w*=large_body_field.quintic((medial-.027)/.025)
+        pins=np.unique(e[(stretched>1.86)|(stretched<.45)])
+        w[pins]=0
+        mobile=(~fixed)&np.any(seed!=a,axis=1)&(w>0)
+        d=proposal-a
+        proposal=final_solver.share_correction(seed,proposal+.72*w[:,None]*(surface_smooth.average(d,graph)-d),mobile,seams)
+        previous=large_body_bridge.metrics(seed,bridge_specs,h)
+        for amount in (1.,.75,.5,.25):
+            x=(seed+amount*(proposal-seed)).astype(np.float32).astype(float)
+            if not valid(x):continue
+            bm=large_body_bridge.metrics(x,bridge_specs,h)
+            if bm.keys()!=previous.keys():continue
+            e,l,t,ar=reference
+            def extremes(y):
+                edge=np.linalg.norm(y[e[:,0]]-y[e[:,1]],axis=1)/l
+                area=triangle_measure(y[t])[0]/ar
+                return np.array([edge.max(),-edge.min(),area.max(),-area.min()])
+            if np.any(extremes(x)>extremes(seed)+1e-6):continue
+            if any(bm[n][k]>previous[n][k]+1e-7 for n in previous for k in ('p95','worst')):continue
+            if any(bm[n]['p95']>.94*previous[n]['p95'] for n in previous if n.startswith('hip')):continue
+            mm=metrics(x,fit_target,f3,'lateral_transition')
+            if mm is None:continue
+            if mm['normalized_roughness']>best[1]['normalized_roughness']:continue
+            if mm['normalized_transition_p95']>best[1]['normalized_transition_p95']:continue
+            if choose_balanced(best,(x,mm),active,improvement=-.015) is best:continue
+            if choose_balanced(pre_fit,(x,mm),active,improvement=-.01) is pre_fit:continue
+            vm=v2_measure(x);pv=v2_measure(seed)
+            if any(vm[k].keys()!=pv[k].keys() for k in pv):continue
+            if any(vm[k][n][j]>pv[k][n][j]+.012 for k,keys in [('pose',('compression','shape')),('envelope',('peak','notch','worst'))] for n in pv[k] for j in keys):continue
+            candidate=accept(x,fit_target,f3,'lateral_transition')
+            if candidate is not None:
+                best=candidate
+                structural_trials.append(dict(method='lateral_transition',chosen=True,passed=True,coefficient_fraction=amount,bridge=bm))
+                break
     # Prioritize actual local crushing, not aggregate silhouette polish.
     # The fixed fit_target and all sampled collision checks remain in force.
     before_integrity=best
@@ -1080,13 +1238,45 @@ def solve(base,plans,values,protect,seams,reference,graph,query,triangles,full_q
                     diagnostics.append(dict(method='surface_redistribute_'+region,failure=str(ex)))
             if counts:diagnostics.append(dict(method='surface_redistribute_'+region,rejections=counts))
             if winner is not None:best=winner
+    before_pair=best
+    if large_body_field.large_body_profiles.soft_mass_request(values*f3):
+        seed,prior=best
+        indices=[]
+        paired=paired_displacement(a,seed,fit_target,new,reference[0],fixed,seams,indices)
+        if paired is not None:
+            # One bounded gradient step only on changed displacement pairs.
+            # Do not blur rest positions, stationary vertices or head detail.
+            active_pair=(np.linalg.norm(paired-seed,axis=1)>1.e-7*h)&(z<old['k'][-1])
+            delta=paired-a
+            grad=surface_smooth.average(delta,graph)-delta
+            size=np.maximum(np.linalg.norm(grad,axis=1),1e-12)
+            opp=indices[0]
+            mobile=np.any(seed!=a,axis=1)&(z<old['k'][-1])
+            mobile=mobile&mobile[opp]
+            active_pair=active_pair&active_pair[opp]&mobile
+            paired+=grad*(active_pair*np.minimum(.08,.00008*h/size))[:,None]
+            paired=paired_elbow_step(a,paired,opp,poses,front,h,mobile)
+            candidate=accept(paired,fit_target,f3,prior['method']+'_paired')
+            if candidate is not None:
+                y,mm=candidate
+                im=integrity_measure(seed);nm=integrity_measure(y)
+                pm=large_body_v2.pose_metrics(seed,a,poses);pv=large_body_v2.pose_metrics(y,a,poses)
+                keep=(mm['normalized_roughness']<=prior['normalized_roughness'] and
+                      mm['normalized_transition_p95']<=prior['normalized_transition_p95'] and
+                      np.linalg.norm(y-fit_target)<=np.linalg.norm(seed-fit_target) and
+                      pv.keys()==pm.keys() and all(pv[n][k]<=pm[n][k]+.015 for n in pm for k in ('compression','shape')) and
+                      all(nm[k].keys()==im[k].keys() for k in im) and
+                      all(nm[k][n][v]<=im[k][n][v]+.012 for k in ('sections','polar') for n in im[k] for v in ('notch99','area95')) and
+                      all(nm['strain'][n][k]<=im['strain'][n][k]+.025 for n in im['strain'] for k in im['strain'][n]))
+                if keep:best=candidate
+                structural_trials.append(dict(method='paired_displacement',passed=True,chosen=bool(keep),metrics=mm))
     x,m=best
     ok,reason=audit(x,full_query)
     if not ok:
         # A failed full-BVH check of the new candidate must not discard the
         # original winner; it can be better than the legacy reference.
         fallback=None
-        for previous in (before_redistribute,before_integrity,before_bridge,before_v2,pre_fit,previous_engine,verified_winner,baseline):
+        for previous in (before_pair,before_redistribute,before_integrity,before_bridge,before_v2,pre_fit,previous_engine,verified_winner,baseline):
             if previous is None or previous is best:continue
             if audit(previous[0],full_query)[0]:
                 fallback=previous;break

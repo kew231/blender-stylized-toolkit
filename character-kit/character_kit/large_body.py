@@ -54,6 +54,11 @@ def prepare(base,controls,plane,weights,graph):
         _,an=detail_shapes.anchor(controls,'ANKLE',plane,side)
         leg=body_chain.leg_component(a,graph,body_chain.detect(a,plane),side)
         if leg is None:raise ValueError('confirm separated leg chain')
+        # A shared centerline can have tiny signed x noise after a float32
+        # round trip. Never let it seed a unilateral hip shift or diffuse
+        # one side's leg mask into the opposite side of the crotch.
+        on_side=side*(a[:,0]-plane)>h*1.e-6
+        leg=leg&on_side
         # Exclusive anatomical ownership for compound body fields. This is
         # a local working mask, not a modification to stored artist weights.
         exclusion,_=body_chain.arm_exclusion(a,graph,body_chain.detect(a,plane),side,s,[e,w],leg)
@@ -63,7 +68,7 @@ def prepare(base,controls,plane,weights,graph):
         if band.sum()<8:raise ValueError('insufficient thigh section')
         hip=np.median(a[band],axis=0);hip[2]=z
         mask=leg.astype(float)
-        near=(a[:,2]>hip[2]-.065*h)&(a[:,2]<k[2]+.02*h)&(side*(a[:,0]-plane)>0)
+        near=(a[:,2]>hip[2]-.065*h)&(a[:,2]<k[2]+.02*h)&on_side
         for _ in range(7):
             avg=surface_smooth.average(np.repeat(mask[:,None],3,axis=1),sg)[:,0]
             mask[near]=.35*mask[near]+.65*avg[near]

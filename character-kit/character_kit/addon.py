@@ -3388,6 +3388,85 @@ class CK_OT_body_detail_shape(SafeOp,Operator):
         self.report({'INFO'},f"몸체 세밀 Shape Key 생성 / 적용 강도 {metrics['factor']:.0%}")
 
 
+def write_bend_path(b,name,y,aux):
+    """Commit new relative keys together. No changes to old keys or rig."""
+    keys=b.data.shape_keys
+    if not keys or not keys.use_relative:
+        raise ValueError('상대 Shape Key가 필요합니다.')
+    name=detail_key_name(b,name)
+    old_index=b.active_shape_key_index
+    created=[]
+    driver_added=False
+    try:
+        def create(label,coords):
+            k=b.shape_key_add(name=label,from_mix=False)
+            created.append(k)
+            k.relative_key=keys.reference_key
+            k.data.foreach_set('co',np.asarray(coords,np.float32).ravel())
+            k.value=0.
+            return k
+        main=create(name,y)
+        helper=None
+        if aux is not None:
+            helper=create('CK_BendArc_'+main.name,aux)
+            path=helper.path_from_id('value')
+            if keys.animation_data and keys.animation_data.drivers.find(path):
+                raise ValueError('기존 드라이버 경로와 겹칩니다.')
+            drv=helper.driver_add('value').driver
+            driver_added=True
+            drv.type='SCRIPTED'
+            var=drv.variables.new()
+            var.name='v'
+            var.type='SINGLE_PROP'
+            target=var.targets[0]
+            target.id_type='KEY'
+            target.id=keys
+            target.data_path=main.path_from_id('value')
+            drv.expression='4*v*(1-v)'
+        b.data.update()
+        return main,helper
+    except Exception:
+        if driver_added:helper.driver_remove('value')
+        for k in reversed(created):b.shape_key_remove(k)
+        b.active_shape_key_index=old_index
+        raise
+
+
+class CK_OT_bend_key(SafeOp,Operator):
+    bl_idname='ck.bend_key';bl_label='관절 굽힘 독립 Shape Key';bl_options={'REGISTER','UNDO'}
+    name:StringProperty(name='새 키 이름',default='Joint Bend')
+    source:StringProperty(name='체형 키 (공백: Basis)',default='')
+    region:EnumProperty(name='관절',items=[('BOTH','무릎과 팔꿈치',''),('KNEE','무릎',''),('ELBOW','팔꿈치','')])
+    allow_corrective:BoolProperty(name='중간 굽힘 자동 보정 허용',default=False,
+        description='90° 초과에서 단일 키가 검증에 실패할 때만 보조 키와 드라이버를 추가합니다. 내보내기 전에 확인하세요.')
+    angle:FloatProperty(name='굽힘 각도 °',default=90,min=1,max=120)
+    def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=430)
+    def draw(self,ctx):
+        l=self.layout;l.prop(self,'name');l.prop(self,'source');l.prop(self,'region');l.prop(self,'angle')
+        if self.angle>90:
+            l.prop(self,'allow_corrective')
+            if self.allow_corrective:l.label(text='필요 시 CK_BendArc 보조 키와 드라이버가 추가됩니다.')
+        l.label(text='체형 포함 독립 키 · 다른 키와 혼합 금지',icon='INFO')
+        l.label(text='양측 T/A자용 · 골격이나 수동 웨이트를 수정하지 않습니다.')
+    def run(self,ctx):
+        from . import bend_key
+        b=require_body(ctx);c=get_cache(b);d=c['d'];neutral_controls(b,d,c['handles'])
+        name=detail_key_name(b,self.name);a=c['base'];x=a.copy();fixed=detail_fixed(c)
+        if self.source.strip():
+            keys=b.data.shape_keys;k=keys.key_blocks.get(self.source.strip())
+            if not k or k.name.startswith('CK_') or k.relative_key!=keys.reference_key or k.vertex_group:
+                raise ValueError('Basis 기준 일반 체형 키 이름을 확인하세요.')
+            buf=np.empty(a.size,np.float32);k.data.foreach_get('co',buf);x=buf.reshape(-1,3).astype(float)
+        plan=large_body.prepare(a,d['controls'],d['plane'],c['weights'],weight_graph(c,True))
+        ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
+        y,_,aux=bend_key.solve_path(a,x,plan,self.angle,-1 if ctx.scene.ck.wizard_front=='NEG' else 1,
+                           fixed,c['seam_batches'],ref,overlap_query(c,True),self.region,self.allow_corrective)
+        main,helper=write_bend_path(b,name,y,aux)
+        if helper is not None:
+            self.report({'INFO'},f'{main.name}만 조절하세요. {helper.name}은 자동 보정용입니다.')
+            return
+        self.report({'INFO'},'독립 굽힘 키 생성 · 다른 키는 0으로 유지하세요.')
+
 class CK_OT_large_body(SafeOp,Operator):
     bl_idname='ck.large_body';bl_label='대폭 체형 변형 Shape Key';bl_options={'REGISTER','UNDO'}
     name:StringProperty(name='Shape Key 이름',default='Large Body')
@@ -3548,6 +3627,7 @@ def draw_morph(l,s,b,d,ctx):
         for action,spec in available:numeric.operator('ck.quick_shape',text=spec[-1]).action=action
         numeric.operator('ck.face_profile',icon='PRESET');numeric.operator('ck.face_silhouette',icon='SHAPEKEY_DATA');numeric.operator('ck.proportion_shape',icon='SHAPEKEY_DATA')
         numeric.operator('ck.eye_detail_shape',icon='SHAPEKEY_DATA');numeric.operator('ck.body_detail_shape',icon='SHAPEKEY_DATA');numeric.operator('ck.large_body',icon='SHAPEKEY_DATA')
+        numeric.operator('ck.bend_key',icon='SHAPEKEY_DATA')
         numeric.label(text='단면 크기는 정밀 솔버의 인체 단면 기능 권장')
     l.prop(s,'control_filter',text='작업 부위')
     if any(v.get('detail_key') for v in d['controls'].values()):l.prop(s,'detail_display',text='세밀점 표시')
@@ -3669,7 +3749,7 @@ class CK_PT_main(Panel):
         else:draw_library(l,s)
         status_box(l,s)
 
-CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
+CLASSES=(CK_Preferences,CK_Settings,CK_OT_register_model,CK_OT_pick,CK_OT_from_selection,CK_OT_select_control,CK_OT_settings,CK_OT_read_settings,CK_OT_paint,CK_OT_finish_paint,CK_OT_mirror_weights,CK_OT_auto_weights,CK_OT_parent,CK_OT_reset,CK_OT_remove_control,CK_OT_attach,CK_OT_pick_part,CK_OT_capture_offset,CK_OT_refit_eye,CK_OT_eye_clearance,CK_OT_eye_rim,CK_OT_rebind,CK_OT_mirror_part,CK_OT_replace_part,CK_OT_remove_part,CK_OT_save_kit,CK_OT_load_kit,CK_OT_save_part,CK_OT_load_part,CK_OT_save_preset,CK_OT_load_preset,CK_OT_refresh,CK_OT_validate,CK_OT_inspect_intersections,CK_OT_final_solver,CK_OT_quick_shape,CK_OT_face_profile,CK_OT_proportion_shape,CK_OT_face_silhouette,CK_OT_eye_detail_shape,CK_OT_body_detail_shape,CK_OT_large_body,CK_OT_bend_key,CK_OT_bake,CK_OT_open_library,CK_OT_clip_region,CK_OT_volume_patch,CK_OT_face_radius,CK_OT_add_socket,CK_OT_select_socket,CK_OT_socket_guide,CK_OT_socket_parent_candidate,CK_OT_reparent_socket,CK_OT_unlink_socket,CK_OT_socket_anchors,CK_OT_mirror_socket,CK_OT_link_socket,CK_OT_remove_socket,CK_OT_fit_curve,CK_OT_shape_reference,CK_OT_capture_shape,CK_OT_wizard_start,CK_OT_wizard_next,CK_OT_wizard_stop,CK_OT_wizard_resuggest,CK_OT_wizard_focus,CK_OT_wizard_delete,CK_OT_wizard_cancel,CK_OT_center_plane,CK_OT_edit_master,CK_OT_rebase_master,CK_OT_clean_copy,CK_OT_repair_arm_weights,CK_OT_repair_body_chains,CK_OT_rebuild_weights,CK_OT_refine_pivot,CK_OT_add_patch_pivot,CK_OT_adjust_pivot,CK_OT_analyze_detail,CK_OT_generate_detail,CK_OT_remove_detail,CK_OT_detail_link,CK_OT_prune_detail,CK_OT_filter_controls,CK_OT_release_cache,CK_OT_center_repair,CK_OT_smooth_settings,CK_OT_shade_smooth,CK_OT_preview_subdiv,CK_PT_main)
 
 def draw_centerline():
     global CENTER_DRAW_COUNT,CENTER_DRAW_ERROR,CENTER_SHADER,CENTER_BATCH,CENTER_BATCH_KEY

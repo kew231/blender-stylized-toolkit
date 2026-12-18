@@ -274,6 +274,50 @@ def deform(base,plan,values,protect,seams,measured=False,mass=False,chord=False,
         d+=(shift+arm_delta)*(weight/norm)[:,None]
     return final_solver.share_correction(a,a+d,np.asarray(protect)<=1e-8,seams)
 
+def short_pelvic_join(z, knots, scales, transition=.13):
+    """Replace just the pelvic scale transition with a C1 Hermite bridge.
+
+    Match both plateaus in position and strain. The pelvis still interpolates
+    the requested landmark; the calf, knee and upper chest retain their map.
+    """
+    k=np.asarray(knots,float);s=np.asarray(scales,float)
+    dz=axial_plateau(z,k,s,transition)
+    if s[1]>=.75+1e-9 or s[2]!=1.:return dz
+    q=np.array([k[2]-.32*(k[2]-k[1]),k[2],k[2]+.60*(k[3]-k[2])])
+    dst=q+axial_plateau(q,k,s,transition)
+    slopes=np.r_[1.,2*s[:-1]*s[1:]/(s[:-1]+s[1:]),1.]
+    plateau=(s-.5*transition*(slopes[:-1]+slopes[1:]))/(1.-transition)
+    sec=np.diff(dst)/np.diff(q)
+    tangents=(plateau[1],2*sec[0]*sec[1]/sec.sum(),plateau[2])
+    for i,h in enumerate(np.diff(q)):
+        ids=(z>=q[i])&(z<q[i+1]);t=(z[ids]-q[i])/h
+        u,v=tangents[i:i+2]
+        dz[ids]=dst[i]+h*(u*t+(3*sec[i]-2*u-v)*t**2+(u+v-2*sec[i])*t**3)-z[ids]
+    return dz
+
+
+def short_chain(a,plan,values,protect,seams,pelvic_join=False):
+    """Length-only donor. Separate longitudinal compression from radial masks.
+    Overlapping shoulder exclusions can have a sharp derivative even on an
+    otherwise straight arm. Reconstruct support inside the confirmed chain
+    using the proximal-to-distal axis; stop at the chest and outside the arm.
+    """
+    v=np.asarray(values,float)
+    if np.any(v[:7]) or np.any(v[11:]):raise ValueError('length-only donor')
+    z=a[:,2];k=plan['k']
+    warp=short_pelvic_join if pelvic_join else axial_plateau
+    dz=warp(z,k,[1+v[10],1+v[9],1.],transition=.13)
+    out=a.copy();out[:,2]+=dz
+    for sh,el,wr,mask in plan['arms']:
+        axis=el-sh;size=np.linalg.norm(axis);axis=axis/size
+        along=(a-sh)@axis
+        radius=np.linalg.norm(a-sh-along[:,None]*axis,axis=1)
+        inside=quintic((along/size-.015)/.28)*(1-quintic((radius/size-.21)/.14))
+        gate=np.maximum(mask,inside*quintic(mask/.18))
+        diff=arm_chord(a,sh,el,wr,v[7],v[8],0.,0.)
+        out+=gate[:,None]*diff
+    return final_solver.share_correction(a,out,np.asarray(protect)<=1e-8,seams)
+
 def compatibility_balanced(base,plan,values,protect,seams,arm_mode=0,amount=1.):
     """Evaluate balanced radial growth in the conservative clearance field.
     Generates from the rest mesh, not from a previously accepted shape.

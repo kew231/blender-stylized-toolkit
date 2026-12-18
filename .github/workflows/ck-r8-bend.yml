@@ -1,0 +1,53 @@
+name: Character Kit R8 joint regression
+on:
+  push:
+    branches: ['verify/character-kit-r8-bend53']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Privacy
+        run: python3 tools/privacy_check.py
+      - name: Download verified official Blender 5.3.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=blender-5.3.1-linux-x64.tar.xz
+          for base in https://mirror.blender.org/release/Blender5.3 https://download.blender.org/release/Blender5.3; do
+            if curl -fL --retry 1 --max-time 180 "$base/blender-5.3.1.sha256" -o checksums.txt && curl -fL --retry 1 --max-time 300 "$base/$archive" -o "$archive" && grep -F "$archive" checksums.txt | sha256sum --check --strict; then
+              mkdir -p blender
+              tar -xJf "$archive" -C blender --strip-components=1
+              blender/blender --version
+              exit 0
+            fi
+          done
+          exit 1
+      - name: Evaluate eight bodies with Blender 5.3
+        working-directory: character-kit
+        run: |
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --disable-autoexec --python-exit-code 1 -P qa/main.py -- r8 all test
+      - name: Render verified joint views
+        working-directory: character-kit
+        run: |
+          for case in short lean bulk; do
+            xvfb-run -a "$RUNNER_TEMP/blender/blender" -b --factory-startup --disable-autoexec --python-exit-code 1 -P qa/render.py -- r8 "$case" bend
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: character-kit-r8-evidence
+          path: |
+            character-kit/results/r8/*.json
+            character-kit/results/r8/images/
+          if-no-files-found: warn

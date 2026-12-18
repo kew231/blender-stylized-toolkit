@@ -115,6 +115,26 @@ def basis(a,plan,protect,seams,prefix):
         out[:,:,i]=final_solver.share_correction(np.zeros_like(a),out[:,:,i],np.asarray(protect)<=1e-8,seams)
     return out
 
+def lateral_transition(a, seed, plan, hip, leg, protect, seams):
+    """Extend a positive hip/leg scale mismatch across the greater trochanter.
+    Use a rest-space outer envelope, never diffuse across the inner thighs.
+    The old field attains the center shift before attaining radial scale.
+    """
+    h = plan['h']
+    z = (a[:, 2] - plan['levels'][0]) / h
+    x = a[:, 0] - plan['plane']
+    outside = field.quintic((np.abs(x) / h - .018) / .060)
+    # Bell centered below the pelvic crest, compact tails at waist and thigh.
+    rise = np.exp(-.5*((z+.052)/.042)**2) * field.quintic((z+.164)/.045)
+    fall = 1 - field.quintic((z-.023)/.047)
+    active = (np.asarray(protect) <= 1e-8) & (plan['arm'] < .01)
+    extra = seed.copy()
+    for p, _, _, _ in plan['legs']:
+        sign = np.sign(p[0] - plan['plane'])
+        arm = .18 * np.maximum(sign * x, 0.)
+        extra[:, 0] += sign * arm * max(0., hip - leg) * outside * rise * fall
+    return final_solver.share_correction(seed, extra, active, seams)
+
 def optimize(a,seed,plan,protect,seams,specs,prefix):
     selected={k:v for k,v in specs.items() if k.startswith(prefix)}
     if not selected:return seed.copy(),[]

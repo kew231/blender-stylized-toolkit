@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+id = "character_kit"
+version = "0.13.1"
+name = "Character Kit"
+tagline = "Layered character shaping and local surface deformation"
+maintainer = "kew231"
+type = "add-on"
+website = "https://github.com/kew231/blender-stylized-toolkit"
+tags = ["Modeling"]
+blender_version_min = "5.3.0"
+license = ["SPDX:GPL-3.0-or-later"]
+[permissions]
+files = "Read and save local character kits, presets and part assets"

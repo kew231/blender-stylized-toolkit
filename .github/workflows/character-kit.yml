@@ -1,13 +1,7 @@
 name: Character Kit verification and build
 on:
   push:
-    branches: [main, release/character-kit-v0.5.1-rc, release/character-kit-v0.11.0-rc]
-    paths:
-      - 'character-kit/**'
-      - 'tools/privacy_check.py'
-      - '.github/workflows/character-kit.yml'
-  pull_request:
-    branches: [main]
+    branches: [release/character-kit-v0.5.1-rc, release/character-kit-v0.11.0-rc]
     paths:
       - 'character-kit/**'
       - 'tools/privacy_check.py'

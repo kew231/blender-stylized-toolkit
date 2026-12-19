@@ -1,18 +1,13 @@
-bl_info = {
-    'name': 'Character Kit | Morph Rig',
-    'author': 'OpenAI / Character Kit',
-    'version': (0, 12, 2),
-    'blender': (4, 2, 0),
-    'location': '3D View > Sidebar > Character Kit',
-    'description': 'Register custom character meshes, paint morph controls, attach reusable parts, and save local kits.',
-    'category': 'Object',
-}
-
-import bpy
-from . import addon
-
+from . import addon, runtime_i18n
 def register():
-    addon.register()
-
+    runtime_i18n.register()
+    try:
+        addon.register()
+    except Exception:
+        runtime_i18n.unregister()
+        raise
 def unregister():
-    addon.unregister()
+    try:
+        addon.unregister()
+    finally:
+        runtime_i18n.unregister()

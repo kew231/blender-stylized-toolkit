@@ -73,6 +73,11 @@ def inspect_index():
         findings = path_findings(path)
         if stage != "0" or mode not in {"100644", "100755"}:
             findings.add("non-regular or conflicted index entry")
+        elif path == "character-kit/releases/character_kit-0.13.1.zip" and mode == "100644":
+            if int(git("cat-file", "-s", oid)) == 240788:
+                digest = hashlib.sha256(git("cat-file", "blob", oid)).hexdigest()
+                if digest == "f372b9fa637195536e50dff54c60675a0c809aa60e248c7f02e46c75bfbf59d2":
+                    findings.clear()
         elif path == "character-kit/releases/Character_Kit_0.12.2_Freeform.zip" and mode == "100644":
             # Only the audited source-only installer is allowed at this path.
             if int(git("cat-file", "-s", oid)) == 673363:

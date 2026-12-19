@@ -1,5 +1,6 @@
 """Blender integration. All stored transforms are in master object local space."""
 import bpy
+from . import runtime_i18n as _i18n
 from bpy.props import (StringProperty, BoolProperty, FloatProperty, IntProperty,
                        EnumProperty, PointerProperty)
 from bpy.types import Operator, Panel, PropertyGroup, AddonPreferences
@@ -17,7 +18,7 @@ from . import core, precision, eye, face, volume, wizard, surface_smooth, landma
 META='ck_metadata_v1'; OWNER='ck_owner'; CID='ck_control_id'; PID='ck_part_id'; KIT='ck_kit_collection'
 FOLLOW='ck_detail_follow_offset'
 FOLLOW_ROT='ck_detail_follow_rotation'
-KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.12.2'; GUIDE='ck_socket_guide'
+KEY='CK_PREVIEW'; MASK='CK_PROTECT'; VERSION='0.13.1'; GUIDE='ck_socket_guide'
 CACHE={}; GEOMETRY_CACHE={}; WIZ_GEOM={}; BUSY=False; LAST_ERROR=''; PAINT=None; MODES={}; FAILED_POLLS={}
 CENTER_DRAW=None; CENTER_SHADER=None; CENTER_BATCH=None; CENTER_BATCH_KEY=None; CENTER_DRAW_COUNT=0; CENTER_DRAW_ERROR=''
 I4=Matrix.Identity(4)
@@ -819,12 +820,12 @@ def root(context):
     if not path:
         pref=context.preferences.addons.get(__package__)
         path=pref.preferences.library if pref else ''
-    if not path: path=str(Path.home()/'CharacterKitLibrary')
+    if not path: path=bpy.utils.extension_path_user(__package__, path='library', create=True)
     return Path(bpy.path.abspath(path)).expanduser().resolve()
 
 class CK_Preferences(AddonPreferences):
     bl_idname=__package__
-    library:StringProperty(name='기본 라이브러리',subtype='DIR_PATH',default='')
+    library:StringProperty(name=_i18n.english('기본 라이브러리'),subtype='DIR_PATH',default='')
     def draw(self,context): self.layout.prop(self,'library')
 
 def filter_update(self,ctx):
@@ -846,121 +847,121 @@ def wizard_visibility_update(self,ctx):
     except (RuntimeError,ValueError,ReferenceError,AttributeError) as exc:print('[Character Kit] Wizard visibility:',exc)
 
 class CK_Settings(PropertyGroup):
-    free_guides:BoolProperty(name='영향선',default=True)
+    free_guides:BoolProperty(name=_i18n.english('영향선'),default=True)
     ui_free_more:BoolProperty(default=False)
-    free_filter:StringProperty(name='이름 검색',options={'SKIP_SAVE'},update=lambda self,ctx:setattr(self,'free_page',0))
+    free_filter:StringProperty(name=_i18n.english('이름 검색'),options={'SKIP_SAVE'},update=lambda self,ctx:setattr(self,'free_page',0))
     free_page:IntProperty(default=0,min=0,options={'SKIP_SAVE'})
-    free_mode:EnumProperty(name='변형 방식',items=[('MOVE','이동',''),('INFLATE','볼륨',''),('SCALE','크기',''),('TWIST','비틀기','')])
-    free_axis:EnumProperty(name='회전축',items=[(x,x,'') for x in 'XYZ'],default='Z')
-    free_radius:FloatProperty(name='반경 (% 대각선)',min=.01,max=100,default=4,precision=3)
-    free_hard:FloatProperty(name='중심 강도 범위',min=0,max=.95,default=.12)
-    free_mirror:BoolProperty(name='X 대칭',default=False)
-    free_label:StringProperty(name='레이어 이름',maxlen=64)
+    free_mode:EnumProperty(name=_i18n.english('변형 방식'),items=_i18n.items([('MOVE','이동',''),('INFLATE','볼륨',''),('SCALE','크기',''),('TWIST','비틀기','')]))
+    free_axis:EnumProperty(name=_i18n.english('회전축'),items=_i18n.items([(x,x,'') for x in 'XYZ']),default='Z')
+    free_radius:FloatProperty(name=_i18n.english('반경 (% 대각선)'),min=.01,max=100,default=4,precision=3)
+    free_hard:FloatProperty(name=_i18n.english('중심 강도 범위'),min=0,max=.95,default=.12)
+    free_mirror:BoolProperty(name=_i18n.english('X 대칭'),default=False)
+    free_label:StringProperty(name=_i18n.english('레이어 이름'),maxlen=64)
     body:PointerProperty(type=bpy.types.Object)
-    wizard_profile:EnumProperty(name='등록 범위',items=[('ESSENTIAL','핵심 전체 (14단계)',''),('QUICK','빠른 전체 (25단계)',''),('QUICK_FACE','빠른 얼굴',''),('QUICK_BODY','빠른 몸체',''),('FACE','얼굴 상세',''),('BODY','몸체 상세',''),('FULL','전체 상세','')],default='ESSENTIAL')
-    wizard_head_only:BoolProperty(name='머리만 있는 메시',default=False)
-    wizard_front:EnumProperty(name='모델 앞 방향',items=[('NEG','-Y',''),('POS','+Y','')],default='NEG')
-    wizard_bust_fraction:FloatProperty(name='두상 영역 비율 (목·어깨 제외)',min=.4,max=1.,default=1.,subtype='FACTOR')
-    wizard_head_fraction:FloatProperty(name='머리 높이 비율',min=.1,max=.55,default=.20,subtype='FACTOR')
+    wizard_profile:EnumProperty(name=_i18n.english('등록 범위'),items=_i18n.items([('ESSENTIAL','핵심 전체 (14단계)',''),('QUICK','빠른 전체 (25단계)',''),('QUICK_FACE','빠른 얼굴',''),('QUICK_BODY','빠른 몸체',''),('FACE','얼굴 상세',''),('BODY','몸체 상세',''),('FULL','전체 상세','')]),default='ESSENTIAL')
+    wizard_head_only:BoolProperty(name=_i18n.english('머리만 있는 메시'),default=False)
+    wizard_front:EnumProperty(name=_i18n.english('모델 앞 방향'),items=_i18n.items([('NEG','-Y',''),('POS','+Y','')]),default='NEG')
+    wizard_bust_fraction:FloatProperty(name=_i18n.english('두상 영역 비율 (목·어깨 제외)'),min=.4,max=1.,default=1.,subtype='FACTOR')
+    wizard_head_fraction:FloatProperty(name=_i18n.english('머리 높이 비율'),min=.1,max=.55,default=.20,subtype='FACTOR')
     wizard_index:IntProperty(default=-1,min=-1)
     wizard_marker:PointerProperty(type=bpy.types.Object)
     wizard_owner:PointerProperty(type=bpy.types.Object)
     wizard_saved_live:BoolProperty(default=True)
-    wizard_auto_focus:BoolProperty(name='부위 전환 시 자동 확대',default=True)
-    wizard_show_confirmed:BoolProperty(name='확정점 계속 표시',default=True,update=wizard_visibility_update)
-    wizard_show_guide:BoolProperty(name='부위별 예시 그림',default=True)
-    wizard_centerline:BoolProperty(name='청록색 중심선',default=True)
-    wizard_manage:BoolProperty(name='등록점 관리',default=False)
-    wizard_manage_page:IntProperty(name='관리 페이지',min=1,default=1)
+    wizard_auto_focus:BoolProperty(name=_i18n.english('부위 전환 시 자동 확대'),default=True)
+    wizard_show_confirmed:BoolProperty(name=_i18n.english('확정점 계속 표시'),default=True,update=wizard_visibility_update)
+    wizard_show_guide:BoolProperty(name=_i18n.english('부위별 예시 그림'),default=True)
+    wizard_centerline:BoolProperty(name=_i18n.english('청록색 중심선'),default=True)
+    wizard_manage:BoolProperty(name=_i18n.english('등록점 관리'),default=False)
+    wizard_manage_page:IntProperty(name=_i18n.english('관리 페이지'),min=1,default=1)
     wizard_history:StringProperty(default='[]')
     wizard_initial:StringProperty(default='')
     edit_owner:PointerProperty(type=bpy.types.Object)
     edit_saved_live:BoolProperty(default=True)
-    arm_support_enabled:BoolProperty(name='팔 전체 연결 웨이트',default=True)
-    body_chain_enabled:BoolProperty(name='목·하체 연결 웨이트',default=True)
-    adaptive_weights:BoolProperty(name='자동 국소 웨이트',default=True)
-    ui_maintenance:BoolProperty(name='마스터 편집·복구',default=False)
-    ui_quick_shape:BoolProperty(name='수치 형태 조절',default=False)
-    ui_auto_detail:BoolProperty(name='자동 세밀 피벗 생성',default=False)
-    detail_density:EnumProperty(name='세밀화 수준',items=[('LIGHT','가볍게 (최대 24개)',''),('NORMAL','균형 (최대 48개)',''),('HIGH','상세 (최대 80개)','')],default='NORMAL')
-    detail_scope:EnumProperty(name='생성 범위',items=[('ALL','전체',''),('FACE','얼굴',''),('CONTOUR','얼굴 윤곽·볼·턱선',''),('JAW_DETAIL','턱선·하악부 집중',''),('CHEEK_DETAIL','볼살·광대·관자놀이 집중',''),('EYES','눈 주변 집중',''),('TORSO','몸통 집중',''),('LIMBS','팔다리 집중',''),('BODY','몸체','')],default='ALL')
-    detail_support:FloatProperty(name='중심 연동 보강',min=0,max=.65,default=.45,subtype='FACTOR')
+    arm_support_enabled:BoolProperty(name=_i18n.english('팔 전체 연결 웨이트'),default=True)
+    body_chain_enabled:BoolProperty(name=_i18n.english('목·하체 연결 웨이트'),default=True)
+    adaptive_weights:BoolProperty(name=_i18n.english('자동 국소 웨이트'),default=True)
+    ui_maintenance:BoolProperty(name=_i18n.english('마스터 편집·복구'),default=False)
+    ui_quick_shape:BoolProperty(name=_i18n.english('수치 형태 조절'),default=False)
+    ui_auto_detail:BoolProperty(name=_i18n.english('자동 세밀 피벗 생성'),default=False)
+    detail_density:EnumProperty(name=_i18n.english('세밀화 수준'),items=_i18n.items([('LIGHT','가볍게 (최대 24개)',''),('NORMAL','균형 (최대 48개)',''),('HIGH','상세 (최대 80개)','')]),default='NORMAL')
+    detail_scope:EnumProperty(name=_i18n.english('생성 범위'),items=_i18n.items([('ALL','전체',''),('FACE','얼굴',''),('CONTOUR','얼굴 윤곽·볼·턱선',''),('JAW_DETAIL','턱선·하악부 집중',''),('CHEEK_DETAIL','볼살·광대·관자놀이 집중',''),('EYES','눈 주변 집중',''),('TORSO','몸통 집중',''),('LIMBS','팔다리 집중',''),('BODY','몸체','')]),default='ALL')
+    detail_support:FloatProperty(name=_i18n.english('중심 연동 보강'),min=0,max=.65,default=.45,subtype='FACTOR')
     detail_report:StringProperty(default='')
     detail_report_owner:StringProperty(default='')
-    ui_pivot:BoolProperty(name='추가 피벗·웨이트',default=False)
-    weights_include_legacy:BoolProperty(name='이전 버전의 미분류 웨이트 포함',default=False)
-    weights_use_direct:BoolProperty(name='활성 조작점 정밀 혼합 적용',default=True)
-    wizard_snap:BoolProperty(name='표면에 맞추기',default=True)
-    advanced:BoolProperty(name='고급 설정',default=False)
-    ui_display:BoolProperty(name='표시·검색',default=False)
-    ui_surface:BoolProperty(name='표면 스무딩',default=False)
-    ui_shape:BoolProperty(name='쉐이프키 제작',default=False)
-    ui_registration:BoolProperty(name='등록 추천 설정',default=False)
-    ui_library:BoolProperty(name='라이브러리 경로·프리셋',default=False)
-    control_filter:EnumProperty(name='표시 부위',items=[('ALL','전체',''),('FACE','얼굴 윤곽',''),('EYES','눈/눈썹',''),('NOSE','코',''),('MOUTH','입',''),('TORSO','몸통',''),('LIMBS','팔/다리',''),('OTHER','기타','')],default='ALL',update=filter_update)
-    control_search:StringProperty(name='조작점 검색',update=filter_update)
-    detail_display:EnumProperty(name='세밀점 표시',items=[('ALL','전체 표시',''),('PRIMARY','기본점만',''),('LINKED','관련 세밀점','')],default='ALL',update=filter_update)
+    ui_pivot:BoolProperty(name=_i18n.english('추가 피벗·웨이트'),default=False)
+    weights_include_legacy:BoolProperty(name=_i18n.english('이전 버전의 미분류 웨이트 포함'),default=False)
+    weights_use_direct:BoolProperty(name=_i18n.english('활성 조작점 정밀 혼합 적용'),default=True)
+    wizard_snap:BoolProperty(name=_i18n.english('표면에 맞추기'),default=True)
+    advanced:BoolProperty(name=_i18n.english('고급 설정'),default=False)
+    ui_display:BoolProperty(name=_i18n.english('표시·검색'),default=False)
+    ui_surface:BoolProperty(name=_i18n.english('표면 스무딩'),default=False)
+    ui_shape:BoolProperty(name=_i18n.english('쉐이프키 제작'),default=False)
+    ui_registration:BoolProperty(name=_i18n.english('등록 추천 설정'),default=False)
+    ui_library:BoolProperty(name=_i18n.english('라이브러리 경로·프리셋'),default=False)
+    control_filter:EnumProperty(name=_i18n.english('표시 부위'),items=_i18n.items([('ALL','전체',''),('FACE','얼굴 윤곽',''),('EYES','눈/눈썹',''),('NOSE','코',''),('MOUTH','입',''),('TORSO','몸통',''),('LIMBS','팔/다리',''),('OTHER','기타','')]),default='ALL',update=filter_update)
+    control_search:StringProperty(name=_i18n.english('조작점 검색'),update=filter_update)
+    detail_display:EnumProperty(name=_i18n.english('세밀점 표시'),items=_i18n.items([('ALL','전체 표시',''),('PRIMARY','기본점만',''),('LINKED','관련 세밀점','')]),default='ALL',update=filter_update)
     detail_active_seen:StringProperty(default='')
-    control_page:IntProperty(name='페이지',min=1,default=1)
-    show_labels:BoolProperty(name='조작점 이름 표시',default=False,update=visibility_update)
-    show_only_selected:BoolProperty(name='선택 조작점만 표시',default=False,update=visibility_update)
-    handle_size:FloatProperty(name='조작점 크기',min=.25,max=3,default=1.,update=visibility_update)
-    volume_region:EnumProperty(name='볼륨 부위',items=[(r[0],r[1],'') for r in volume.REGIONS],default='CHEST_VOLUME')
-    volume_side:EnumProperty(name='등록할 방향 (로컬 X)',items=[('POS','+X',''),('NEG','-X',''),('CENTER','전체/중앙','')],default='POS')
-    volume_pair:BoolProperty(name='반대편 조작점 자동 등록',default=True)
-    volume_independent:BoolProperty(name='등록 후 좌우 독립 조절',default=True)
-    volume_feather:FloatProperty(name='선택 경계 감쇠 (% 대각선)',min=0,max=10,default=1.5,precision=2)
-    volume_midline:FloatProperty(name='중앙선 감쇠 (% 대각선)',min=0,max=10,default=1.,precision=2)
-    volume_pivot_y:FloatProperty(name='피벗 깊이 (로컬 Y, % 대각선)',min=-15,max=15,default=0,precision=2)
-    volume_pivot_z:FloatProperty(name='피벗 높이 (로컬 Z, % 대각선)',min=-15,max=15,default=0,precision=2)
-    volume_pivot_x:FloatProperty(name='피벗 너비 (로컬 X, % 대각선)',min=-15,max=15,default=0,precision=2)
-    library:StringProperty(name='라이브러리 경로',subtype='DIR_PATH')
-    kit_name:StringProperty(name='저장 이름',default='MyCharacter')
-    region:EnumProperty(name='신체 부위',items=REGIONS,default='CHIN')
-    custom_name:StringProperty(name='이름',default='Control')
-    guided:BoolProperty(name='등록 후 다음 부위',default=True)
-    radius:FloatProperty(name='영향 반경 (전체 대각선 %)',min=.1,max=100,default=5,precision=2)
-    hardness:FloatProperty(name='중심 강도 범위',min=0,max=.95,default=.15,subtype='FACTOR')
-    make_pair:BoolProperty(name='대칭 쌍 등록',default=True)
-    mirror_move:BoolProperty(name='대칭 이동',default=True)
-    mirror_paint:BoolProperty(name='대칭 페인트 (X 실시간 / 종료 동기화)',default=True)
-    hide_source:BoolProperty(name='복제 후 원본 숨기기',default=True)
-    live:BoolProperty(name='실시간 미리보기',default=True)
-    live_rate:EnumProperty(name='실시간 계산 제한',items=[('ECO','절전 (최대 8회/초)',''),('NORMAL','균형 (최대 15회/초)',''),('FAST','빠르게 (최대 30회/초)','')],default='NORMAL')
-    ui_performance:BoolProperty(name='성능·메모리',default=False)
-    control_group:StringProperty(name='조작 그룹')
-    kind:EnumProperty(name='유형',items=KINDS,default='SURFACE')
-    enabled:BoolProperty(name='변형 활성',default=True)
-    strength:FloatProperty(name='변형 강도',min=0,max=1,default=1,subtype='FACTOR')
-    smooth_mode:EnumProperty(name='형태 보정 방식',items=[('LOCAL','국소 스무딩','변형량만 반복 보정, 원본 디테일 보존'),('LEGACY','기존 정밀 보정','이전 버전 호환')],default='LOCAL')
-    preview_subdiv:IntProperty(name='미리보기 세분화',min=0,max=2,default=1)
-    smooth:FloatProperty(name='스무딩 강도',min=0,max=1,default=.65,subtype='FACTOR')
-    iterations:IntProperty(name='보정 반복',min=0,max=12,default=6)
-    plane:FloatProperty(name='대칭 평면 X',default=0,precision=4)
-    mirror_tol:FloatProperty(name='대칭 허용 오차 (% 대각선)',min=.0001,max=5,default=.1,precision=4)
-    part_source:PointerProperty(name='파츠 오브젝트',type=bpy.types.Object)
-    part_name:StringProperty(name='파츠 이름',default='Eye')
-    part_mode:EnumProperty(name='파츠 연동',items=[('RIGID','위치·회전 유지',''),('SCALE','위치·회전·균일 크기',''),('SURFACE','표면 변형 (실험)',''),('EYE','안구: 시선 유지 / 위치 연동',''),('EYE_SCALE','안구: 시선 유지 / 균일 크기 연동','')],default='RIGID')
-    part_id:StringProperty(name='파츠 ID')
-    section:EnumProperty(name='작업 모드',items=[('SETUP','등록',''),('MORPH','변형',''),('PARTS','파츠',''),('LIB','보관/출력','')],default='SETUP')
-    status:StringProperty(name='상태',default='')
-    blend_mode:EnumProperty(name='조작점 겹침 방식',items=[('BALANCED','균형 (기존)','모든 겹치는 웨이트를 정규화'),('DIRECT','정밀 (활성 조작점)','움직이지 않은 조작점은 영향력 합산에서 제외하고 연속 전환')],default='DIRECT')
-    quality_guard:BoolProperty(name='엣지 왜곡 증가 방지 (보정 선택)',default=True)
-    reject_extreme:BoolProperty(name='극단적인 엣지/면 변형 차단',default=True)
-    socket_name:StringProperty(name='새 소켓 이름',default='Eye Center')
-    socket_id:StringProperty(name='선택 소켓')
-    socket_parent_id:StringProperty(name='부모 후보')
-    socket_child:BoolProperty(name='선택 소켓의 하위로 생성',default=False)
-    socket_mode:EnumProperty(name='소켓 변형',items=[('RIGID','위치/회전',''),('SCALE','위치/회전/균일 크기',''),('EYE','위치만 / 시선 유지',''),('EYE_SCALE','위치/균일 크기 / 시선 유지',''),('FOLLOW','부모만 추종','')],default='EYE')
-    curve_gap:FloatProperty(name='표면 간격 (% 대각선)',min=0,max=2,default=.04,precision=3)
-    curve_range:FloatProperty(name='최대 투영 거리 (% 대각선)',min=.01,max=20,default=2,precision=2)
-    curve_strength:FloatProperty(name='표면 밀착 강도',min=0,max=1,default=1,subtype='FACTOR')
-    curve_depth:BoolProperty(name='기존 두께 보존',default=True)
-    shape_name:StringProperty(name='쉐이프키 이름',default='MyExpression')
-    shape_delta:BoolProperty(name='기준 스냅샷 대비 차이만 저장',default=False)
-    shape_reset:BoolProperty(name='전체 형태 저장 후 조작점 초기화',default=True)
-    follow_shape_keys:BoolProperty(name='표준 Shape Key에도 파츠 연동',default=True)
-    patch_feather:FloatProperty(name='선택 영역 경계 감쇠 (% 대각선)',min=0,max=5,default=.2,precision=3)
+    control_page:IntProperty(name=_i18n.english('페이지'),min=1,default=1)
+    show_labels:BoolProperty(name=_i18n.english('조작점 이름 표시'),default=False,update=visibility_update)
+    show_only_selected:BoolProperty(name=_i18n.english('선택 조작점만 표시'),default=False,update=visibility_update)
+    handle_size:FloatProperty(name=_i18n.english('조작점 크기'),min=.25,max=3,default=1.,update=visibility_update)
+    volume_region:EnumProperty(name=_i18n.english('볼륨 부위'),items=_i18n.items([(r[0],r[1],'') for r in volume.REGIONS]),default='CHEST_VOLUME')
+    volume_side:EnumProperty(name=_i18n.english('등록할 방향 (로컬 X)'),items=_i18n.items([('POS','+X',''),('NEG','-X',''),('CENTER','전체/중앙','')]),default='POS')
+    volume_pair:BoolProperty(name=_i18n.english('반대편 조작점 자동 등록'),default=True)
+    volume_independent:BoolProperty(name=_i18n.english('등록 후 좌우 독립 조절'),default=True)
+    volume_feather:FloatProperty(name=_i18n.english('선택 경계 감쇠 (% 대각선)'),min=0,max=10,default=1.5,precision=2)
+    volume_midline:FloatProperty(name=_i18n.english('중앙선 감쇠 (% 대각선)'),min=0,max=10,default=1.,precision=2)
+    volume_pivot_y:FloatProperty(name=_i18n.english('피벗 깊이 (로컬 Y, % 대각선)'),min=-15,max=15,default=0,precision=2)
+    volume_pivot_z:FloatProperty(name=_i18n.english('피벗 높이 (로컬 Z, % 대각선)'),min=-15,max=15,default=0,precision=2)
+    volume_pivot_x:FloatProperty(name=_i18n.english('피벗 너비 (로컬 X, % 대각선)'),min=-15,max=15,default=0,precision=2)
+    library:StringProperty(name=_i18n.english('라이브러리 경로'),subtype='DIR_PATH')
+    kit_name:StringProperty(name=_i18n.english('저장 이름'),default='MyCharacter')
+    region:EnumProperty(name=_i18n.english('신체 부위'),items=_i18n.items(REGIONS),default='CHIN')
+    custom_name:StringProperty(name=_i18n.english('이름'),default='Control')
+    guided:BoolProperty(name=_i18n.english('등록 후 다음 부위'),default=True)
+    radius:FloatProperty(name=_i18n.english('영향 반경 (전체 대각선 %)'),min=.1,max=100,default=5,precision=2)
+    hardness:FloatProperty(name=_i18n.english('중심 강도 범위'),min=0,max=.95,default=.15,subtype='FACTOR')
+    make_pair:BoolProperty(name=_i18n.english('대칭 쌍 등록'),default=True)
+    mirror_move:BoolProperty(name=_i18n.english('대칭 이동'),default=True)
+    mirror_paint:BoolProperty(name=_i18n.english('대칭 페인트 (X 실시간 / 종료 동기화)'),default=True)
+    hide_source:BoolProperty(name=_i18n.english('복제 후 원본 숨기기'),default=True)
+    live:BoolProperty(name=_i18n.english('실시간 미리보기'),default=True)
+    live_rate:EnumProperty(name=_i18n.english('실시간 계산 제한'),items=_i18n.items([('ECO','절전 (최대 8회/초)',''),('NORMAL','균형 (최대 15회/초)',''),('FAST','빠르게 (최대 30회/초)','')]),default='NORMAL')
+    ui_performance:BoolProperty(name=_i18n.english('성능·메모리'),default=False)
+    control_group:StringProperty(name=_i18n.english('조작 그룹'))
+    kind:EnumProperty(name=_i18n.english('유형'),items=_i18n.items(KINDS),default='SURFACE')
+    enabled:BoolProperty(name=_i18n.english('변형 활성'),default=True)
+    strength:FloatProperty(name=_i18n.english('변형 강도'),min=0,max=1,default=1,subtype='FACTOR')
+    smooth_mode:EnumProperty(name=_i18n.english('형태 보정 방식'),items=_i18n.items([('LOCAL','국소 스무딩','변형량만 반복 보정, 원본 디테일 보존'),('LEGACY','기존 정밀 보정','이전 버전 호환')]),default='LOCAL')
+    preview_subdiv:IntProperty(name=_i18n.english('미리보기 세분화'),min=0,max=2,default=1)
+    smooth:FloatProperty(name=_i18n.english('스무딩 강도'),min=0,max=1,default=.65,subtype='FACTOR')
+    iterations:IntProperty(name=_i18n.english('보정 반복'),min=0,max=12,default=6)
+    plane:FloatProperty(name=_i18n.english('대칭 평면 X'),default=0,precision=4)
+    mirror_tol:FloatProperty(name=_i18n.english('대칭 허용 오차 (% 대각선)'),min=.0001,max=5,default=.1,precision=4)
+    part_source:PointerProperty(name=_i18n.english('파츠 오브젝트'),type=bpy.types.Object)
+    part_name:StringProperty(name=_i18n.english('파츠 이름'),default='Eye')
+    part_mode:EnumProperty(name=_i18n.english('파츠 연동'),items=_i18n.items([('RIGID','위치·회전 유지',''),('SCALE','위치·회전·균일 크기',''),('SURFACE','표면 변형 (실험)',''),('EYE','안구: 시선 유지 / 위치 연동',''),('EYE_SCALE','안구: 시선 유지 / 균일 크기 연동','')]),default='RIGID')
+    part_id:StringProperty(name=_i18n.english('파츠 ID'))
+    section:EnumProperty(name=_i18n.english('작업 모드'),items=_i18n.items([('SETUP','등록',''),('MORPH','변형',''),('PARTS','파츠',''),('LIB','보관/출력','')]),default='SETUP')
+    status:StringProperty(name=_i18n.english('상태'),default='')
+    blend_mode:EnumProperty(name=_i18n.english('조작점 겹침 방식'),items=_i18n.items([('BALANCED','균형 (기존)','모든 겹치는 웨이트를 정규화'),('DIRECT','정밀 (활성 조작점)','움직이지 않은 조작점은 영향력 합산에서 제외하고 연속 전환')]),default='DIRECT')
+    quality_guard:BoolProperty(name=_i18n.english('엣지 왜곡 증가 방지 (보정 선택)'),default=True)
+    reject_extreme:BoolProperty(name=_i18n.english('극단적인 엣지/면 변형 차단'),default=True)
+    socket_name:StringProperty(name=_i18n.english('새 소켓 이름'),default='Eye Center')
+    socket_id:StringProperty(name=_i18n.english('선택 소켓'))
+    socket_parent_id:StringProperty(name=_i18n.english('부모 후보'))
+    socket_child:BoolProperty(name=_i18n.english('선택 소켓의 하위로 생성'),default=False)
+    socket_mode:EnumProperty(name=_i18n.english('소켓 변형'),items=_i18n.items([('RIGID','위치/회전',''),('SCALE','위치/회전/균일 크기',''),('EYE','위치만 / 시선 유지',''),('EYE_SCALE','위치/균일 크기 / 시선 유지',''),('FOLLOW','부모만 추종','')]),default='EYE')
+    curve_gap:FloatProperty(name=_i18n.english('표면 간격 (% 대각선)'),min=0,max=2,default=.04,precision=3)
+    curve_range:FloatProperty(name=_i18n.english('최대 투영 거리 (% 대각선)'),min=.01,max=20,default=2,precision=2)
+    curve_strength:FloatProperty(name=_i18n.english('표면 밀착 강도'),min=0,max=1,default=1,subtype='FACTOR')
+    curve_depth:BoolProperty(name=_i18n.english('기존 두께 보존'),default=True)
+    shape_name:StringProperty(name=_i18n.english('쉐이프키 이름'),default='MyExpression')
+    shape_delta:BoolProperty(name=_i18n.english('기준 스냅샷 대비 차이만 저장'),default=False)
+    shape_reset:BoolProperty(name=_i18n.english('전체 형태 저장 후 조작점 초기화'),default=True)
+    follow_shape_keys:BoolProperty(name=_i18n.english('표준 Shape Key에도 파츠 연동'),default=True)
+    patch_feather:FloatProperty(name=_i18n.english('선택 영역 경계 감쇠 (% 대각선)'),min=0,max=5,default=.2,precision=3)
 
 class SafeOp:
     wizard_safe = False
@@ -972,10 +973,10 @@ class SafeOp:
             if getattr(context.scene.ck,'edit_owner',None) and not self.edit_safe:raise ValueError('마스터 편집을 완료하거나 일반 메시로 분리하세요.')
             self.run(context); context.scene.ck.status='완료: '+self.bl_label; return {'FINISHED'}
         except Exception as e:
-            context.scene.ck.status='오류: '+str(e); self.report({'ERROR'},str(e)); traceback.print_exc(); return {'CANCELLED'}
+            context.scene.ck.status='오류: '+str(e); self.report({'ERROR'},_i18n.display(str(e))); traceback.print_exc(); return {'CANCELLED'}
 
 class CK_OT_register_model(SafeOp,Operator):
-    bl_idname='ck.register_model'; bl_label='선택 모델 복제 및 등록'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.register_model'; bl_label=_i18n.english('선택 모델 복제 및 등록'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         if ctx.scene.ck.wizard_index>=0:raise ValueError('등록 마법사를 종료한 후 새 모델을 등록하세요.')
         source=ctx.object
@@ -1004,7 +1005,7 @@ class CK_OT_register_model(SafeOp,Operator):
                'controls':{},'parts':{},'sockets':{},'plane':s.plane,'mirror_tol':s.mirror_tol/100,'smooth':s.smooth,'smooth_mode':s.smooth_mode,'iterations':s.iterations,'blend_mode':s.blend_mode,'quality_guard':s.quality_guard,'reject_extreme':s.reject_extreme,'follow_shape_keys':s.follow_shape_keys}
             put(b,d); setup_key(b); s.body=b; activate(ctx,b); s.section='SETUP';s.control_filter='ALL';s.control_search='';s.control_page=1;s.show_only_selected=False;s.control_group='';s.part_id='';s.socket_id='';s.socket_parent_id=''
             if s.hide_source: source.hide_set(True)
-            if any(m.type=='ARMATURE' for m in b.modifiers): self.report({'WARNING'},'원본 Armature modifier 유지됨. 중립 포즈에서 등록하세요. 본 재보정은 미구현.')
+            if any(m.type=='ARMATURE' for m in b.modifiers): self.report({'WARNING'},_i18n.display('원본 Armature modifier 유지됨. 중립 포즈에서 등록하세요. 본 재보정은 미구현.'))
         except Exception:
             if b is not None:
                 invalidate(b); data=b.data; bpy.data.objects.remove(b,do_unlink=True)
@@ -1225,7 +1226,7 @@ def register_point(ctx,b,point,seeds,explicit=False,geometry=None,defer=False):
     return cid
 
 class CK_OT_pick(Operator):
-    bl_idname='ck.pick'; bl_label='표면 클릭하여 기준점 등록'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.pick'; bl_label=_i18n.english('표면 클릭하여 기준점 등록'); bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):
         try:
             if ctx.scene.ck.wizard_index>=0:raise ValueError('등록 마법사를 종료한 후 수동 등록하세요.')
@@ -1240,7 +1241,7 @@ class CK_OT_pick(Operator):
             self.region=next((r for r in ctx.area.regions if r.type=='WINDOW'),None); self.rv3d=ctx.space_data.region_3d
             if not self.region: raise ValueError('3D WINDOW 영역을 찾지 못했습니다.')
             ctx.window.cursor_modal_set('CROSSHAIR'); ctx.area.header_text_set('Character Kit: 모델 표면을 클릭 / Esc 취소'); ctx.window_manager.modal_handler_add(self); return {'RUNNING_MODAL'}
-        except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
+        except Exception as e: self.report({'ERROR'},_i18n.display(str(e))); return {'CANCELLED'}
     def close(self,ctx):
         ctx.window.cursor_modal_restore(); ctx.area.header_text_set(None)
     def modal(self,ctx,event):
@@ -1252,15 +1253,15 @@ class CK_OT_pick(Operator):
                 inv=self.body.matrix_world.inverted_safe(); origin=inv @ view3d_utils.region_2d_to_origin_3d(self.region,self.rv3d,xy)
                 direction=(inv.to_3x3() @ view3d_utils.region_2d_to_vector_3d(self.region,self.rv3d,xy)).normalized()
                 loc,normal,face,dist=self.tree.ray_cast(origin,direction)
-                if loc is None: self.report({'WARNING'},'Basis 표면을 클릭하세요.'); return {'RUNNING_MODAL'}
+                if loc is None: self.report({'WARNING'},_i18n.display('Basis 표면을 클릭하세요.')); return {'RUNNING_MODAL'}
                 seed=min(self.faces[face],key=lambda i: (Vector(self.a[i])-loc).length_squared)
                 register_point(ctx,self.body,list(loc),[seed]); self.close(ctx); return {'FINISHED'}
-            except Exception as e: self.close(ctx); self.report({'ERROR'},str(e)); traceback.print_exc(); return {'CANCELLED'}
+            except Exception as e: self.close(ctx); self.report({'ERROR'},_i18n.display(str(e))); traceback.print_exc(); return {'CANCELLED'}
         if event.type in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','NDOF_MOTION'}: return {'PASS_THROUGH'}
         return {'RUNNING_MODAL'}
 
 class CK_OT_from_selection(SafeOp,Operator):
-    bl_idname='ck.from_selection'; bl_label='선택 정점으로 기준점·영역 등록'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.from_selection'; bl_label=_i18n.english('선택 정점으로 기준점·영역 등록'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx)
         if ctx.object==b and b.mode=='EDIT': bpy.ops.object.mode_set(mode='OBJECT')
@@ -1272,14 +1273,14 @@ class CK_OT_from_selection(SafeOp,Operator):
         register_point(ctx,b,c['base'][ids].mean(axis=0),ids,True)
 
 class CK_OT_select_control(SafeOp,Operator):
-    bl_idname='ck.select_control'; bl_label='조작점 선택'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.select_control'; bl_label=_i18n.english('조작점 선택'); bl_options={'REGISTER','UNDO'}
     control:StringProperty()
     def run(self,ctx):
         b=require_body(ctx); cid=self.control or require_control(ctx,b); select_control(ctx,b,cid)
         if ctx.scene.ck.show_only_selected or ctx.scene.ck.detail_display=='LINKED':apply_visibility(ctx,b,cid)
 
 class CK_OT_settings(SafeOp,Operator):
-    bl_idname='ck.settings'; bl_label='변형·대칭 설정 적용'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.settings'; bl_label=_i18n.english('변형·대칭 설정 적용'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); s=ctx.scene.ck
         if s.plane!=d['plane'] and d['controls']: raise ValueError('조작점 등록 후에는 대칭 평면을 변경할 수 없습니다.')
@@ -1291,7 +1292,7 @@ class CK_OT_settings(SafeOp,Operator):
         put(b,d); evaluate(b,ctx,True,False)
 
 class CK_OT_read_settings(SafeOp,Operator):
-    bl_idname='ck.read_settings'; bl_label='선택 설정 불러오기'
+    bl_idname='ck.read_settings'; bl_label=_i18n.english('선택 설정 불러오기')
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); s=ctx.scene.ck
         s.plane=d['plane']; s.mirror_tol=d['mirror_tol']*100; s.smooth=d['smooth']; s.smooth_mode=d.get('smooth_mode','LEGACY'); s.iterations=d['iterations']; s.blend_mode=d.get('blend_mode','BALANCED'); s.quality_guard=d.get('quality_guard',True); s.reject_extreme=d.get('reject_extreme',True); s.follow_shape_keys=d.get('follow_shape_keys',True)
@@ -1299,7 +1300,7 @@ class CK_OT_read_settings(SafeOp,Operator):
         if cid: s.strength=d['controls'][cid]['strength']; s.kind=d['controls'][cid]['kind']; s.enabled=d['controls'][cid].get('enabled',True)
 
 class CK_OT_paint(SafeOp,Operator):
-    bl_idname='ck.paint'; bl_label='영향 영역 브러시 편집'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.paint'; bl_label=_i18n.english('영향 영역 브러시 편집'); bl_options={'REGISTER','UNDO'}
     protect:BoolProperty(default=False)
     def run(self,ctx):
         global PAINT
@@ -1328,7 +1329,7 @@ class CK_OT_paint(SafeOp,Operator):
         PAINT=(b,cid,s.mirror_paint,old)
 
 class CK_OT_finish_paint(SafeOp,Operator):
-    bl_idname='ck.finish_paint'; bl_label='페인트 종료 · 대칭 적용'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.finish_paint'; bl_label=_i18n.english('페인트 종료 · 대칭 적용'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         if PAINT: finish_paint(ctx)
         else:
@@ -1337,12 +1338,12 @@ class CK_OT_finish_paint(SafeOp,Operator):
             invalidate(b); evaluate(b,ctx,True,False)
 
 class CK_OT_mirror_weights(SafeOp,Operator):
-    bl_idname='ck.mirror_weights'; bl_label='선택 영역 → 반대편 복사'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.mirror_weights'; bl_label=_i18n.english('선택 영역 → 반대편 복사'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
-        b=require_body(ctx); cid=require_control(ctx,b); a,n=sync_weights(b,cid); evaluate(b,ctx,True,False); self.report({'INFO'},f'대칭 대응 {a}/{n} 정점 (미대응은 보존)')
+        b=require_body(ctx); cid=require_control(ctx,b); a,n=sync_weights(b,cid); evaluate(b,ctx,True,False); self.report({'INFO'},_i18n.display(f'대칭 대응 {a}/{n} 정점 (미대응은 보존)'))
 
 class CK_OT_auto_weights(SafeOp,Operator):
-    bl_idname='ck.auto_weights';bl_label='선택 웨이트 자동 재생성';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.auto_weights';bl_label=_i18n.english('선택 웨이트 자동 재생성');bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];s=ctx.scene.ck;cid=require_control(ctx,b,d)
@@ -1363,7 +1364,7 @@ class CK_OT_auto_weights(SafeOp,Operator):
 
 
 class CK_OT_parent(SafeOp,Operator):
-    bl_idname='ck.parent_control'; bl_label='선택 조작점 계층 연결'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.parent_control'; bl_label=_i18n.english('선택 조작점 계층 연결'); bl_options={'REGISTER','UNDO'}
     clear:BoolProperty(default=False)
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); h=objects_for(b,CID); cid=require_control(ctx,b,d)
@@ -1381,7 +1382,7 @@ class CK_OT_parent(SafeOp,Operator):
         put(b,d); evaluate(b,ctx,True,False)
 
 class CK_OT_reset(SafeOp,Operator):
-    bl_idname='ck.reset'; bl_label='변형 초기화'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.reset'; bl_label=_i18n.english('변형 초기화'); bl_options={'REGISTER','UNDO'}
     all:BoolProperty(default=True)
     def invoke(self,ctx,event):
         return ctx.window_manager.invoke_confirm(self,event) if self.all else self.execute(ctx)
@@ -1400,7 +1401,7 @@ class CK_OT_reset(SafeOp,Operator):
         invalidate(b); evaluate(b,ctx,True,False)
 
 class CK_OT_remove_control(SafeOp,Operator):
-    bl_idname='ck.remove_control';bl_label='선택 조작점 제거';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.remove_control';bl_label=_i18n.english('선택 조작점 제거');bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);cid=require_control(ctx,b,d)
@@ -1471,7 +1472,7 @@ def add_part(ctx,b,source,indices,label,mode):
         bpy.data.objects.remove(o,do_unlink=True); d['parts'].pop(pid,None); put(b,d); raise
 
 class CK_OT_attach(SafeOp,Operator):
-    bl_idname='ck.attach'; bl_label='파츠 복제 및 소켓 연결'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.attach'; bl_label=_i18n.english('파츠 복제 및 소켓 연결'); bl_options={'REGISTER','UNDO'}
     selected_socket:BoolProperty(default=False)
     def run(self,ctx):
         b=require_body(ctx); s=ctx.scene.ck; source=s.part_source
@@ -1491,14 +1492,14 @@ class CK_OT_attach(SafeOp,Operator):
         add_part(ctx,b,source,ids,s.part_name.strip() or (source.name if source else 'Part'),s.part_mode)
 
 class CK_OT_pick_part(SafeOp,Operator):
-    bl_idname='ck.pick_part'; bl_label='파츠 선택'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.pick_part'; bl_label=_i18n.english('파츠 선택'); bl_options={'REGISTER','UNDO'}
     part:StringProperty()
     def run(self,ctx):
         b=require_body(ctx); pid=self.part or require_part(ctx,b,meta(b)); ctx.scene.ck.part_id=pid
         activate(ctx,objects_for(b,PID)[pid])
 
 class CK_OT_capture_offset(SafeOp,Operator):
-    bl_idname='ck.capture_offset'; bl_label='현재 파츠 보정값 저장'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.capture_offset'; bl_label=_i18n.english('현재 파츠 보정값 저장'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]; o=objects_for(b,PID)[pid]
         if p['mode'] in {'SURFACE','CURVE_FIT'}: raise ValueError('표면 연동 파츠는 재바인딩 기능으로 보정하세요.')
@@ -1506,7 +1507,7 @@ class CK_OT_capture_offset(SafeOp,Operator):
         p['offset']=(np.linalg.inv(frame) @ current).tolist(); put(b,d); evaluate(b,ctx,True,False)
 
 class CK_OT_refit_eye(SafeOp,Operator):
-    bl_idname='ck.refit_eye'; bl_label='선택 안구 소켓 재등록 (현재 위치 유지)'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.refit_eye'; bl_label=_i18n.english('선택 안구 소켓 재등록 (현재 위치 유지)'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
         mode=ctx.scene.ck.part_mode
@@ -1523,7 +1524,7 @@ class CK_OT_refit_eye(SafeOp,Operator):
             d['parts'][pid]=old; put(b,d); evaluate(b,ctx,True,False); raise
 
 class CK_OT_eye_clearance(SafeOp,Operator):
-    bl_idname='ck.eye_clearance'; bl_label='선택 눈꺼풀-안구 간격 검사'; bl_options={'REGISTER'}
+    bl_idname='ck.eye_clearance'; bl_label=_i18n.english('선택 눈꺼풀-안구 간격 검사'); bl_options={'REGISTER'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
         if p['mode'] not in {'EYE','EYE_SCALE'}: raise ValueError('안구 모드 파츠를 먼저 선택하세요.')
@@ -1537,17 +1538,17 @@ class CK_OT_eye_clearance(SafeOp,Operator):
             q=eye.clearance(get_cache(b).get('visible',result)[ids],coords)
         finally: ev.to_mesh_clear()
         msg=f"안구 구형 근사 오차 {q['sphere_residual']:.1%} / 안쪽 {q['inside']}/{q['count']} / 바깥 {q['outside']}/{q['count']} / 최소 간격 {q['min_gap']:.1%} (반경 기준, 실제 관통 판정 아님)"
-        ctx.scene.ck.status=msg; self.report({'INFO'},msg)
+        ctx.scene.ck.status=msg; self.report({'INFO'},_i18n.display(msg))
 
 
 class CK_OT_eye_rim(SafeOp,Operator):
-    bl_idname='ck.eye_rim';bl_label='선택 눈꺼풀 간격 보정 등록';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.eye_rim';bl_label=_i18n.english('선택 눈꺼풀 간격 보정 등록');bl_options={'REGISTER','UNDO'}
     clear:BoolProperty(default=False)
-    surface:BoolProperty(name='실제 안구 표면 방사 간격',default=True)
+    surface:BoolProperty(name=_i18n.english('실제 안구 표면 방사 간격'),default=True)
     def invoke(self,ctx,event):return self.execute(ctx) if self.clear else ctx.window_manager.invoke_props_dialog(self,width=360)
     def draw(self,ctx):
         self.layout.prop(self,'surface')
-        self.layout.label(text='끄면 구형 근사 간격을 사용합니다.')
+        self.layout.label(text=_i18n.display('끄면 구형 근사 간격을 사용합니다.'))
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);pid=require_part(ctx,b,d);p=d['parts'][pid]
         if b.mode=='EDIT':bpy.ops.object.mode_set(mode='OBJECT')
@@ -1566,14 +1567,14 @@ class CK_OT_eye_rim(SafeOp,Operator):
         except Exception:put(b,previous);evaluate(b,ctx,True,False);raise
 
 class CK_OT_rebind(SafeOp,Operator):
-    bl_idname='ck.rebind_surface'; bl_label='표면 파츠 재바인딩'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.rebind_surface'; bl_label=_i18n.english('표면 파츠 재바인딩'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
         if p['mode']!='SURFACE': raise ValueError('표면 연동 파츠만 재바인딩 가능합니다.')
         bind_surface(ctx,b,objects_for(b,PID)[pid]); invalidate(b)
 
 class CK_OT_mirror_part(SafeOp,Operator):
-    bl_idname='ck.mirror_part'; bl_label='선택 파츠 대칭 복제'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.mirror_part'; bl_label=_i18n.english('선택 파츠 대칭 복제'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); c=get_cache(b); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
         if p['mode'] in {'SURFACE','CURVE_FIT'}: raise ValueError('표면 파츠는 반대편에 별도로 바인딩하세요.')
@@ -1590,12 +1591,12 @@ class CK_OT_mirror_part(SafeOp,Operator):
             frame=socket_pose(c,c.get('visible',c['result']),mirrored)
             d['parts'][new]={'label':label,'indices':ids,'mode':p['mode'],'lengths':lengths,'offset':(np.linalg.inv(frame) @ arr(local_matrix(o,b))).tolist(),'asset':p.get('asset',source.name),'fit':p.get('fit','TRIANGLE')}
             put(b,d); ctx.scene.ck.part_id=new; activate(ctx,o); evaluate(b,ctx,True,False)
-            self.report({'INFO'},'대칭 파츠 생성. 음수 스케일의 FBX 호환성은 출력 전에 확인하세요.')
+            self.report({'INFO'},_i18n.display('대칭 파츠 생성. 음수 스케일의 FBX 호환성은 출력 전에 확인하세요.'))
         except Exception:
             bpy.data.objects.remove(o,do_unlink=True); d['parts'].pop(new,None); put(b,d); raise
 
 class CK_OT_replace_part(SafeOp,Operator):
-    bl_idname='ck.replace_part'; bl_label='선택 파츠를 새 에셋으로 교체'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.replace_part'; bl_label=_i18n.english('선택 파츠를 새 에셋으로 교체'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]; old=objects_for(b,PID)[pid]
         source=ctx.scene.ck.part_source
@@ -1620,7 +1621,7 @@ class CK_OT_replace_part(SafeOp,Operator):
             raise
 
 class CK_OT_remove_part(SafeOp,Operator):
-    bl_idname='ck.remove_part'; bl_label='선택 파츠 제거'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.remove_part'; bl_label=_i18n.english('선택 파츠 제거'); bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event): return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); o=objects_for(b,PID)[pid]
@@ -1656,18 +1657,18 @@ def write_kit(ctx,b,category):
     return p
 
 class CK_OT_save_kit(SafeOp,Operator):
-    bl_idname='ck.save_kit'; bl_label='마스터 버전 저장'; bl_options={'REGISTER'}
+    bl_idname='ck.save_kit'; bl_label=_i18n.english('마스터 버전 저장'); bl_options={'REGISTER'}
     character:BoolProperty(default=False)
     def run(self,ctx):
         b=require_body(ctx)
         if b.mode!='OBJECT': raise ValueError('페인트/Edit Mode를 먼저 종료하세요.')
         p=write_kit(ctx,b,'Characters' if self.character else 'Masters')
-        self.report({'INFO'},str(p))
+        self.report({'INFO'},_i18n.display(str(p)))
 
 class CK_OT_load_kit(SafeOp,Operator,ImportHelper):
-    bl_idname='ck.load_kit'; bl_label='저장된 마스터 / 캐릭터 불러오기'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.load_kit'; bl_label=_i18n.english('저장된 마스터 / 캐릭터 불러오기'); bl_options={'REGISTER','UNDO'}
     filename_ext='.blend'; filter_glob:StringProperty(default='*.blend',options={'HIDDEN'})
-    reset:BoolProperty(name='중립 형태로 시작',default=False)
+    reset:BoolProperty(name=_i18n.english('중립 형태로 시작'),default=False)
     def invoke(self,ctx,event):
         folder=root(ctx)/'Masters'; folder.mkdir(parents=True,exist_ok=True); self.filepath=str(folder)+os.sep; ctx.window_manager.fileselect_add(self); return {'RUNNING_MODAL'}
     def run(self,ctx):
@@ -1722,7 +1723,7 @@ class CK_OT_load_kit(SafeOp,Operator,ImportHelper):
             raise
 
 class CK_OT_save_part(SafeOp,Operator):
-    bl_idname='ck.save_part'; bl_label='파츠 에셋 라이브러리 저장'; bl_options={'REGISTER'}
+    bl_idname='ck.save_part'; bl_label=_i18n.english('파츠 에셋 라이브러리 저장'); bl_options={'REGISTER'}
     def run(self,ctx):
         source=ctx.scene.ck.part_source or ctx.object
         if not source or source.type!='MESH' or META in source: raise ValueError('메시 파츠를 선택하세요.')
@@ -1739,10 +1740,10 @@ class CK_OT_save_part(SafeOp,Operator):
         try:
             write_blend(p/'part.blend',[o]); core.atomic_json(p/'manifest.json',{'schema':core.SCHEMA,'name':name,'object':o.name,'file':'part.blend','type':'Parts','source_scale':list(source.scale)})
         finally: bpy.data.objects.remove(o,do_unlink=True)
-        self.report({'INFO'},str(p))
+        self.report({'INFO'},_i18n.display(str(p)))
 
 class CK_OT_load_part(SafeOp,Operator,ImportHelper):
-    bl_idname='ck.load_part'; bl_label='라이브러리 파츠 불러오기'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.load_part'; bl_label=_i18n.english('라이브러리 파츠 불러오기'); bl_options={'REGISTER','UNDO'}
     filename_ext='.blend'; filter_glob:StringProperty(default='*.blend',options={'HIDDEN'})
     def invoke(self,ctx,event):
         folder=root(ctx)/'Parts'; folder.mkdir(parents=True,exist_ok=True); self.filepath=str(folder)+os.sep; ctx.window_manager.fileselect_add(self); return {'RUNNING_MODAL'}
@@ -1757,7 +1758,7 @@ class CK_OT_load_part(SafeOp,Operator,ImportHelper):
         ctx.scene.ck.part_source=o; ctx.scene.ck.part_name=d['name']; activate(ctx,o)
 
 class CK_OT_save_preset(SafeOp,Operator):
-    bl_idname='ck.save_preset'; bl_label='캐릭터 변형 프리셋 저장'; bl_options={'REGISTER'}
+    bl_idname='ck.save_preset'; bl_label=_i18n.english('캐릭터 변형 프리셋 저장'); bl_options={'REGISTER'}
     def run(self,ctx):
         b=require_body(ctx)
         if evaluate(b,ctx,True,False) is None:raise ValueError('Object Mode에서 프리셋을 저장하세요.')
@@ -1768,10 +1769,10 @@ class CK_OT_save_preset(SafeOp,Operator):
               'controls':{cid:matlist(local_matrix(o,b)) for cid,o in c['handles'].items()},
               'parts':{pid:p['offset'] for pid,p in d['parts'].items() if p['mode'] not in {'SURFACE','CURVE_FIT'}}}
         data['free_layers']=d.get('free_layers',[])
-        core.atomic_json(p/'preset.json',data); self.report({'INFO'},str(p))
+        core.atomic_json(p/'preset.json',data); self.report({'INFO'},_i18n.display(str(p)))
 
 class CK_OT_load_preset(SafeOp,Operator,ImportHelper):
-    bl_idname='ck.load_preset'; bl_label='변형 프리셋 불러오기'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.load_preset'; bl_label=_i18n.english('변형 프리셋 불러오기'); bl_options={'REGISTER','UNDO'}
     filename_ext='.json'; filter_glob:StringProperty(default='*.json',options={'HIDDEN'})
     def invoke(self,ctx,event):
         folder=root(ctx)/'Presets'; folder.mkdir(parents=True,exist_ok=True); self.filepath=str(folder)+os.sep; ctx.window_manager.fileselect_add(self); return {'RUNNING_MODAL'}
@@ -1802,7 +1803,7 @@ class CK_OT_load_preset(SafeOp,Operator,ImportHelper):
 
 # ---- Validation and non-destructive final mesh ------------------------------
 class CK_OT_refresh(SafeOp,Operator):
-    bl_idname='ck.refresh'; bl_label='데이터 재검사 및 미리보기 갱신'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.refresh'; bl_label=_i18n.english('데이터 재검사 및 미리보기 갱신'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); invalidate(b)
         if evaluate(b,ctx,True,False) is None:raise ValueError('Object Mode에서 갱신하세요.')
@@ -1810,7 +1811,7 @@ class CK_OT_refresh(SafeOp,Operator):
         LAST_ERROR=''
 
 class CK_OT_validate(SafeOp,Operator):
-    bl_idname='ck.validate'; bl_label='변형 품질 검사'; bl_options={'REGISTER'}
+    bl_idname='ck.validate'; bl_label=_i18n.english('변형 품질 검사'); bl_options={'REGISTER'}
     def run(self,ctx):
         b=require_body(ctx); invalidate(b); result=evaluate(b,ctx,True,False)
         if result is None:raise ValueError('Object Mode에서 검사하세요.')
@@ -1818,13 +1819,13 @@ class CK_OT_validate(SafeOp,Operator):
         q=core.quality(c['base'],result,c['edges'],c['faces']); m=mirror_mapping(b,c,c['d'])
         text=f"정점 {len(result)} / 단축 엣지 {q['short_edges']} / 과신장 {q['long_edges']} / 붕괴 면 {q['collapsed_faces']} / 대칭 {int(np.sum(m>=0))}/{len(m)}"
         ctx.scene.ck.status=text
-        self.report({'WARNING'} if q['short_edges']+q['long_edges']+q['collapsed_faces'] else {'INFO'},text)
+        self.report({'WARNING'} if q['short_edges']+q['long_edges']+q['collapsed_faces'] else {'INFO'},_i18n.display(text))
     def execute(self,ctx):
         try:
             if ctx.scene.ck.wizard_index>=0:raise ValueError('등록 마법사를 종료한 후 검사하세요.')
             if ctx.scene.ck.edit_owner:raise ValueError('마스터 편집을 먼저 완료하세요.')
             self.run(ctx); return {'FINISHED'}
-        except Exception as e: self.report({'ERROR'},str(e)); ctx.scene.ck.status='오류: '+str(e); return {'CANCELLED'}
+        except Exception as e: self.report({'ERROR'},_i18n.display(str(e))); ctx.scene.ck.status='오류: '+str(e); return {'CANCELLED'}
 
 # Freeform operates in the master's local space, after handle deformation.
 from . import freeform, profile
@@ -1891,7 +1892,7 @@ def make_record(s,seeds):
 
 
 class CK_OT_free_compare(SafeOp,Operator):
-    bl_idname='ck.free_compare';bl_label='자유 변형 전후 비교';bl_options={'UNDO'}
+    bl_idname='ck.free_compare';bl_label=_i18n.english('자유 변형 전후 비교');bl_options={'UNDO'}
     def run(self,ctx):
         b=require_body(ctx);previous=meta(b)
         require_no_mixed_shapes(b)
@@ -1905,17 +1906,17 @@ class CK_OT_free_compare(SafeOp,Operator):
 
 
 class CK_OT_character_design(SafeOp,Operator):
-    bl_idname='ck.character_design';bl_label='얼굴 · 팔 비율 디자인';bl_options={'REGISTER','UNDO'}
-    style:EnumProperty(name='스타일',items=[('CUSTOM','직접 조절',''),('SOFT','둥근 인상',''),('SHARP','날카로운 인상',''),('WIDE','활발한 인상','')])
-    eye:FloatProperty(name='눈 크기',min=-100,max=100)
-    tilt:FloatProperty(name='눈꼬리',min=-100,max=100)
-    spacing:FloatProperty(name='눈 사이 간격',min=-100,max=100)
-    nose:FloatProperty(name='코 돌출',min=-100,max=100)
-    mouth:FloatProperty(name='입 너비',min=-100,max=100)
-    smile:FloatProperty(name='입꼬리',min=-100,max=100)
-    jaw:FloatProperty(name='턱 폭 · 길이',min=-100,max=100)
-    upper:FloatProperty(name='위팔 길이 변화 (%)',min=-30,max=30)
-    lower:FloatProperty(name='아래팔 길이 변화 (%)',min=-30,max=30)
+    bl_idname='ck.character_design';bl_label=_i18n.english('얼굴 · 팔 비율 디자인');bl_options={'REGISTER','UNDO'}
+    style:EnumProperty(name=_i18n.english('스타일'),items=_i18n.items([('CUSTOM','직접 조절',''),('SOFT','둥근 인상',''),('SHARP','날카로운 인상',''),('WIDE','활발한 인상','')]))
+    eye:FloatProperty(name=_i18n.english('눈 크기'),min=-100,max=100)
+    tilt:FloatProperty(name=_i18n.english('눈꼬리'),min=-100,max=100)
+    spacing:FloatProperty(name=_i18n.english('눈 사이 간격'),min=-100,max=100)
+    nose:FloatProperty(name=_i18n.english('코 돌출'),min=-100,max=100)
+    mouth:FloatProperty(name=_i18n.english('입 너비'),min=-100,max=100)
+    smile:FloatProperty(name=_i18n.english('입꼬리'),min=-100,max=100)
+    jaw:FloatProperty(name=_i18n.english('턱 폭 · 길이'),min=-100,max=100)
+    upper:FloatProperty(name=_i18n.english('위팔 길이 변화 (%)'),min=-30,max=30)
+    lower:FloatProperty(name=_i18n.english('아래팔 길이 변화 (%)'),min=-30,max=30)
     def invoke(self,ctx,event):
         b=require_body(ctx)
         self.style='CUSTOM'
@@ -1927,12 +1928,12 @@ class CK_OT_character_design(SafeOp,Operator):
         l=self.layout;l.prop(self,'style')
         if self.style=='CUSTOM':
             for title,fields in [('눈',profile.FIELDS[:3]),('코 · 입 · 턱',profile.FIELDS[3:-2])]:
-                section=l.box();section.label(text=title)
+                section=l.box();section.label(text=_i18n.display(title))
                 for k in fields:section.prop(self,k,slider=True)
-        else:l.label(text='적용 후 다시 열면 세부 수치를 조절할 수 있습니다.')
-        arm=l.box();arm.label(text='팔 길이')
+        else:l.label(text=_i18n.display('적용 후 다시 열면 세부 수치를 조절할 수 있습니다.'))
+        arm=l.box();arm.label(text=_i18n.display('팔 길이'))
         arm.prop(self,'upper',slider=True);arm.prop(self,'lower',slider=True)
-        l.label(text='기존 디자인 레이어를 교체합니다. 손은 함께 이동합니다.')
+        l.label(text=_i18n.display('기존 디자인 레이어를 교체합니다. 손은 함께 이동합니다.'))
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b)
         if not profile.matches(c['base']):raise ValueError('전용 원본의 복제 마스터가 필요합니다.')
@@ -1945,7 +1946,7 @@ class CK_OT_character_design(SafeOp,Operator):
 
 
 class CK_OT_free_key(SafeOp,Operator):
-    bl_idname='ck.free_key';bl_label='현재 체형 키를 레이어로 전환';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.free_key';bl_label=_i18n.english('현재 체형 키를 레이어로 전환');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx);keys=active_shapes(b);sk=b.data.shape_keys
         if len(keys)!=1:raise ValueError('원하는 일반 체형 키 하나만 0 초과 1 이하로 켜세요.')
@@ -1966,21 +1967,21 @@ class CK_OT_free_key(SafeOp,Operator):
 
 
 class CK_OT_free_layer(SafeOp,Operator):
-    bl_idname='ck.free_layer';bl_label='자유 변형 조절';bl_options={'REGISTER','UNDO'}
-    action:EnumProperty(items=[(k,k,'') for k in ('ADD','EDIT','TOGGLE','REMOVE','UP','DOWN')])
+    bl_idname='ck.free_layer';bl_label=_i18n.english('자유 변형 조절');bl_options={'REGISTER','UNDO'}
+    action:EnumProperty(items=_i18n.items([(k,k,'') for k in ('ADD','EDIT','TOGGLE','REMOVE','UP','DOWN')]))
     index:IntProperty(default=-1)
     seed:IntProperty(default=-1)
-    label:StringProperty(name='이름')
-    mode:EnumProperty(items=FREE_MODES,name='방식')
-    radius:FloatProperty(name='반경 (% 대각선)',min=.01,max=100,default=4,precision=3)
-    hard:FloatProperty(name='중심 강도 범위',min=0,max=.95,default=.12)
-    mirror:BoolProperty(name='X 대칭')
-    gain:FloatProperty(name='적용 강도',min=0,max=1,default=1,subtype='FACTOR')
-    move:FloatVectorProperty(name='이동량',size=3,subtype='TRANSLATION',precision=5)
-    push:FloatProperty(name='돌출 거리',precision=5,subtype='DISTANCE')
-    scale:FloatVectorProperty(name='크기 변화 (%)',min=-95,max=300,size=3,precision=2)
-    axis:EnumProperty(items=FREE_AXES,name='회전축')
-    angle:FloatProperty(name='각도',subtype='ANGLE',min=-3.142,max=3.142)
+    label:StringProperty(name=_i18n.english('이름'))
+    mode:EnumProperty(items=_i18n.items(FREE_MODES),name=_i18n.english('방식'))
+    radius:FloatProperty(name=_i18n.english('반경 (% 대각선)'),min=.01,max=100,default=4,precision=3)
+    hard:FloatProperty(name=_i18n.english('중심 강도 범위'),min=0,max=.95,default=.12)
+    mirror:BoolProperty(name=_i18n.english('X 대칭'))
+    gain:FloatProperty(name=_i18n.english('적용 강도'),min=0,max=1,default=1,subtype='FACTOR')
+    move:FloatVectorProperty(name=_i18n.english('이동량'),size=3,subtype='TRANSLATION',precision=5)
+    push:FloatProperty(name=_i18n.english('돌출 거리'),precision=5,subtype='DISTANCE')
+    scale:FloatVectorProperty(name=_i18n.english('크기 변화 (%)'),min=-95,max=300,size=3,precision=2)
+    axis:EnumProperty(items=_i18n.items(FREE_AXES),name=_i18n.english('회전축'))
+    angle:FloatProperty(name=_i18n.english('각도'),subtype='ANGLE',min=-3.142,max=3.142)
     is_key:BoolProperty(default=False,options={'HIDDEN'})
     def invoke(self,ctx,event):
         if self.action=='REMOVE':return ctx.window_manager.invoke_confirm(self,event)
@@ -1997,7 +1998,7 @@ class CK_OT_free_layer(SafeOp,Operator):
         l.prop(self,'mode',expand=True);l.prop(self,'radius');l.prop(self,'hard',slider=True);l.prop(self,'mirror')
         if self.mode=='TWIST':l.prop(self,'axis',expand=True)
         l.prop(self,{'MOVE':'move','INFLATE':'push','TWIST':'angle','SCALE':'scale'}[self.mode])
-        if self.action=='ADD':l.label(text='편집 모드에서 선택해 둔 정점을 중심으로 적용')
+        if self.action=='ADD':l.label(text=_i18n.display('편집 모드에서 선택해 둔 정점을 중심으로 적용'))
     def run(self,ctx):
         b=require_body(ctx);layers=meta(b).get('free_layers',[]);i=self.index
         if self.action!='ADD' and not 0<=i<len(layers):raise ValueError('레이어를 다시 선택하세요.')
@@ -2022,8 +2023,8 @@ class CK_OT_free_layer(SafeOp,Operator):
 
 
 class CK_OT_free_drag(Operator):
-    bl_idname='ck.free_drag';bl_label='표면을 잡아 변형';bl_options={'UNDO','BLOCKING'}
-    bl_description='표면을 누른 채 드래그 · 휠 반경 · Shift 미세 · X/Y/Z 축 · Esc 취소'
+    bl_idname='ck.free_drag';bl_label=_i18n.english('표면을 잡아 변형');bl_options={'UNDO','BLOCKING'}
+    bl_description=_i18n.english('표면을 누른 채 드래그 · 휠 반경 · Shift 미세 · X/Y/Z 축 · Esc 취소')
     def invoke(self,ctx,event):
         global FREE_DRAG
         if not ctx.area or ctx.area.type!='VIEW_3D' or FREE_DRAG:return {'CANCELLED'}
@@ -2054,7 +2055,7 @@ class CK_OT_free_drag(Operator):
             FREE_DRAG=True
             return {'RUNNING_MODAL'}
         except Exception as e:
-            self.report({'ERROR'},str(e));return {'CANCELLED'}
+            self.report({'ERROR'},_i18n.display(str(e)));return {'CANCELLED'}
     def outline(self):
         """Draw isolines of the actual connected weights on the preview surface."""
         global FREE_GUIDE_DRAWS
@@ -2171,7 +2172,7 @@ class CK_OT_free_drag(Operator):
             self.area.tag_redraw()
             return {'RUNNING_MODAL'}
         except Exception as e:
-            self.cancel(ctx);self.report({'ERROR'},str(e));return {'CANCELLED'}
+            self.cancel(ctx);self.report({'ERROR'},_i18n.display(str(e)));return {'CANCELLED'}
 
 
 def draw_free(l,s,b,d):
@@ -2179,74 +2180,74 @@ def draw_free(l,s,b,d):
     hidden=bool(layers and d.get('free_hidden'))
     if hidden:
         box=l.box()
-        box.label(text='변형 전 비교 중',icon='HIDE_ON')
-        box.operator('ck.free_compare',text='편집으로 돌아가기',icon='LOOP_BACK')
+        box.label(text=_i18n.display('변형 전 비교 중'),icon='HIDE_ON')
+        box.operator('ck.free_compare',text=_i18n.display('편집으로 돌아가기'),icon='LOOP_BACK')
         return
     if d.get('basis_hash')==profile.HASH:
         row=l.row();row.scale_y=1.25
-        row.operator('ck.character_design',text='얼굴 프리셋 · 팔 길이',icon='MOD_ARMATURE')
+        row.operator('ck.character_design',text=_i18n.display('얼굴 프리셋 · 팔 길이'),icon='MOD_ARMATURE')
     box=l.box()
-    box.label(text='표면 조절',icon='MOD_SMOOTH')
+    box.label(text=_i18n.display('표면 조절'),icon='MOD_SMOOTH')
     row=box.row(align=True)
     row.prop(s,'free_mode',expand=True)
     if s.free_mode=='TWIST':box.prop(s,'free_axis',expand=True)
-    box.prop(s,'free_radius',text='반경 (%)')
+    box.prop(s,'free_radius',text=_i18n.display('반경 (%)'))
     row=box.row(align=True)
     row.prop(s,'free_mirror',toggle=True,icon='MOD_MIRROR')
     row.prop(s,'free_guides',toggle=True,icon='OVERLAY')
     row=box.row();row.scale_y=1.35
-    row.operator('ck.free_drag',text={'MOVE':'잡아 이동','INFLATE':'밀기 · 당기기','SCALE':'크기 조절','TWIST':'비틀기'}[s.free_mode],icon='ORIENTATION_VIEW')
-    box.label(text='휠 반경 · Shift 미세 · Esc 취소')
-    advanced=fold(box,s,'ui_free_more','정밀 설정 · 수치 입력')
+    row.operator('ck.free_drag',text=_i18n.display({'MOVE':'잡아 이동','INFLATE':'밀기 · 당기기','SCALE':'크기 조절','TWIST':'비틀기'}[s.free_mode]),icon='ORIENTATION_VIEW')
+    box.label(text=_i18n.display('휠 반경 · Shift 미세 · Esc 취소'))
+    advanced=fold(box,s,'ui_free_more',_i18n.display('정밀 설정 · 수치 입력'))
     if advanced:
         advanced.prop(s,'free_hard',slider=True)
         advanced.prop(s,'free_label')
-        advanced.operator('ck.free_layer',text='선택 정점으로 수치 조절',icon='ADD').action='ADD'
-        advanced.label(text='이동 외 도구는 좌우로 드래그')
-        advanced.label(text='X/Y/Z 축 고정 · 같은 키로 해제')
+        advanced.operator('ck.free_layer',text=_i18n.display('선택 정점으로 수치 조절'),icon='ADD').action='ADD'
+        advanced.label(text=_i18n.display('이동 외 도구는 좌우로 드래그'))
+        advanced.label(text=_i18n.display('X/Y/Z 축 고정 · 같은 키로 해제'))
     if active_shapes(b):box.operator('ck.free_key',icon='SHAPEKEY_DATA')
     if not layers:
-        box.operator('ck.load_preset',text='프리셋 불러오기',icon='FILE_FOLDER')
+        box.operator('ck.load_preset',text=_i18n.display('프리셋 불러오기'),icon='FILE_FOLDER')
         return
     stack=l.box()
     row=stack.row(align=True)
-    row.label(text=f"레이어 {sum(r['on'] for r in layers)} / {len(layers)}")
-    row.operator('ck.free_compare',text='변형 전 보기',icon='HIDE_OFF')
+    row.label(text=_i18n.display(f"레이어 {sum(r['on'] for r in layers)} / {len(layers)}"))
+    row.operator('ck.free_compare',text=_i18n.display('변형 전 보기'),icon='HIDE_OFF')
     if len(layers)>5 or s.free_filter:
-        stack.prop(s,'free_filter',text='',icon='VIEWZOOM')
+        stack.prop(s,'free_filter',text=_i18n.display(''),icon='VIEWZOOM')
     kw=s.free_filter.strip().casefold()
     entries=[(i,r) for i,r in enumerate(layers) if kw in r['label'].casefold()]
     pages=max(1,(len(entries)+7)//8)
     page=pages if s.free_page==0 else min(pages,s.free_page)
     if pages>1:
         row=stack.row(align=True)
-        row.operator('ck.layer_page',text='',icon='TRIA_LEFT').page=max(1,page-1)
-        row.label(text=f'{page} / {pages}')
-        row.operator('ck.layer_page',text='',icon='TRIA_RIGHT').page=0 if page+1>=pages else page+1
-    if not entries:stack.label(text='일치하는 레이어가 없습니다.')
+        row.operator('ck.layer_page',text=_i18n.display(''),icon='TRIA_LEFT').page=max(1,page-1)
+        row.label(text=_i18n.display(f'{page} / {pages}'))
+        row.operator('ck.layer_page',text=_i18n.display(''),icon='TRIA_RIGHT').page=0 if page+1>=pages else page+1
+    if not entries:stack.label(text=_i18n.display('일치하는 레이어가 없습니다.'))
     for i,r in entries[8*(page-1):8*page]:
         row=stack.row(align=True)
         def button(action,icon,text='',enabled=True):
             cell=row.row(align=True);cell.enabled=enabled
-            op=cell.operator('ck.free_layer',text=text,icon=icon)
+            op=cell.operator('ck.free_layer',text=_i18n.display(text),icon=icon)
             op.action=action;op.index=i
         button('TOGGLE','HIDE_OFF' if r['on'] else 'HIDE_ON')
         if r['mode']=='PROFILE':
-            row.operator('ck.character_design',text=r['label'])
+            row.operator('ck.character_design',text=_i18n.display(r['label']))
         else:
             button('EDIT','PREFERENCES',f"{r['label']}  {r['gain']:.0%}")
             button('UP','TRIA_UP',enabled=i>0)
             button('DOWN','TRIA_DOWN',enabled=i<len(layers)-1)
         button('REMOVE','X')
     row=stack.row(align=True)
-    row.operator('ck.save_preset',text='프리셋 저장',icon='FILE_TICK')
-    row.operator('ck.load_preset',text='불러오기',icon='FILE_FOLDER')
-    stack.operator('ck.bake',text='독립 메시 생성',icon='MESH_DATA')
-    if not d['controls']:stack.operator('ck.reset',text='전체 초기화').all=True
+    row.operator('ck.save_preset',text=_i18n.display('프리셋 저장'),icon='FILE_TICK')
+    row.operator('ck.load_preset',text=_i18n.display('불러오기'),icon='FILE_FOLDER')
+    stack.operator('ck.bake',text=_i18n.display('독립 메시 생성'),icon='MESH_DATA')
+    if not d['controls']:stack.operator('ck.reset',text=_i18n.display('전체 초기화')).all=True
 
 
 class CK_OT_layer_page(Operator):
-    bl_idname='ck.layer_page';bl_label='레이어 페이지 이동'
+    bl_idname='ck.layer_page';bl_label=_i18n.english('레이어 페이지 이동')
     page:IntProperty(min=0)
     def execute(self,ctx):
         ctx.scene.ck.free_page=self.page
@@ -2254,8 +2255,8 @@ class CK_OT_layer_page(Operator):
 
 
 class CK_OT_bake(SafeOp,Operator):
-    bl_idname='ck.bake'; bl_label='독립 캐릭터 메시 복제 확정'; bl_options={'REGISTER','UNDO'}
-    keep_keys:BoolProperty(name='기존 표정키 근사 유지',default=True)
+    bl_idname='ck.bake'; bl_label=_i18n.english('독립 캐릭터 메시 복제 확정'); bl_options={'REGISTER','UNDO'}
+    keep_keys:BoolProperty(name=_i18n.english('기존 표정키 근사 유지'),default=True)
     def run(self,ctx):
         b=require_body(ctx); require_no_mixed_shapes(b)
         if meta(b).get('free_layers') and meta(b).get('free_hidden'):raise ValueError('전후 비교를 종료하고 확정하세요.')
@@ -2298,10 +2299,10 @@ class CK_OT_bake(SafeOp,Operator):
                 if k in part: del part[k]
         activate(ctx,o)
         for part in coll.objects: part.select_set(True)
-        self.report({'WARNING'},'독립 메시 생성 완료. 기존 표정키는 위치 델타 근사 유지, 본/웨이트·관통은 수동 검증 필요.')
+        self.report({'WARNING'},_i18n.display('독립 메시 생성 완료. 기존 표정키는 위치 델타 근사 유지, 본/웨이트·관통은 수동 검증 필요.'))
 
 class CK_OT_open_library(SafeOp,Operator):
-    bl_idname='ck.open_library'; bl_label='라이브러리 폴더 열기'
+    bl_idname='ck.open_library'; bl_label=_i18n.english('라이브러리 폴더 열기')
     def run(self,ctx):
         p=root(ctx); p.mkdir(parents=True,exist_ok=True); bpy.ops.wm.path_open(filepath=str(p))
 
@@ -2331,7 +2332,7 @@ def update_socket_guide(b,c,result,selected=''):
     obj.data.clear_geometry(); obj.data.from_pydata(pts,lines,[]); obj.data.update()
 
 class CK_OT_socket_guide(SafeOp,Operator):
-    bl_idname='ck.socket_guide'; bl_label='뷰포트 소켓 연결선 표시/숨김'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.socket_guide'; bl_label=_i18n.english('뷰포트 소켓 연결선 표시/숨김'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); obj=guide_object(b)
         if obj:
@@ -2344,13 +2345,13 @@ class CK_OT_socket_guide(SafeOp,Operator):
         update_socket_guide(b,c,c.get('visible',result),ctx.scene.ck.socket_id)
 
 class CK_OT_socket_parent_candidate(SafeOp,Operator):
-    bl_idname='ck.socket_parent_candidate'; bl_label='부모 소켓 후보 지정'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.socket_parent_candidate'; bl_label=_i18n.english('부모 소켓 후보 지정'); bl_options={'REGISTER','UNDO'}
     socket:StringProperty()
     def run(self,ctx):
         b=require_body(ctx); socket_record(meta(b),self.socket); ctx.scene.ck.socket_parent_id=self.socket
 
 class CK_OT_reparent_socket(SafeOp,Operator):
-    bl_idname='ck.reparent_socket'; bl_label='선택 소켓을 지정 부모에 연결'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.reparent_socket'; bl_label=_i18n.english('선택 소켓을 지정 부모에 연결'); bl_options={'REGISTER','UNDO'}
     clear:BoolProperty(default=False)
     def run(self,ctx):
         b=require_body(ctx); require_no_mixed_shapes(b); c=get_cache(b); d=meta(b); s=ctx.scene.ck; sid=s.socket_id; node=socket_record(d,sid)
@@ -2363,7 +2364,7 @@ class CK_OT_reparent_socket(SafeOp,Operator):
         node['parent']=parent; face.socket_tree(c['base'],c['base'],d['sockets']); put(b,d); evaluate(b,ctx,True,False)
 
 class CK_OT_unlink_socket(SafeOp,Operator):
-    bl_idname='ck.unlink_socket'; bl_label='선택 파츠의 계층 소켓 해제 (기존 소켓 복원)'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.unlink_socket'; bl_label=_i18n.english('선택 파츠의 계층 소켓 해제 (기존 소켓 복원)'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]
         if not p.get('socket'):raise ValueError('계층 소켓에 연결된 파츠를 선택하세요.')
@@ -2407,7 +2408,7 @@ def socket_record(d,sid):
     return d['sockets'][sid]
 
 class CK_OT_clip_region(SafeOp,Operator):
-    bl_idname='ck.clip_region'; bl_label='선택 영역에 웨이트 제한'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.clip_region'; bl_label=_i18n.english('선택 영역에 웨이트 제한'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); cid=require_control(ctx,b,d); ids=selected_vertices(ctx,b); c=get_cache(b)
         if not ids: raise ValueError('Edit Mode에서 변형 허용 영역을 선택하세요.')
@@ -2419,7 +2420,7 @@ class CK_OT_clip_region(SafeOp,Operator):
         evaluate(b,ctx,True,False)
 
 class CK_OT_volume_patch(SafeOp,Operator):
-    bl_idname='ck.volume_patch'; bl_label='선택 영역으로 독립 볼륨 등록'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.volume_patch'; bl_label=_i18n.english('선택 영역으로 독립 볼륨 등록'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); s=ctx.scene.ck; ids=selected_vertices(ctx,b); c=get_cache(b); d=meta(b)
         if any(not np.allclose(arr(local_matrix(o,b)),np.array(d['controls'][i]['rest']),atol=1e-6) for i,o in c['handles'].items()): raise ValueError('전체 초기화 후 볼륨을 등록하세요.')
@@ -2446,7 +2447,7 @@ class CK_OT_volume_patch(SafeOp,Operator):
         put(b,d);select_control(ctx,b,cid);evaluate(b,ctx,True,False)
 
 class CK_OT_face_radius(SafeOp,Operator):
-    bl_idname='ck.face_radius'; bl_label='얼굴 부위별 권장 반경'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.face_radius'; bl_label=_i18n.english('얼굴 부위별 권장 반경'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         s=ctx.scene.ck
         sizes={'ORBIT':3.,'EYE_IN':1.1,'EYE_OUT':1.1,'EYE_UP':1.2,'EYE_LOW':1.2,'BROW':1.8,'BROW_IN':1.,'BROW_OUT':1.,'BROW_ARCH':1.3,'NOSE_ROOT':1.6,'NOSE_BRIDGE':1.8,'NOSE':1.5,'NOSTRIL':.9,'NOSE_WING':1.2,'COLUMELLA':.7,'PHILTRUM':1.1,'MOUTH_CENTER':2.5,'MOUTH':1.5,'LIP':1.1,'LIP_UP':.9,'LIP_LOW':.9,'LIP_BOW':.65,'LIP_EDGE':.8,'CHIN_CREASE':1.2,'CHIN':3.,'JAW':3.5,'JAW_HINGE':4.,'CHEEK':3.5,'CHEEK_PAD':3.,'NASOLABIAL':1.3,'TEMPLE':3.,'FOREHEAD':3.,'EYE_BAG':1.3}
@@ -2459,7 +2460,7 @@ class CK_OT_face_radius(SafeOp,Operator):
         else: s.kind='SURFACE'
 
 class CK_OT_add_socket(SafeOp,Operator):
-    bl_idname='ck.add_socket'; bl_label='선택 정점으로 계층 소켓 등록'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.add_socket'; bl_label=_i18n.english('선택 정점으로 계층 소켓 등록'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); s=ctx.scene.ck; d=meta(b); ids=selected_vertices(ctx,b); c=get_cache(b)
         parent=s.socket_id if s.socket_child else None
@@ -2477,14 +2478,14 @@ class CK_OT_add_socket(SafeOp,Operator):
         put(b,d); s.socket_id=sid; evaluate(b,ctx,True,False)
 
 class CK_OT_select_socket(SafeOp,Operator):
-    bl_idname='ck.select_socket'; bl_label='소켓 선택'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.select_socket'; bl_label=_i18n.english('소켓 선택'); bl_options={'REGISTER','UNDO'}
     socket:StringProperty()
     def run(self,ctx):
         b=require_body(ctx); socket_record(meta(b),self.socket); ctx.scene.ck.socket_id=self.socket
         c=get_cache(b); update_socket_guide(b,c,c.get('visible',c['result']),self.socket)
 
 class CK_OT_socket_anchors(SafeOp,Operator):
-    bl_idname='ck.socket_anchors'; bl_label='소켓 기준점 확인 (Edit Mode)'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.socket_anchors'; bl_label=_i18n.english('소켓 기준점 확인 (Edit Mode)'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); node=socket_record(d,ctx.scene.ck.socket_id)
         while node['mode']=='FOLLOW': node=socket_record(d,node['parent'])
@@ -2493,7 +2494,7 @@ class CK_OT_socket_anchors(SafeOp,Operator):
         bpy.ops.object.mode_set(mode='EDIT')
 
 class CK_OT_mirror_socket(SafeOp,Operator):
-    bl_idname='ck.mirror_socket'; bl_label='선택 소켓 좌우 대칭 복제'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.mirror_socket'; bl_label=_i18n.english('선택 소켓 좌우 대칭 복제'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); s=ctx.scene.ck; d=meta(b); c=get_cache(b); sid=s.socket_id; node=socket_record(d,sid); nodes=d['sockets']
         if node.get('pair'): raise ValueError('이미 대칭 쌍이 있습니다.')
@@ -2514,7 +2515,7 @@ class CK_OT_mirror_socket(SafeOp,Operator):
         put(b,d); s.socket_id=new; evaluate(b,ctx,True,False)
 
 class CK_OT_link_socket(SafeOp,Operator):
-    bl_idname='ck.link_socket'; bl_label='선택 파츠를 선택 소켓에 연결 (현재 위치 유지)'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.link_socket'; bl_label=_i18n.english('선택 파츠를 선택 소켓에 연결 (현재 위치 유지)'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); sid=ctx.scene.ck.socket_id; node=socket_record(d,sid); pid=require_part(ctx,b,d); p=d['parts'][pid]
         if p['mode'] in {'SURFACE','CURVE_FIT'}: raise ValueError('표면 파츠에는 별도 피팅을 사용하세요.')
@@ -2525,7 +2526,7 @@ class CK_OT_link_socket(SafeOp,Operator):
         put(b,d); evaluate(b,ctx,True,False); activate(ctx,o)
 
 class CK_OT_remove_socket(SafeOp,Operator):
-    bl_idname='ck.remove_socket'; bl_label='선택 소켓 삭제 (참조 없을 때만)'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.remove_socket'; bl_label=_i18n.english('선택 소켓 삭제 (참조 없을 때만)'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); d=meta(b); sid=ctx.scene.ck.socket_id; node=socket_record(d,sid); nodes=d['sockets']
         if any(n.get('parent')==sid for n in nodes.values()) or any(p.get('socket')==sid for p in d['parts'].values()): raise ValueError('하위 소켓 또는 연결된 파츠를 먼저 해제/재등록하세요.')
@@ -2533,7 +2534,7 @@ class CK_OT_remove_socket(SafeOp,Operator):
         del nodes[sid]; ctx.scene.ck.socket_id=''; put(b,d); evaluate(b,ctx,True,False)
 
 class CK_OT_fit_curve(SafeOp,Operator):
-    bl_idname='ck.fit_curve'; bl_label='선택 얼굴 영역에 파츠 굴곡 피팅'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.fit_curve'; bl_label=_i18n.english('선택 얼굴 영역에 파츠 굴곡 피팅'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); s=ctx.scene.ck; d=meta(b); pid=require_part(ctx,b,d); p=d['parts'][pid]; obj=objects_for(b,PID)[pid]
         ids=set(selected_vertices(ctx,b)); c=get_cache(b)
@@ -2564,7 +2565,7 @@ class CK_OT_fit_curve(SafeOp,Operator):
         set_local(obj,b,desired); write_curve_key(obj,coords); put(b,d); evaluate(b,ctx,True,False); activate(ctx,obj)
 
 class CK_OT_shape_reference(SafeOp,Operator):
-    bl_idname='ck.shape_reference'; bl_label='현재 중립/표정 기준 스냅샷 저장'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.shape_reference'; bl_label=_i18n.english('현재 중립/표정 기준 스냅샷 저장'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); require_no_mixed_shapes(b)
         if meta(b).get('free_layers') and meta(b).get('free_hidden'):raise ValueError('전후 비교를 종료하고 확정하세요.')
@@ -2574,7 +2575,7 @@ class CK_OT_shape_reference(SafeOp,Operator):
         key.relative_key=b.data.shape_keys.reference_key; key.data.foreach_set('co',np.asarray(result,np.float32).ravel()); key.value=0; key.mute=True; b.data.update()
 
 class CK_OT_capture_shape(SafeOp,Operator):
-    bl_idname='ck.capture_shape'; bl_label='현재 조작값을 표준 Shape Key로 저장'; bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.capture_shape'; bl_label=_i18n.english('현재 조작값을 표준 Shape Key로 저장'); bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx); require_no_mixed_shapes(b); s=ctx.scene.ck; name=s.shape_name.strip()
         if not name or name.startswith('CK_') or name==b.data.shape_keys.reference_key.name: raise ValueError('예약되지 않은 쉐이프키 이름을 입력하세요.')
@@ -2592,8 +2593,8 @@ class CK_OT_capture_shape(SafeOp,Operator):
             try:
                 if bpy.ops.ck.reset('EXEC_DEFAULT',all=True)!={'FINISHED'}:raise ValueError('조작점 초기화 실패')
             except Exception as exc:
-                self.report({'WARNING'},'Shape Key는 저장했지만 초기화에 실패했습니다: '+str(exc))
-        self.report({'INFO'},'몸체 Shape Key 저장 (값 0). 파츠는 별도이며, 스냅샷 차이 모드는 현재 조작점 유지.')
+                self.report({'WARNING'},_i18n.display('Shape Key는 저장했지만 초기화에 실패했습니다: '+str(exc)))
+        self.report({'INFO'},_i18n.display('몸체 Shape Key 저장 (값 0). 파츠는 별도이며, 스냅샷 차이 모드는 현재 조작점 유지.'))
 
 
 # ---- Editable master and additional controls --------------------------------
@@ -2622,7 +2623,7 @@ def edit_body(ctx):
     return b
 
 class CK_OT_center_plane(SafeOp,Operator):
-    bl_idname='ck.center_plane';bl_label='중심선 위치 적용';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.center_plane';bl_label=_i18n.english('중심선 위치 적용');bl_options={'REGISTER','UNDO'}
     automatic:BoolProperty(default=False)
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);s=ctx.scene.ck;c=get_cache(b)
@@ -2632,7 +2633,7 @@ class CK_OT_center_plane(SafeOp,Operator):
         d['plane']=value;s.plane=value;put(b,d);WIZ_GEOM.pop(b.as_pointer(),None)
 
 class CK_OT_edit_master(SafeOp,Operator):
-    bl_idname='ck.edit_master';bl_label='마스터 Basis 편집 시작';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.edit_master';bl_label=_i18n.english('마스터 Basis 편집 시작');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);neutral_controls(b,d,objects_for(b,CID))
         c=get_cache(b)
@@ -2658,7 +2659,7 @@ class CK_OT_edit_master(SafeOp,Operator):
             clear_edit_snapshot(b);raise
 
 class CK_OT_rebase_master(SafeOp,Operator):
-    bl_idname='ck.rebase_master';bl_label='수정한 Basis를 새 기준으로 적용';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.rebase_master';bl_label=_i18n.english('수정한 Basis를 새 기준으로 적용');bl_options={'REGISTER','UNDO'}
     edit_safe=True
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
@@ -2680,7 +2681,7 @@ class CK_OT_rebase_master(SafeOp,Operator):
             reference=old_coords
         reference_ok=reference is not None and reference.shape==new.shape and base_hash(reference)==d['basis_hash']
         if h and base_hash(new)!=d['basis_hash'] and not reference_ok:
-            self.report({'WARNING'},'이전 좌표 스냅샷이 없어 기준점 위치는 유지합니다. 수정한 모델에서 위치를 재확인하세요.')
+            self.report({'WARNING'},_i18n.display('이전 좌표 스냅샷이 없어 기준점 위치는 유지합니다. 수정한 모델에서 위치를 재확인하세요.'))
         before=b[META];matrices={i:matlist(local_matrix(o,b)) for i,o in h.items()}
         next_rest={}
         for cid,info in d['controls'].items():
@@ -2707,11 +2708,11 @@ class CK_OT_rebase_master(SafeOp,Operator):
         clear_edit_snapshot(b)
         if s.edit_owner==b:s.live=s.edit_saved_live;s.edit_owner=None
         LAST_ERROR='';s.body=b;activate(ctx,b)
-        if sk and sk.key_blocks.get(REF_KEY):self.report({'WARNING'},'기존 표정 스냅샷은 이전 기준입니다. 다시 저장하세요.')
-        if sk and len(sk.key_blocks)>2:self.report({'WARNING'},'기존 표정키는 보존했습니다. 수정 후 표정 변형을 확인하세요.')
+        if sk and sk.key_blocks.get(REF_KEY):self.report({'WARNING'},_i18n.display('기존 표정 스냅샷은 이전 기준입니다. 다시 저장하세요.'))
+        if sk and len(sk.key_blocks)>2:self.report({'WARNING'},_i18n.display('기존 표정키는 보존했습니다. 수정 후 표정 변형을 확인하세요.'))
 
 class CK_OT_clean_copy(SafeOp,Operator):
-    bl_idname='ck.clean_copy';bl_label='수정된 Basis 일반 메시로 복제';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.clean_copy';bl_label=_i18n.english('수정된 Basis 일반 메시로 복제');bl_options={'REGISTER','UNDO'}
     edit_safe=True
     def run(self,ctx):
         b=edit_body(ctx);d=meta(b);s=ctx.scene.ck
@@ -2747,7 +2748,7 @@ class CK_OT_clean_copy(SafeOp,Operator):
             raise
         # Keep the old master untouched, and do not resume evaluation of an invalid basis.
         s.edit_owner=None;s.live=False;s.body=None
-        self.report({'INFO'},'일반 메시 복제 완료. 기존 마스터 및 연결 파츠는 원래 컬렉션에 보존됩니다.')
+        self.report({'INFO'},_i18n.display('일반 메시 복제 완료. 기존 마스터 및 연결 파츠는 원래 컬렉션에 보존됩니다.'))
 
 def remove_controls(b,ids):
     d=meta(b);h=objects_for(b,CID);ids=set(ids)
@@ -2806,8 +2807,8 @@ def regenerate_control_weights(b,c,cid,point,radius,hardness,adaptive,arm_enable
     return w
 
 class CK_OT_repair_arm_weights(SafeOp,Operator):
-    bl_idname='ck.repair_arm_weights';bl_label='팔 기준점·전체 웨이트 보정';bl_options={'REGISTER','UNDO'}
-    keep_pivots:BoolProperty(name='기존 피벗 위치 유지',default=False)
+    bl_idname='ck.repair_arm_weights';bl_label=_i18n.english('팔 기준점·전체 웨이트 보정');bl_options={'REGISTER','UNDO'}
+    keep_pivots:BoolProperty(name=_i18n.english('기존 피벗 위치 유지'),default=False)
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=meta(b);s=ctx.scene.ck;h=c['handles']
@@ -2844,10 +2845,10 @@ class CK_OT_repair_arm_weights(SafeOp,Operator):
             for i,w in previous.items():write_weights(b,d['controls'][i]['group'],w)
             for i in sorted(h,key=lambda k:levels[k]):set_local(h[i],b,previous_m[i])
             b[META]=before;invalidate(b);raise
-        self.report({'WARNING'} if skipped else {'INFO'},f'{len(plans)}개 자동 팔 웨이트 보정 / {skipped}개 추정 불가로 유지. 수동 그룹 유지.')
+        self.report({'WARNING'} if skipped else {'INFO'},_i18n.display(f'{len(plans)}개 자동 팔 웨이트 보정 / {skipped}개 추정 불가로 유지. 수동 그룹 유지.'))
 
 class CK_OT_rebuild_weights(SafeOp,Operator):
-    bl_idname='ck.rebuild_weights';bl_label='자동 웨이트 일괄 보정';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.rebuild_weights';bl_label=_i18n.english('자동 웨이트 일괄 보정');bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];s=ctx.scene.ck
@@ -2880,10 +2881,10 @@ class CK_OT_rebuild_weights(SafeOp,Operator):
             for cid,w in previous.items():write_weights(b,d['controls'][cid]['group'],w)
             b[META]=before;invalidate(b);raise
         s.blend_mode=d.get('blend_mode','BALANCED')
-        self.report({'INFO'},f'{len(plans)}개 자동 웨이트 보정 / {len(d["controls"])-len(plans)}개 보존')
+        self.report({'INFO'},_i18n.display(f'{len(plans)}개 자동 웨이트 보정 / {len(d["controls"])-len(plans)}개 보존'))
 
 class CK_OT_repair_body_chains(SafeOp,Operator):
-    bl_idname='ck.repair_body_chains';bl_label='목·하체 연속 웨이트 보정';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.repair_body_chains';bl_label=_i18n.english('목·하체 연속 웨이트 보정');bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=meta(b)
@@ -2907,11 +2908,11 @@ class CK_OT_repair_body_chains(SafeOp,Operator):
         except Exception:
             for group,w in old.items():write_weights(b,group,w)
             b[META]=before;invalidate(b);raise
-        self.report({'WARNING'} if skipped else {'INFO'},f'{len(plans)}개 목·하체 연속 보정 / {skipped}개 유지. 피벗 위치·수동 웨이트 보존.')
+        self.report({'WARNING'} if skipped else {'INFO'},_i18n.display(f'{len(plans)}개 목·하체 연속 보정 / {skipped}개 유지. 피벗 위치·수동 웨이트 보존.'))
 
 
 class CK_OT_refine_pivot(SafeOp,Operator):
-    bl_idname='ck.refine_pivot';bl_label='두 기준점 사이 추가 피벗';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.refine_pivot';bl_label=_i18n.english('두 기준점 사이 추가 피벗');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];h=c['handles'];s=ctx.scene.ck
         neutral_controls(b,d,h)
@@ -2934,7 +2935,7 @@ class CK_OT_refine_pivot(SafeOp,Operator):
         select_control(ctx,b,cid);apply_visibility(ctx,b,cid);evaluate(b,ctx,True,False)
 
 class CK_OT_add_patch_pivot(SafeOp,Operator):
-    bl_idname='ck.add_patch_pivot';bl_label='선택 정점으로 추가 피벗';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.add_patch_pivot';bl_label=_i18n.english('선택 정점으로 추가 피벗');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx);s=ctx.scene.ck
         ids=selected_vertices(ctx,b);c=get_cache(b);d=c['d']
@@ -2956,7 +2957,7 @@ class CK_OT_add_patch_pivot(SafeOp,Operator):
         select_control(ctx,b,cid);apply_visibility(ctx,b,cid);evaluate(b,ctx,True,False)
 
 class CK_OT_adjust_pivot(SafeOp,Operator):
-    bl_idname='ck.adjust_pivot';bl_label='선택 피벗을 3D 커서 위치로 재설정';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.adjust_pivot';bl_label=_i18n.english('선택 피벗을 3D 커서 위치로 재설정');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];h=c['handles'];s=ctx.scene.ck
         neutral_controls(b,d,h);cid=require_control(ctx,b,d);info=d['controls'][cid]
@@ -2979,7 +2980,7 @@ class CK_OT_adjust_pivot(SafeOp,Operator):
             b[META]=before;prior=json.loads(before)
             for i in sorted(h,key=lambda k:core.depths(prior['controls'])[k]):set_local(h[i],b,old_rest[i])
             invalidate(b);raise
-        self.report({'INFO'},'피벗만 이동했습니다. 필요하면 선택 웨이트 재생성을 실행하세요.')
+        self.report({'INFO'},_i18n.display('피벗만 이동했습니다. 필요하면 선택 웨이트 재생성을 실행하세요.'))
 
 # ---- Automatic topology-aware secondary pivots ----------------------------
 def detail_response_records(b,c):
@@ -3053,18 +3054,18 @@ def detail_summary(s,b,plans,stats,verb):
     return s.detail_report
 
 class CK_OT_analyze_detail(SafeOp,Operator):
-    bl_idname='ck.analyze_detail';bl_label='자동 세밀화 분석'
+    bl_idname='ck.analyze_detail';bl_label=_i18n.english('자동 세밀화 분석')
     def run(self,ctx):
         b=require_body(ctx);c,plans,stats=detail_plans(ctx,b)
-        self.report({'INFO'},detail_summary(ctx.scene.ck,b,plans,stats,'생성 가능'))
+        self.report({'INFO'},_i18n.display(detail_summary(ctx.scene.ck,b,plans,stats,'생성 가능')))
 
 class CK_OT_generate_detail(SafeOp,Operator):
-    bl_idname='ck.generate_detail';bl_label='자동 세밀 피벗 생성';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.generate_detail';bl_label=_i18n.english('자동 세밀 피벗 생성');bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx);s=ctx.scene.ck;c,plans,stats=detail_plans(ctx,b);d=meta(b)
         if not plans:
-            self.report({'INFO'},detail_summary(s,b,plans,stats,'추가 가능'));return
+            self.report({'INFO'},_i18n.display(detail_summary(s,b,plans,stats,'추가 가능')));return
         if d.get('blend_mode','BALANCED')!='DIRECT':
             raise ValueError('기존 변형 보존을 위해 고급 변형 설정의 겹침 방식을 정밀(DIRECT)로 변경·적용하세요.')
         before=b[META];prior_groups={g.name for g in b.vertex_groups};prior_objects=set(coll_for(b).objects)
@@ -3096,10 +3097,10 @@ class CK_OT_generate_detail(SafeOp,Operator):
             raise
         s.section='MORPH';s.control_filter='ALL';s.control_search='';s.show_only_selected=False;s.detail_display='ALL'
         select_control(ctx,b,next(iter(new.values())));apply_visibility(ctx,b)
-        self.report({'INFO'},detail_summary(s,b,plans,stats,'생성 완료'))
+        self.report({'INFO'},_i18n.display(detail_summary(s,b,plans,stats,'생성 완료')))
 
 class CK_OT_remove_detail(SafeOp,Operator):
-    bl_idname='ck.remove_detail';bl_label='자동 생성 세밀점 일괄 제거';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.remove_detail';bl_label=_i18n.english('자동 생성 세밀점 일괄 제거');bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];s=ctx.scene.ck
@@ -3108,11 +3109,11 @@ class CK_OT_remove_detail(SafeOp,Operator):
         if not ids:raise ValueError('자동 생성한 세밀점이 없습니다.')
         remove_controls(b,ids);activate(ctx,b);evaluate(b,ctx,True,False)
         s.detail_report_owner=str(b.get(OWNER,''));s.detail_report=f'자동 세밀점 {len(ids)}개 제거 · 기존 기준점 유지'
-        self.report({'INFO'},s.detail_report)
+        self.report({'INFO'},_i18n.display(s.detail_report))
 
 class CK_OT_detail_link(SafeOp,Operator):
-    bl_idname='ck.detail_link';bl_label='중심점 연동 설정 적용';bl_options={'REGISTER','UNDO'}
-    mode:EnumProperty(items=[('ON','표면 추종 켜기',''),('OFF','표면 추종 끄기',''),('SUPPORT','중심 웨이트 보강 적용',''),('CLEAR','중심 웨이트 보강 해제',''),('ADAPTIVE','2단계 정밀 엔진',''),('LEGACY','기존 변형 엔진',''),('STRAIN_ON','왜곡 안전 제한 켜기',''),('STRAIN_OFF','왜곡 안전 제한 끄기','')],default='ON')
+    bl_idname='ck.detail_link';bl_label=_i18n.english('중심점 연동 설정 적용');bl_options={'REGISTER','UNDO'}
+    mode:EnumProperty(items=_i18n.items([('ON','표면 추종 켜기',''),('OFF','표면 추종 끄기',''),('SUPPORT','중심 웨이트 보강 적용',''),('CLEAR','중심 웨이트 보강 해제',''),('ADAPTIVE','2단계 정밀 엔진',''),('LEGACY','기존 변형 엔진',''),('STRAIN_ON','왜곡 안전 제한 켜기',''),('STRAIN_OFF','왜곡 안전 제한 끄기','')]),default='ON')
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=meta(b)
         neutral_controls(b,d,c['handles'])
@@ -3125,7 +3126,7 @@ class CK_OT_detail_link(SafeOp,Operator):
         put(b,d);evaluate(b,ctx,True,False)
 
 class CK_OT_prune_detail(SafeOp,Operator):
-    bl_idname='ck.prune_detail';bl_label='중복 세밀점 검사·정리';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.prune_detail';bl_label=_i18n.english('중복 세밀점 검사·정리');bl_options={'REGISTER','UNDO'}
     apply:BoolProperty(default=False)
     def invoke(self,ctx,event):
         return ctx.window_manager.invoke_confirm(self,event) if self.apply else self.execute(ctx)
@@ -3191,33 +3192,33 @@ class CK_OT_prune_detail(SafeOp,Operator):
             remove_controls(b,remove);activate(ctx,b);evaluate(b,ctx,True,False)
         s.detail_report_owner=str(b.get(OWNER,''))
         s.detail_report=f'중복 반응 세밀점 {len(remove)}개 '+('제거' if self.apply else '정리 가능')+f' · 3축/복합 확인 {validated}개 · 기본점/수동점 보존'
-        self.report({'INFO'},s.detail_report)
+        self.report({'INFO'},_i18n.display(s.detail_report))
 
 def draw_auto_detail(l,s,b,d):
-    sub=fold(l,s,'ui_auto_detail','자동 세밀 피벗 생성')
+    sub=fold(l,s,'ui_auto_detail',_i18n.display('자동 세밀 피벗 생성'))
     if not sub:return
     count=sum(bool(v.get('detail_key')) for v in d['controls'].values())
-    sub.label(text=f'자동 세밀점 {count}개 / 전체 {len(d["controls"])}개')
+    sub.label(text=_i18n.display(f'자동 세밀점 {count}개 / 전체 {len(d["controls"])}개'))
     sub.prop(s,'detail_scope');sub.prop(s,'detail_density')
-    sub.label(text='중립 상태 · 기존 점과 웨이트 유지')
-    row=sub.row(align=True);row.operator('ck.analyze_detail',text='후보 분석',icon='VIEWZOOM')
-    row.operator('ck.generate_detail',text='자동 생성',icon='ADD')
+    sub.label(text=_i18n.display('중립 상태 · 기존 점과 웨이트 유지'))
+    row=sub.row(align=True);row.operator('ck.analyze_detail',text=_i18n.display('후보 분석'),icon='VIEWZOOM')
+    row.operator('ck.generate_detail',text=_i18n.display('자동 생성'),icon='ADD')
     if getattr(s,'detail_report_owner','')==b.get(OWNER) and s.detail_report:
-        for part in s.detail_report.split(' | '):sub.label(text=part[:120],icon='INFO')
+        for part in s.detail_report.split(' | '):sub.label(text=_i18n.display(part[:120]),icon='INFO')
     if count:
-        sub.label(text='변형 엔진: '+('2단계 정밀' if d.get('morph_engine')=='ADAPTIVE' else '기존'))
-        row=sub.row(align=True);row.operator('ck.detail_link',text='2단계 정밀 적용').mode='ADAPTIVE';row.operator('ck.detail_link',text='기존 방식').mode='LEGACY'
-        sub.label(text='왜곡 안전 제한: '+('켜짐' if d.get('strain_guard',False) else '꺼짐'))
-        row=sub.row(align=True);row.operator('ck.detail_link',text='제한 켜기').mode='STRAIN_ON';row.operator('ck.detail_link',text='제한 끄기').mode='STRAIN_OFF'
-        sub.label(text='과도한 신장·압축 시 이동량 감소')
-        sub.label(text='표면 추종: '+('켜짐' if d.get('detail_follow',True) else '꺼짐'))
-        row=sub.row(align=True);row.operator('ck.detail_link',text='추종 켜기').mode='ON';row.operator('ck.detail_link',text='끄기').mode='OFF'
-        sub.prop(s,'detail_support');sub.label(text=f'적용된 중심 보강 {d.get("detail_support",0.):.0%}')
-        row=sub.row(align=True);row.operator('ck.detail_link',text='중심 연동 보강 적용').mode='SUPPORT';row.operator('ck.detail_link',text='해제').mode='CLEAR'
-        row=sub.row(align=True);row.operator('ck.prune_detail',text='중복 검사');row.operator('ck.prune_detail',text='중복점 정리',icon='TRASH').apply=True
+        sub.label(text=_i18n.display('변형 엔진: '+('2단계 정밀' if d.get('morph_engine')=='ADAPTIVE' else '기존')))
+        row=sub.row(align=True);row.operator('ck.detail_link',text=_i18n.display('2단계 정밀 적용')).mode='ADAPTIVE';row.operator('ck.detail_link',text=_i18n.display('기존 방식')).mode='LEGACY'
+        sub.label(text=_i18n.display('왜곡 안전 제한: '+('켜짐' if d.get('strain_guard',False) else '꺼짐')))
+        row=sub.row(align=True);row.operator('ck.detail_link',text=_i18n.display('제한 켜기')).mode='STRAIN_ON';row.operator('ck.detail_link',text=_i18n.display('제한 끄기')).mode='STRAIN_OFF'
+        sub.label(text=_i18n.display('과도한 신장·압축 시 이동량 감소'))
+        sub.label(text=_i18n.display('표면 추종: '+('켜짐' if d.get('detail_follow',True) else '꺼짐')))
+        row=sub.row(align=True);row.operator('ck.detail_link',text=_i18n.display('추종 켜기')).mode='ON';row.operator('ck.detail_link',text=_i18n.display('끄기')).mode='OFF'
+        sub.prop(s,'detail_support');sub.label(text=_i18n.display(f'적용된 중심 보강 {d.get("detail_support",0.):.0%}'))
+        row=sub.row(align=True);row.operator('ck.detail_link',text=_i18n.display('중심 연동 보강 적용')).mode='SUPPORT';row.operator('ck.detail_link',text=_i18n.display('해제')).mode='CLEAR'
+        row=sub.row(align=True);row.operator('ck.prune_detail',text=_i18n.display('중복 검사'));row.operator('ck.prune_detail',text=_i18n.display('중복점 정리'),icon='TRASH').apply=True
         sub.operator('ck.remove_detail',icon='TRASH')
-    sub.label(text='턱선 또는 볼살만 선택 생성 가능')
-    sub.label(text='연결·간격 불확실한 부위는 건너뜁니다.')
+    sub.label(text=_i18n.display('턱선 또는 볼살만 선택 생성 가능'))
+    sub.label(text=_i18n.display('연결·간격 불확실한 부위는 건너뜁니다.'))
 
 # ---- User interface ----------------------------------------------------------
 # ---- Guided registration and clean viewport ----------------------------------
@@ -3386,7 +3387,7 @@ class WizardOp(SafeOp):
     wizard_safe = True
 
 class CK_OT_wizard_start(WizardOp,Operator):
-    bl_idname='ck.wizard_start';bl_label='단계별 자동 등록 시작';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.wizard_start';bl_label=_i18n.english('단계별 자동 등록 시작');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         s=ctx.scene.ck;b=require_body(ctx)
         if s.wizard_index>=0:raise ValueError('현재 등록 마법사를 먼저 종료하세요.')
@@ -3401,7 +3402,7 @@ class CK_OT_wizard_start(WizardOp,Operator):
             wizard_end(ctx,b);raise
 
 class CK_OT_wizard_next(WizardOp,Operator):
-    bl_idname='ck.wizard_next';bl_label='확정하고 다음';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.wizard_next';bl_label=_i18n.english('확정하고 다음');bl_options={'REGISTER','UNDO'}
     skip:BoolProperty(default=False)
     def run(self,ctx):
         b=wizard_body(ctx);s=ctx.scene.ck;step=wizard_step(s)
@@ -3430,28 +3431,28 @@ class CK_OT_wizard_next(WizardOp,Operator):
         except Exception as exc:
             # The preceding registration has succeeded. Return FINISHED so it
             # remains undoable; the next point requires an explicit retry.
-            self.report({'WARNING'},'이전 단계 처리 완료. 다음 점 다시 추천 필요: '+str(exc))
+            self.report({'WARNING'},_i18n.display('이전 단계 처리 완료. 다음 점 다시 추천 필요: '+str(exc)))
 
 class CK_OT_wizard_stop(WizardOp,Operator):
-    bl_idname='ck.wizard_stop';bl_label='등록 종료 (확정한 점 유지)';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.wizard_stop';bl_label=_i18n.english('등록 종료 (확정한 점 유지)');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         # Stop is a recovery operation: do not require a valid owner/preview.
         warnings=wizard_end(ctx)
-        if warnings:self.report({'WARNING'},'등록 잠금 해제 완료. '+' / '.join(warnings))
+        if warnings:self.report({'WARNING'},_i18n.display('등록 잠금 해제 완료. '+' / '.join(warnings)))
 
 class CK_OT_wizard_resuggest(WizardOp,Operator):
-    bl_idname='ck.wizard_resuggest';bl_label='현재 점 다시 추천';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.wizard_resuggest';bl_label=_i18n.english('현재 점 다시 추천');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):wizard_preview(ctx,wizard_body(ctx))
 
 class CK_OT_wizard_focus(WizardOp,Operator):
-    bl_idname='ck.wizard_focus';bl_label='현재 부위 확대'
+    bl_idname='ck.wizard_focus';bl_label=_i18n.english('현재 부위 확대')
     def run(self,ctx):
         b=wizard_body(ctx);o=ctx.scene.ck.wizard_marker
         if not wizard_marker_ready(ctx.scene.ck,wizard_step(ctx.scene.ck)):raise ValueError('현재 단계의 점을 다시 추천하세요.')
         activate(ctx,o);wizard_frame(ctx,b)
 
 class CK_OT_wizard_delete(WizardOp,Operator):
-    bl_idname='ck.wizard_delete';bl_label='등록점 삭제';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.wizard_delete';bl_label=_i18n.english('등록점 삭제');bl_options={'REGISTER','UNDO'}
     control:StringProperty(default='')
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
@@ -3471,10 +3472,10 @@ class CK_OT_wizard_delete(WizardOp,Operator):
         index=next((i for i,v in enumerate(wizard.steps(s.wizard_profile)) if v[0]==region),s.wizard_index)
         s.wizard_index=min(s.wizard_index,index)
         try:wizard_preview(ctx,b)
-        except Exception as exc:self.report({'WARNING'},'삭제 완료. 다시 추천하세요: '+str(exc))
+        except Exception as exc:self.report({'WARNING'},_i18n.display('삭제 완료. 다시 추천하세요: '+str(exc)))
 
 class CK_OT_wizard_cancel(WizardOp,Operator):
-    bl_idname='ck.wizard_cancel';bl_label='이번 등록 취소 (새 점만 제거)';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.wizard_cancel';bl_label=_i18n.english('이번 등록 취소 (새 점만 제거)');bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=wizard_body(ctx);s=ctx.scene.ck;d=meta(b)
@@ -3485,17 +3486,17 @@ class CK_OT_wizard_cancel(WizardOp,Operator):
         wizard_end(ctx,b)
 
 class CK_OT_release_cache(SafeOp,Operator):
-    bl_idname='ck.release_cache';bl_label='연산 캐시 비우기'
+    bl_idname='ck.release_cache';bl_label=_i18n.english('연산 캐시 비우기')
     def run(self,ctx):
         ctx.scene.ck.live=False;invalidate();MODES.clear()
-        self.report({'INFO'},'연산 캐시 해제. 메시와 웨이트는 보존됩니다. 실시간을 켜거나 갱신하면 다시 계산됩니다.')
+        self.report({'INFO'},_i18n.display('연산 캐시 해제. 메시와 웨이트는 보존됩니다. 실시간을 켜거나 갱신하면 다시 계산됩니다.'))
 
 class CK_OT_filter_controls(SafeOp,Operator):
-    bl_idname='ck.filter_controls';bl_label='뷰포트 표시 적용';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.filter_controls';bl_label=_i18n.english('뷰포트 표시 적용');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):apply_visibility(ctx,require_body(ctx))
 
 class CK_OT_center_repair(SafeOp,Operator):
-    bl_idname='ck.center_repair';bl_label='선택 중앙점의 기존 대칭 쌍 통합';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.center_repair';bl_label=_i18n.english('선택 중앙점의 기존 대칭 쌍 통합');bl_options={'REGISTER','UNDO'}
     def invoke(self,ctx,event):return ctx.window_manager.invoke_confirm(self,event)
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);h=objects_for(b,CID);cid=require_control(ctx,b,d);info=d['controls'][cid];pair=info.get('pair');r=region_of(info)
@@ -3517,7 +3518,7 @@ class CK_OT_center_repair(SafeOp,Operator):
 
 
 class CK_OT_smooth_settings(SafeOp,Operator):
-    bl_idname='ck.smooth_settings';bl_label='스무딩 적용';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.smooth_settings';bl_label=_i18n.english('스무딩 적용');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);s=ctx.scene.ck;old=d.copy()
         if b.mode!='OBJECT':raise ValueError('Object Mode에서 실행하세요.')
@@ -3529,7 +3530,7 @@ class CK_OT_smooth_settings(SafeOp,Operator):
             put(b,old);raise
 
 class CK_OT_shade_smooth(SafeOp,Operator):
-    bl_idname='ck.shade_smooth';bl_label='부드러운 셰이딩';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.shade_smooth';bl_label=_i18n.english('부드러운 셰이딩');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx)
         if b.mode!='OBJECT':raise ValueError('Object Mode에서 실행하세요.')
@@ -3537,7 +3538,7 @@ class CK_OT_shade_smooth(SafeOp,Operator):
         b.data.update()
 
 class CK_OT_preview_subdiv(SafeOp,Operator):
-    bl_idname='ck.preview_subdiv';bl_label='세분화 미리보기 적용';bl_options={'REGISTER','UNDO'}
+    bl_idname='ck.preview_subdiv';bl_label=_i18n.english('세분화 미리보기 적용');bl_options={'REGISTER','UNDO'}
     def run(self,ctx):
         b=require_body(ctx);level=ctx.scene.ck.preview_subdiv
         if b.mode!='OBJECT':raise ValueError('Object Mode에서 실행하세요.')
@@ -3553,22 +3554,22 @@ class CK_OT_preview_subdiv(SafeOp,Operator):
         mod.levels=level;mod.render_levels=0;mod.show_render=False;mod.show_viewport=True
 
 def fold(layout,s,prop,title,icon='NONE'):
-    row=layout.row(align=True);row.prop(s,prop,text=title,icon='TRIA_DOWN' if getattr(s,prop) else 'TRIA_RIGHT',emboss=False)
+    row=layout.row(align=True);row.prop(s,prop,text=_i18n.display(title),icon='TRIA_DOWN' if getattr(s,prop) else 'TRIA_RIGHT',emboss=False)
     return layout.box() if getattr(s,prop) else None
 
 def status_box(l,s):
     message=LAST_ERROR or s.status
     if not message:return
     row=l.row();row.alert=bool(LAST_ERROR or message.startswith('오류:'))
-    row.label(text=message[:95],icon='ERROR' if row.alert else 'INFO')
+    row.label(text=_i18n.display(message[:95]),icon='ERROR' if row.alert else 'INFO')
     if LAST_ERROR:
         if 'Basis' in LAST_ERROR or '토폴로지' in LAST_ERROR:
-            l.operator('ck.rebase_master',text='수정된 Basis 적용');l.operator('ck.clean_copy',text='일반 메시로 복제')
-        l.operator('ck.refresh',text='오류 해결 후 다시 계산',icon='FILE_REFRESH')
+            l.operator('ck.rebase_master',text=_i18n.display('수정된 Basis 적용'));l.operator('ck.clean_copy',text=_i18n.display('일반 메시로 복제'))
+        l.operator('ck.refresh',text=_i18n.display('오류 해결 후 다시 계산'),icon='FILE_REFRESH')
 
 class CK_OT_final_solver(SafeOp,Operator):
-    bl_idname='ck.final_solver';bl_label='정밀 솔버 설정';bl_options={'REGISTER','UNDO'}
-    feature:EnumProperty(items=[('FRAME','표면 국소 축',''),('VOLUME','닫힌 셸 체적 보존',''),('COLLISION','신규 겹침 자동 복구',''),('STRUCTURE','인체 단면 크기 변형',''),('POLISH','얼굴 경계 품질 보정','')],default='FRAME')
+    bl_idname='ck.final_solver';bl_label=_i18n.english('정밀 솔버 설정');bl_options={'REGISTER','UNDO'}
+    feature:EnumProperty(items=_i18n.items([('FRAME','표면 국소 축',''),('VOLUME','닫힌 셸 체적 보존',''),('COLLISION','신규 겹침 자동 복구',''),('STRUCTURE','인체 단면 크기 변형',''),('POLISH','얼굴 경계 품질 보정','')]),default='FRAME')
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=meta(b);neutral_controls(b,d,c['handles'])
         key={'FRAME':'surface_frame','VOLUME':'physical_volume','COLLISION':'collision_repair','STRUCTURE':'structure_scale','POLISH':'face_polish'}[self.feature]
@@ -3581,21 +3582,21 @@ class CK_OT_final_solver(SafeOp,Operator):
         except Exception:
             put(b,previous)
             raise
-        self.report({'INFO'},'정밀 솔버 기능 '+('켜짐' if enable else '꺼짐'))
+        self.report({'INFO'},_i18n.display('정밀 솔버 기능 '+('켜짐' if enable else '꺼짐')))
 
 
 class CK_OT_quick_shape(SafeOp,Operator):
-    bl_idname='ck.quick_shape';bl_label='수치 형태 조절';bl_options={'REGISTER','UNDO'}
-    action:EnumProperty(name='형태',items=[(k,v[-1],'') for k,v in quick_shape.SPECS.items()],default='HEAD_WIDTH')
-    value:FloatProperty(name='기준 대비 변화 (%)',min=-40,max=40,default=0,precision=2)
-    area:BoolProperty(name='X/Y 단면 면적 비율 유지',default=False)
+    bl_idname='ck.quick_shape';bl_label=_i18n.english('수치 형태 조절');bl_options={'REGISTER','UNDO'}
+    action:EnumProperty(name=_i18n.english('형태'),items=_i18n.items([(k,v[-1],'') for k,v in quick_shape.SPECS.items()]),default='HEAD_WIDTH')
+    value:FloatProperty(name=_i18n.english('기준 대비 변화 (%)'),min=-40,max=40,default=0,precision=2)
+    area:BoolProperty(name=_i18n.english('X/Y 단면 면적 비율 유지'),default=False)
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=380)
     def draw(self,ctx):
         l=self.layout;l.prop(self,'action');l.prop(self,'value',slider=True);spec=quick_shape.SPECS[self.action]
         if spec[1]=='S' and spec[2] in (0,1) and spec[0] in {'WAIST','PELVIS_VOLUME','RIBCAGE','NECK'}:l.prop(self,'area')
-        l.label(text='크기: 기준 대비 % / 이동: 기준 길이 대비 %')
-        l.label(text='0은 해당 축만 기준값으로 복귀')
-        if spec[1]!='S':l.label(text='얼굴 이동 ±15%, 몸체 이동 ±8% 이내')
+        l.label(text=_i18n.display('크기: 기준 대비 % / 이동: 기준 길이 대비 %'))
+        l.label(text=_i18n.display('0은 해당 축만 기준값으로 복귀'))
+        if spec[1]!='S':l.label(text=_i18n.display('얼굴 이동 ±15%, 몸체 이동 ±8% 이내'))
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];h=c['handles']
         if b.mode!='OBJECT' or PAINT:raise ValueError('Object 모드에서 실행하세요.')
@@ -3611,17 +3612,17 @@ class CK_OT_quick_shape(SafeOp,Operator):
         except Exception:
             for i in target:set_local(h[i],b,Matrix(previous[i].tolist()))
             ctx.view_layer.update();evaluate(b,ctx,True,False);raise
-        self.report({'INFO'},'수치 조절 완료 / 제한 적용 여부는 정밀 솔버 상태 확인')
+        self.report({'INFO'},_i18n.display('수치 조절 완료 / 제한 적용 여부는 정밀 솔버 상태 확인'))
 
 
 class CK_OT_face_profile(SafeOp,Operator):
-    bl_idname='ck.face_profile';bl_label='얼굴 형태 프리셋 적용';bl_options={'REGISTER','UNDO'}
-    profile:EnumProperty(items=[(k,v[0],'') for k,v in quick_shape.PROFILES.items()],default='STYLIZED')
-    strength:FloatProperty(name='강도',min=0,max=1,default=.75,subtype='FACTOR')
+    bl_idname='ck.face_profile';bl_label=_i18n.english('얼굴 형태 프리셋 적용');bl_options={'REGISTER','UNDO'}
+    profile:EnumProperty(items=_i18n.items([(k,v[0],'') for k,v in quick_shape.PROFILES.items()]),default='STYLIZED')
+    strength:FloatProperty(name=_i18n.english('강도'),min=0,max=1,default=.75,subtype='FACTOR')
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=360)
     def draw(self,ctx):
         self.layout.prop(self,'profile');self.layout.prop(self,'strength')
-        self.layout.label(text='등록점 기반 수치 조합 · 수동 미세 조절 가능')
+        self.layout.label(text=_i18n.display('등록점 기반 수치 조합 · 수동 미세 조절 가능'))
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];s=ctx.scene.ck;h=c['handles']
         if b.mode!='OBJECT' or PAINT:raise ValueError('Object 모드 필요')
@@ -3636,20 +3637,20 @@ class CK_OT_face_profile(SafeOp,Operator):
         except Exception:
             for i in target:set_local(h[i],b,Matrix(previous[i].tolist()))
             ctx.view_layer.update();evaluate(b,ctx,True,False);raise
-        self.report({'INFO'},f'{len(applied)}개 얼굴 항목 적용')
+        self.report({'INFO'},_i18n.display(f'{len(applied)}개 얼굴 항목 적용'))
 
 class CK_OT_proportion_shape(SafeOp,Operator):
-    bl_idname='ck.proportion_shape';bl_label='신체 길이 Shape Key 만들기';bl_options={'REGISTER','UNDO'}
-    name:StringProperty(name='Shape Key 이름',default='Body Proportion')
-    thigh:FloatProperty(name='허벅지 길이 %',min=-20,max=20,default=0)
-    calf:FloatProperty(name='종아리 길이 %',min=-20,max=20,default=0)
-    torso:FloatProperty(name='몸통 길이 %',min=-20,max=20,default=0)
+    bl_idname='ck.proportion_shape';bl_label=_i18n.english('신체 길이 Shape Key 만들기');bl_options={'REGISTER','UNDO'}
+    name:StringProperty(name=_i18n.english('Shape Key 이름'),default='Body Proportion')
+    thigh:FloatProperty(name=_i18n.english('허벅지 길이 %'),min=-20,max=20,default=0)
+    calf:FloatProperty(name=_i18n.english('종아리 길이 %'),min=-20,max=20,default=0)
+    torso:FloatProperty(name=_i18n.english('몸통 길이 %'),min=-20,max=20,default=0)
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=380)
     def draw(self,ctx):
         l=self.layout
         for k in ('name','thigh','calf','torso'):l.prop(self,k)
-        l.label(text='중립 상태에서 생성 · 기존 메시 수정 없음')
-        l.label(text='표준 Shape Key 값 0으로 저장')
+        l.label(text=_i18n.display('중립 상태에서 생성 · 기존 메시 수정 없음'))
+        l.label(text=_i18n.display('표준 Shape Key 값 0으로 저장'))
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);c=get_cache(b);neutral_controls(b,d,c['handles'])
         name=self.name.strip()
@@ -3673,22 +3674,22 @@ class CK_OT_proportion_shape(SafeOp,Operator):
         c['proportion_metrics']=stats
         key=b.shape_key_add(name=name,from_mix=False);key.relative_key=b.data.shape_keys.reference_key
         key.data.foreach_set('co',np.asarray(result,np.float32).ravel());key.value=0.;b.data.update()
-        self.report({'INFO'},f"길이 Shape Key 생성 / 국소 보정 RMS {stats['rms_mm']:.3f} mm")
+        self.report({'INFO'},_i18n.display(f"길이 Shape Key 생성 / 국소 보정 RMS {stats['rms_mm']:.3f} mm"))
 
 
 class CK_OT_face_silhouette(SafeOp,Operator):
-    bl_idname='ck.face_silhouette';bl_label='얼굴 실루엣 Shape Key 만들기';bl_options={'REGISTER','UNDO'}
-    name:StringProperty(name='Shape Key 이름',default='Face Silhouette')
-    jaw:FloatProperty(name='하악 윤곽 폭 %',min=-30,max=30,default=-20)
-    cheek:FloatProperty(name='광대 윤곽 폭 %',min=-30,max=30,default=8)
-    upper:FloatProperty(name='상부 두상 폭 %',min=-30,max=30,default=8)
-    length:FloatProperty(name='하안면 길이 %',min=-30,max=30,default=-8)
+    bl_idname='ck.face_silhouette';bl_label=_i18n.english('얼굴 실루엣 Shape Key 만들기');bl_options={'REGISTER','UNDO'}
+    name:StringProperty(name=_i18n.english('Shape Key 이름'),default='Face Silhouette')
+    jaw:FloatProperty(name=_i18n.english('하악 윤곽 폭 %'),min=-30,max=30,default=-20)
+    cheek:FloatProperty(name=_i18n.english('광대 윤곽 폭 %'),min=-30,max=30,default=8)
+    upper:FloatProperty(name=_i18n.english('상부 두상 폭 %'),min=-30,max=30,default=8)
+    length:FloatProperty(name=_i18n.english('하안면 길이 %'),min=-30,max=30,default=-8)
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=380)
     def draw(self,ctx):
         l=self.layout
         for k in ('name','jaw','cheek','upper','length'):l.prop(self,k)
-        l.label(text='중립에서 생성 · 표준 Shape Key 값 0')
-        l.label(text='턱·광대·눈 중심 기준점 확인 필요')
+        l.label(text=_i18n.display('중립에서 생성 · 표준 Shape Key 값 0'))
+        l.label(text=_i18n.display('턱·광대·눈 중심 기준점 확인 필요'))
     def run(self,ctx):
         b=require_body(ctx);d=meta(b);c=get_cache(b);neutral_controls(b,d,c['handles'])
         name=self.name.strip()
@@ -3702,7 +3703,7 @@ class CK_OT_face_silhouette(SafeOp,Operator):
         c['silhouette_metrics']=stats
         key=b.shape_key_add(name=name,from_mix=False);key.relative_key=b.data.shape_keys.reference_key
         key.data.foreach_set('co',np.asarray(x,np.float32).ravel());key.value=0.;b.data.update()
-        self.report({'INFO'},'얼굴 실루엣 Shape Key 생성')
+        self.report({'INFO'},_i18n.display('얼굴 실루엣 Shape Key 생성'))
 
 
 def detail_key_name(b,name):
@@ -3721,19 +3722,19 @@ def detail_fixed(c):
     return locked
 
 class CK_OT_eye_detail_shape(SafeOp,Operator):
-    bl_idname='ck.eye_detail_shape';bl_label='눈매·눈꺼풀 세밀 Shape Key';bl_options={'REGISTER','UNDO'}
-    name:StringProperty(name='Shape Key 이름',default='Eye Detail')
-    width:FloatProperty(name='눈 폭 %',min=-30,max=30,default=0)
-    upper:FloatProperty(name='윗눈꺼풀 열림 %',min=-30,max=30,default=12)
-    lower:FloatProperty(name='아랫눈꺼풀 열림 %',min=-30,max=30,default=0)
-    tilt:FloatProperty(name='눈꼬리 각도 (도)',min=-15,max=15,default=3)
-    side:EnumProperty(name='대상',items=[('BOTH','등록된 양쪽',''),('LEFT','+X',''),('RIGHT','-X','')],default='BOTH')
+    bl_idname='ck.eye_detail_shape';bl_label=_i18n.english('눈매·눈꺼풀 세밀 Shape Key');bl_options={'REGISTER','UNDO'}
+    name:StringProperty(name=_i18n.english('Shape Key 이름'),default='Eye Detail')
+    width:FloatProperty(name=_i18n.english('눈 폭 %'),min=-30,max=30,default=0)
+    upper:FloatProperty(name=_i18n.english('윗눈꺼풀 열림 %'),min=-30,max=30,default=12)
+    lower:FloatProperty(name=_i18n.english('아랫눈꺼풀 열림 %'),min=-30,max=30,default=0)
+    tilt:FloatProperty(name=_i18n.english('눈꼬리 각도 (도)'),min=-15,max=15,default=3)
+    side:EnumProperty(name=_i18n.english('대상'),items=_i18n.items([('BOTH','등록된 양쪽',''),('LEFT','+X',''),('RIGHT','-X','')]),default='BOTH')
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=380)
     def draw(self,ctx):
         for k in ('name','side','width','upper','lower','tilt'):self.layout.prop(self,k)
-        self.layout.label(text='안구 소켓은 눈꺼풀 테두리에서 떨어진 주변 피부에 등록')
-        self.layout.label(text='파츠 탭에서 안구 및 눈꺼풀 테두리 먼저 등록')
-        self.layout.label(text='중립에서 표준 Shape Key 생성 · 안전 제한 표시')
+        self.layout.label(text=_i18n.display('안구 소켓은 눈꺼풀 테두리에서 떨어진 주변 피부에 등록'))
+        self.layout.label(text=_i18n.display('파츠 탭에서 안구 및 눈꺼풀 테두리 먼저 등록'))
+        self.layout.label(text=_i18n.display('중립에서 표준 Shape Key 생성 · 안전 제한 표시'))
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];neutral_controls(b,d,c['handles']);name=detail_key_name(b,self.name)
         a=c['base'];weight_seams(c);fixed=detail_fixed(c);plans=[]
@@ -3768,26 +3769,26 @@ class CK_OT_eye_detail_shape(SafeOp,Operator):
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
         x,metrics=detail_shapes.safe_key(a,make,fixed,ref,overlap_query(c,True),adaptive_engine.distortion_counts,minimum=.25)
         detail_key_write(b,name,x);c['eye_detail_metrics']=metrics
-        self.report({'WARNING'} if metrics['factor']<1 else {'INFO'},f"눈매 Shape Key 생성 / 적용 강도 {metrics['factor']:.0%}")
+        self.report({'WARNING'} if metrics['factor']<1 else {'INFO'},_i18n.display(f"눈매 Shape Key 생성 / 적용 강도 {metrics['factor']:.0%}"))
 
 class CK_OT_body_detail_shape(SafeOp,Operator):
-    bl_idname='ck.body_detail_shape';bl_label='몸체 단면·팔다리 둘레 Shape Key';bl_options={'REGISTER','UNDO'}
-    name:StringProperty(name='Shape Key 이름',default='Body Detail')
-    region:EnumProperty(items=[('TORSO','몸통 단면',''),('UPPER_ARM','위팔 둘레',''),('FOREARM','아래팔 둘레',''),('THIGH','허벅지 둘레',''),('CALF','종아리 둘레','')],default='TORSO')
-    amount:FloatProperty(name='둘레 반경 변화 %',min=-30,max=30,default=10)
-    chest_width:FloatProperty(name='가슴 폭 %',min=-30,max=30,default=8)
-    chest_depth:FloatProperty(name='가슴 깊이 %',min=-30,max=30,default=5)
-    waist_width:FloatProperty(name='허리 폭 %',min=-30,max=30,default=-8)
-    waist_depth:FloatProperty(name='허리 깊이 %',min=-30,max=30,default=-4)
-    hip_width:FloatProperty(name='골반 폭 %',min=-30,max=30,default=6)
-    hip_depth:FloatProperty(name='골반 깊이 %',min=-30,max=30,default=4)
+    bl_idname='ck.body_detail_shape';bl_label=_i18n.english('몸체 단면·팔다리 둘레 Shape Key');bl_options={'REGISTER','UNDO'}
+    name:StringProperty(name=_i18n.english('Shape Key 이름'),default='Body Detail')
+    region:EnumProperty(items=_i18n.items([('TORSO','몸통 단면',''),('UPPER_ARM','위팔 둘레',''),('FOREARM','아래팔 둘레',''),('THIGH','허벅지 둘레',''),('CALF','종아리 둘레','')]),default='TORSO')
+    amount:FloatProperty(name=_i18n.english('둘레 반경 변화 %'),min=-30,max=30,default=10)
+    chest_width:FloatProperty(name=_i18n.english('가슴 폭 %'),min=-30,max=30,default=8)
+    chest_depth:FloatProperty(name=_i18n.english('가슴 깊이 %'),min=-30,max=30,default=5)
+    waist_width:FloatProperty(name=_i18n.english('허리 폭 %'),min=-30,max=30,default=-8)
+    waist_depth:FloatProperty(name=_i18n.english('허리 깊이 %'),min=-30,max=30,default=-4)
+    hip_width:FloatProperty(name=_i18n.english('골반 폭 %'),min=-30,max=30,default=6)
+    hip_depth:FloatProperty(name=_i18n.english('골반 깊이 %'),min=-30,max=30,default=4)
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=380)
     def draw(self,ctx):
         l=self.layout;l.prop(self,'name');l.prop(self,'region')
         if self.region=='TORSO':
             for k in ('chest_width','chest_depth','waist_width','waist_depth','hip_width','hip_depth'):l.prop(self,k)
         else:l.prop(self,'amount')
-        l.label(text='중립 상태 · 기존 관절/길이 유지 · 값 0 저장')
+        l.label(text=_i18n.display('중립 상태 · 기존 관절/길이 유지 · 값 0 저장'))
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];neutral_controls(b,d,c['handles']);name=detail_key_name(b,self.name)
         a=c['base'];plane=d['plane'];h=float(np.ptp(a[:,2]));controls=d['controls'];fixed=detail_fixed(c);weight_seams(c)
@@ -3845,7 +3846,7 @@ class CK_OT_body_detail_shape(SafeOp,Operator):
         ref=adaptive_engine.distortion_reference(a,c['edges'],c['triangles'])
         x,metrics=detail_shapes.safe_key(a,make,fixed,ref,overlap_query(c,True),adaptive_engine.distortion_counts)
         detail_key_write(b,name,x);c['body_detail_metrics']=metrics
-        self.report({'INFO'},f"몸체 세밀 Shape Key 생성 / 적용 강도 {metrics['factor']:.0%}")
+        self.report({'INFO'},_i18n.display(f"몸체 세밀 Shape Key 생성 / 적용 강도 {metrics['factor']:.0%}"))
 
 
 def write_bend_path(b,name,y,aux):
@@ -3893,21 +3894,21 @@ def write_bend_path(b,name,y,aux):
 
 
 class CK_OT_bend_key(SafeOp,Operator):
-    bl_idname='ck.bend_key';bl_label='관절 굽힘 독립 Shape Key';bl_options={'REGISTER','UNDO'}
-    name:StringProperty(name='새 키 이름',default='Joint Bend')
-    source:StringProperty(name='체형 키 (공백: Basis)',default='')
-    region:EnumProperty(name='관절',items=[('BOTH','무릎과 팔꿈치',''),('KNEE','무릎',''),('ELBOW','팔꿈치','')])
-    allow_corrective:BoolProperty(name='중간 굽힘 자동 보정 허용',default=False,
-        description='90° 초과에서 단일 키가 검증에 실패할 때만 보조 키와 드라이버를 추가합니다. 내보내기 전에 확인하세요.')
-    angle:FloatProperty(name='굽힘 각도 °',default=90,min=1,max=120)
+    bl_idname='ck.bend_key';bl_label=_i18n.english('관절 굽힘 독립 Shape Key');bl_options={'REGISTER','UNDO'}
+    name:StringProperty(name=_i18n.english('새 키 이름'),default='Joint Bend')
+    source:StringProperty(name=_i18n.english('체형 키 (공백: Basis)'),default='')
+    region:EnumProperty(name=_i18n.english('관절'),items=_i18n.items([('BOTH','무릎과 팔꿈치',''),('KNEE','무릎',''),('ELBOW','팔꿈치','')]))
+    allow_corrective:BoolProperty(name=_i18n.english('중간 굽힘 자동 보정 허용'),default=False,
+        description=_i18n.english('90° 초과에서 단일 키가 검증에 실패할 때만 보조 키와 드라이버를 추가합니다. 내보내기 전에 확인하세요.'))
+    angle:FloatProperty(name=_i18n.english('굽힘 각도 °'),default=90,min=1,max=120)
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=430)
     def draw(self,ctx):
         l=self.layout;l.prop(self,'name');l.prop(self,'source');l.prop(self,'region');l.prop(self,'angle')
         if self.angle>90:
             l.prop(self,'allow_corrective')
-            if self.allow_corrective:l.label(text='필요 시 CK_BendArc 보조 키와 드라이버가 추가됩니다.')
-        l.label(text='체형 포함 독립 키 · 다른 키와 혼합 금지',icon='INFO')
-        l.label(text='양측 T/A자용 · 골격이나 수동 웨이트를 수정하지 않습니다.')
+            if self.allow_corrective:l.label(text=_i18n.display('필요 시 CK_BendArc 보조 키와 드라이버가 추가됩니다.'))
+        l.label(text=_i18n.display('체형 포함 독립 키 · 다른 키와 혼합 금지'),icon='INFO')
+        l.label(text=_i18n.display('양측 T/A자용 · 골격이나 수동 웨이트를 수정하지 않습니다.'))
     def run(self,ctx):
         from . import bend_key
         b=require_body(ctx);c=get_cache(b);d=c['d'];neutral_controls(b,d,c['handles'])
@@ -3923,36 +3924,36 @@ class CK_OT_bend_key(SafeOp,Operator):
                            fixed,c['seam_batches'],ref,overlap_query(c,True),self.region,self.allow_corrective)
         main,helper=write_bend_path(b,name,y,aux)
         if helper is not None:
-            self.report({'INFO'},f'{main.name}만 조절하세요. {helper.name}은 자동 보정용입니다.')
+            self.report({'INFO'},_i18n.display(f'{main.name}만 조절하세요. {helper.name}은 자동 보정용입니다.'))
             return
-        self.report({'INFO'},'독립 굽힘 키 생성 · 다른 키는 0으로 유지하세요.')
+        self.report({'INFO'},_i18n.display('독립 굽힘 키 생성 · 다른 키는 0으로 유지하세요.'))
 
 class CK_OT_large_body(SafeOp,Operator):
-    bl_idname='ck.large_body';bl_label='대폭 체형 변형 Shape Key';bl_options={'REGISTER','UNDO'}
-    name:StringProperty(name='Shape Key 이름',default='Large Body')
-    shoulder:FloatProperty(name='어깨 폭 %',min=-50,max=50,default=25)
-    chest:FloatProperty(name='흉곽 폭 %',min=-50,max=50,default=20)
-    waist:FloatProperty(name='허리 폭 %',min=-50,max=50,default=-25)
-    hip:FloatProperty(name='골반 폭 %',min=-50,max=50,default=15)
-    depth:FloatProperty(name='몸통 깊이 %',min=-50,max=50,default=10)
-    arm_radius:FloatProperty(name='팔 반경 %',min=-50,max=50,default=15)
-    leg_radius:FloatProperty(name='다리 반경 %',min=-50,max=50,default=10)
-    upper_arm:FloatProperty(name='위팔 길이 %',min=-40,max=40,default=0)
-    forearm:FloatProperty(name='아래팔 길이 %',min=-40,max=40,default=0)
-    thigh:FloatProperty(name='허벅지 길이 %',min=-40,max=40,default=15)
-    calf:FloatProperty(name='종아리 길이 %',min=-40,max=40,default=15)
-    torso:FloatProperty(name='몸통 길이 %',min=-40,max=40,default=-10)
-    neck:FloatProperty(name='목 길이 %',min=-40,max=40,default=0)
-    allow_clearance_pose:BoolProperty(name='충돌 시 팔 간격 조정 허용',default=True,description='변형 강도를 줄이기 전에 어깨 중심의 최소 팔 벌림(최대 16도)을 검사합니다. 원래 자세를 고정하려면 끄세요.')
+    bl_idname='ck.large_body';bl_label=_i18n.english('대폭 체형 변형 Shape Key');bl_options={'REGISTER','UNDO'}
+    name:StringProperty(name=_i18n.english('Shape Key 이름'),default='Large Body')
+    shoulder:FloatProperty(name=_i18n.english('어깨 폭 %'),min=-50,max=50,default=25)
+    chest:FloatProperty(name=_i18n.english('흉곽 폭 %'),min=-50,max=50,default=20)
+    waist:FloatProperty(name=_i18n.english('허리 폭 %'),min=-50,max=50,default=-25)
+    hip:FloatProperty(name=_i18n.english('골반 폭 %'),min=-50,max=50,default=15)
+    depth:FloatProperty(name=_i18n.english('몸통 깊이 %'),min=-50,max=50,default=10)
+    arm_radius:FloatProperty(name=_i18n.english('팔 반경 %'),min=-50,max=50,default=15)
+    leg_radius:FloatProperty(name=_i18n.english('다리 반경 %'),min=-50,max=50,default=10)
+    upper_arm:FloatProperty(name=_i18n.english('위팔 길이 %'),min=-40,max=40,default=0)
+    forearm:FloatProperty(name=_i18n.english('아래팔 길이 %'),min=-40,max=40,default=0)
+    thigh:FloatProperty(name=_i18n.english('허벅지 길이 %'),min=-40,max=40,default=15)
+    calf:FloatProperty(name=_i18n.english('종아리 길이 %'),min=-40,max=40,default=15)
+    torso:FloatProperty(name=_i18n.english('몸통 길이 %'),min=-40,max=40,default=-10)
+    neck:FloatProperty(name=_i18n.english('목 길이 %'),min=-40,max=40,default=0)
+    allow_clearance_pose:BoolProperty(name=_i18n.english('충돌 시 팔 간격 조정 허용'),default=True,description=_i18n.english('변형 강도를 줄이기 전에 어깨 중심의 최소 팔 벌림(최대 16도)을 검사합니다. 원래 자세를 고정하려면 끄세요.'))
     def invoke(self,ctx,event):return ctx.window_manager.invoke_props_dialog(self,width=430)
     def draw(self,ctx):
         l=self.layout;l.prop(self,'name')
         for label,items in [('몸체 단면',('shoulder','chest','waist','hip','depth')),('팔다리 두께',('arm_radius','leg_radius')),('길이',('upper_arm','forearm','thigh','calf','torso','neck'))]:
-            box=l.box();box.label(text=label)
+            box=l.box();box.label(text=_i18n.display(label))
             for k in items:box.prop(self,k)
         l.prop(self,'allow_clearance_pose')
-        l.label(text='중립 상태 · 부위별 적용 강도 자동 검증 / 값 0 저장')
-        l.label(text='기존 골격의 자동 재설정은 지원하지 않음')
+        l.label(text=_i18n.display('중립 상태 · 부위별 적용 강도 자동 검증 / 값 0 저장'))
+        l.label(text=_i18n.display('기존 골격의 자동 재설정은 지원하지 않음'))
     def run(self,ctx):
         b=require_body(ctx);c=get_cache(b);d=c['d'];neutral_controls(b,d,c['handles']);name=detail_key_name(b,self.name)
         a=c['base'];fixed=detail_fixed(c);weight_seams(c)
@@ -3963,10 +3964,10 @@ class CK_OT_large_body(SafeOp,Operator):
         detail_key_write(b,name,x);c['large_body_metrics']=metrics
         clearance=metrics.get('clearance_pose')
         note=f" · 팔 간격 {clearance['degrees']:.0f}도 조정 후보" if clearance else ''
-        self.report({'WARNING'} if metrics['factor']<1 or clearance else {'INFO'},f"대폭 체형 Shape Key 생성 / 평균 적용 {metrics['mean_factor']:.0%} · 최소 {metrics['factor']:.0%}"+note)
+        self.report({'WARNING'} if metrics['factor']<1 or clearance else {'INFO'},_i18n.display(f"대폭 체형 Shape Key 생성 / 평균 적용 {metrics['mean_factor']:.0%} · 최소 {metrics['factor']:.0%}"+note))
 
 class CK_OT_inspect_intersections(SafeOp,Operator):
-    bl_idname='ck.inspect_intersections';bl_label='메시 겹침 후보 검사';bl_options={'REGISTER'}
+    bl_idname='ck.inspect_intersections';bl_label=_i18n.english('메시 겹침 후보 검사');bl_options={'REGISTER'}
     def run(self,ctx):
         b=require_body(ctx);result=evaluate(b,ctx,True,False)
         if result is None:raise ValueError('Object Mode에서 검사하세요.')
@@ -3980,231 +3981,231 @@ class CK_OT_inspect_intersections(SafeOp,Operator):
         before=ref['baseline_overlap_pairs'];after=overlaps(result)
         added=after-before
         s=ctx.scene.ck;s.status=f'비인접 겹침 후보 신규 {len(added)} / 기존 {len(before)} / 현재 {len(after)}'
-        self.report({'WARNING'} if added else {'INFO'},s.status+' (관통 가능성 진단, 완전한 충돌 판정 아님)')
+        self.report({'WARNING'} if added else {'INFO'},_i18n.display(s.status+' (관통 가능성 진단, 완전한 충돌 판정 아님)'))
 
 
 def draw_advanced_morph(l,s,b):
-    box=l.box();box.label(text='수동 등록 / 정밀 설정');box.prop(s,'region')
+    box=l.box();box.label(text=_i18n.display('수동 등록 / 정밀 설정'));box.prop(s,'region')
     if s.region in {'CUSTOM','CUSTOM_VOLUME'}:box.prop(s,'custom_name')
     box.prop(s,'kind');box.operator('ck.face_radius');box.prop(s,'radius');box.prop(s,'hardness')
     if not wizard.centered(s.region):box.prop(s,'make_pair')
-    else:box.label(text='중앙 부위: 대칭 쌍 없음')
+    else:box.label(text=_i18n.display('중앙 부위: 대칭 쌍 없음'))
     box.prop(s,'guided');box.operator('ck.pick',icon='EYEDROPPER');box.operator('ck.from_selection',icon='VERTEXSEL')
-    box=l.box();box.label(text='독립 볼륨 / 선택 영역');box.prop(s,'volume_region');box.prop(s,'volume_side');box.prop(s,'volume_pair');box.prop(s,'volume_independent');box.prop(s,'volume_feather');box.prop(s,'volume_midline');box.prop(s,'volume_pivot_x');box.prop(s,'volume_pivot_y');box.prop(s,'volume_pivot_z');box.operator('ck.volume_patch',icon='VERTEXSEL')
-    box=l.box();box.label(text='웨이트 및 계층');box.prop(s,'mirror_paint');box.operator('ck.paint',text='보호 마스크 칠하기',icon='MOD_MASK').protect=True;box.operator('ck.auto_weights');box.operator('ck.mirror_weights');box.prop(s,'patch_feather');box.operator('ck.clip_region');box.operator('ck.parent_control');box.operator('ck.parent_control',text='부모 해제').clear=True;box.operator('ck.remove_control',icon='TRASH')
-    box=l.box();box.label(text='변형 설정');box.prop(s,'plane');box.prop(s,'mirror_tol');box.prop(s,'strength');box.prop(s,'enabled');box.prop(s,'smooth');box.prop(s,'iterations');box.prop(s,'blend_mode');box.prop(s,'quality_guard');box.prop(s,'reject_extreme');box.prop(s,'follow_shape_keys');box.operator('ck.read_settings');box.operator('ck.settings')
+    box=l.box();box.label(text=_i18n.display('독립 볼륨 / 선택 영역'));box.prop(s,'volume_region');box.prop(s,'volume_side');box.prop(s,'volume_pair');box.prop(s,'volume_independent');box.prop(s,'volume_feather');box.prop(s,'volume_midline');box.prop(s,'volume_pivot_x');box.prop(s,'volume_pivot_y');box.prop(s,'volume_pivot_z');box.operator('ck.volume_patch',icon='VERTEXSEL')
+    box=l.box();box.label(text=_i18n.display('웨이트 및 계층'));box.prop(s,'mirror_paint');box.operator('ck.paint',text=_i18n.display('보호 마스크 칠하기'),icon='MOD_MASK').protect=True;box.operator('ck.auto_weights');box.operator('ck.mirror_weights');box.prop(s,'patch_feather');box.operator('ck.clip_region');box.operator('ck.parent_control');box.operator('ck.parent_control',text=_i18n.display('부모 해제')).clear=True;box.operator('ck.remove_control',icon='TRASH')
+    box=l.box();box.label(text=_i18n.display('변형 설정'));box.prop(s,'plane');box.prop(s,'mirror_tol');box.prop(s,'strength');box.prop(s,'enabled');box.prop(s,'smooth');box.prop(s,'iterations');box.prop(s,'blend_mode');box.prop(s,'quality_guard');box.prop(s,'reject_extreme');box.prop(s,'follow_shape_keys');box.operator('ck.read_settings');box.operator('ck.settings')
     box.operator('ck.validate',icon='CHECKMARK');box.operator('ck.inspect_intersections',icon='VIEWZOOM')
-    d=meta(b);box=l.box();box.label(text='정밀 솔버 / 중립 상태에서 전환')
+    d=meta(b);box=l.box();box.label(text=_i18n.display('정밀 솔버 / 중립 상태에서 전환'))
     for feature,key,label in [('FRAME','surface_frame','표면 회전축 추종'),('VOLUME','physical_volume','닫힌 셸 체적 보존'),('COLLISION','collision_repair','신규 겹침 자동 복구'),('STRUCTURE','structure_scale','인체 단면 크기 변형'),('POLISH','face_polish','얼굴 경계 품질 보정')]:
-        box.operator('ck.final_solver',text=label+(' 끄기' if d.get(key,False) else ' 켜기')).feature=feature
-    box.label(text='체적·겹침 복구는 계산량 증가 가능')
+        box.operator('ck.final_solver',text=_i18n.display(label+(' 끄기' if d.get(key,False) else ' 켜기'))).feature=feature
+    box.label(text=_i18n.display('체적·겹침 복구는 계산량 증가 가능'))
 
 def draw_advanced_parts(l,s,b,d,pid):
-    sockets=l.box();sockets.label(text='중심 / 하위 다점 소켓');sockets.prop(s,'socket_name');sockets.prop(s,'socket_mode');sockets.prop(s,'socket_child');sockets.operator('ck.add_socket',icon='ADD')
+    sockets=l.box();sockets.label(text=_i18n.display('중심 / 하위 다점 소켓'));sockets.prop(s,'socket_name');sockets.prop(s,'socket_mode');sockets.prop(s,'socket_child');sockets.operator('ck.add_socket',icon='ADD')
     for sid,node in d.get('sockets',{}).items():
         parent=d.get('sockets',{}).get(node.get('parent'),{}).get('label','')
-        row=sockets.row(align=True);row.operator('ck.select_socket',text=(parent+' → ' if parent else '')+node['label'],depress=s.socket_id==sid).socket=sid;row.operator('ck.socket_parent_candidate',text='부모',depress=s.socket_parent_id==sid).socket=sid
-    sockets.operator('ck.socket_guide');sockets.operator('ck.socket_anchors');sockets.operator('ck.mirror_socket');sockets.operator('ck.reparent_socket');sockets.operator('ck.reparent_socket',text='부모 해제').clear=True;sockets.operator('ck.link_socket');sockets.operator('ck.unlink_socket');sockets.operator('ck.remove_socket')
-    fit=l.box();fit.label(text='눈썹 / 속눈썹 굴곡 피팅');fit.prop(s,'curve_gap');fit.prop(s,'curve_range');fit.prop(s,'curve_strength');fit.prop(s,'curve_depth');fit.operator('ck.fit_curve',icon='MOD_SHRINKWRAP')
+        row=sockets.row(align=True);row.operator('ck.select_socket',text=_i18n.display((parent+' → ' if parent else '')+node['label']),depress=s.socket_id==sid).socket=sid;row.operator('ck.socket_parent_candidate',text=_i18n.display('부모'),depress=s.socket_parent_id==sid).socket=sid
+    sockets.operator('ck.socket_guide');sockets.operator('ck.socket_anchors');sockets.operator('ck.mirror_socket');sockets.operator('ck.reparent_socket');sockets.operator('ck.reparent_socket',text=_i18n.display('부모 해제')).clear=True;sockets.operator('ck.link_socket');sockets.operator('ck.unlink_socket');sockets.operator('ck.remove_socket')
+    fit=l.box();fit.label(text=_i18n.display('눈썹 / 속눈썹 굴곡 피팅'));fit.prop(s,'curve_gap');fit.prop(s,'curve_range');fit.prop(s,'curve_strength');fit.prop(s,'curve_depth');fit.operator('ck.fit_curve',icon='MOD_SHRINKWRAP')
     if pid:
-        box=l.box();box.operator('ck.refit_eye');box.operator('ck.eye_clearance');box.operator('ck.eye_rim');box.operator('ck.eye_rim',text='눈꺼풀 간격 보정 해제').clear=True;box.operator('ck.rebind_surface');box.operator('ck.mirror_part',icon='MOD_MIRROR')
+        box=l.box();box.operator('ck.refit_eye');box.operator('ck.eye_clearance');box.operator('ck.eye_rim');box.operator('ck.eye_rim',text=_i18n.display('눈꺼풀 간격 보정 해제')).clear=True;box.operator('ck.rebind_surface');box.operator('ck.mirror_part',icon='MOD_MIRROR')
 
 def draw_wizard(l,s):
     step=wizard_step(s);total=len(wizard.steps(s.wizard_profile))
-    box=l.box();box.label(text=f'등록 {min(s.wizard_index+1,total)} / {total}',icon='TRACKING')
+    box=l.box();box.label(text=_i18n.display(f'등록 {min(s.wizard_index+1,total)} / {total}'),icon='TRACKING')
     if step:
-        box.label(text=step[1]+' · '+('좌우' if step[3] else '중앙'),icon='EMPTY_AXIS')
-        box.label(text='G로 현재 점 이동 → 확정')
-        box.label(text='큰 점: 현재 / 작은 점: 확정 완료')
+        box.label(text=_i18n.display(step[1]+' · '+('좌우' if step[3] else '중앙')),icon='EMPTY_AXIS')
+        box.label(text=_i18n.display('G로 현재 점 이동 → 확정'))
+        box.label(text=_i18n.display('큰 점: 현재 / 작은 점: 확정 완료'))
         ready=wizard_marker_ready(s,step)
-        if not ready:box.label(text='현재 추천점 없음: 다시 추천',icon='ERROR')
+        if not ready:box.label(text=_i18n.display('현재 추천점 없음: 다시 추천'),icon='ERROR')
         row=box.row(align=True);row.scale_y=1.6
-        sub=row.row(align=True);sub.enabled=ready;sub.operator('ck.wizard_next',text='확정 · 다음',icon='CHECKMARK')
-        row.operator('ck.wizard_next',text='건너뛰기').skip=True
+        sub=row.row(align=True);sub.enabled=ready;sub.operator('ck.wizard_next',text=_i18n.display('확정 · 다음'),icon='CHECKMARK')
+        row.operator('ck.wizard_next',text=_i18n.display('건너뛰기')).skip=True
         row=box.row(align=True)
-        sub=row.row(align=True);sub.enabled=ready;sub.operator('ck.wizard_focus',text='점 선택')
-        row.operator('ck.wizard_resuggest',text='다시 추천')
+        sub=row.row(align=True);sub.enabled=ready;sub.operator('ck.wizard_focus',text=_i18n.display('점 선택'))
+        row.operator('ck.wizard_resuggest',text=_i18n.display('다시 추천'))
         box.prop(s,'wizard_centerline')
         box.prop(s,'wizard_show_confirmed')
         box.prop(s,'wizard_show_guide')
         if s.wizard_show_guide:
-            guide=box.box();guide.label(text='기준점 위치 예시',icon='IMAGE_DATA')
+            guide=box.box();guide.label(text=_i18n.display('기준점 위치 예시'),icon='IMAGE_DATA')
             value=landmark_guide.icon(step[0])
             if value:guide.template_icon(icon_value=value,scale=7)
-            else:guide.label(text='그림 없음 · 아래 위치 설명 참고',icon='INFO')
-            guide.label(text=landmark_guide.hint(step[0]))
-            if step[0]=='GLUTE':guide.label(text='후면 기준')
-            elif step[3]:guide.label(text='한쪽 지정 → 양쪽 등록' if s.make_pair else '한쪽만 등록')
-            guide.label(text='예시는 모델에 맞게 조정하세요.')
-        if step[0]=='ORBIT':box.label(text='눈 중심: 지정한 위치 그대로 확정',icon='INFO')
-        box.prop(s,'radius',text='영향 반경 (%)')
+            else:guide.label(text=_i18n.display('그림 없음 · 아래 위치 설명 참고'),icon='INFO')
+            guide.label(text=_i18n.display(landmark_guide.hint(step[0])))
+            if step[0]=='GLUTE':guide.label(text=_i18n.display('후면 기준'))
+            elif step[3]:guide.label(text=_i18n.display('한쪽 지정 → 양쪽 등록' if s.make_pair else '한쪽만 등록'))
+            guide.label(text=_i18n.display('예시는 모델에 맞게 조정하세요.'))
+        if step[0]=='ORBIT':box.label(text=_i18n.display('눈 중심: 지정한 위치 그대로 확정'),icon='INFO')
+        box.prop(s,'radius',text=_i18n.display('영향 반경 (%)'))
         box.prop(s,'adaptive_weights');box.prop(s,'arm_support_enabled');box.prop(s,'body_chain_enabled')
-        if step[3]:box.prop(s,'make_pair',text='좌우 함께 등록')
-        sub=fold(box,s,'ui_registration','추천 상세')
+        if step[3]:box.prop(s,'make_pair',text=_i18n.display('좌우 함께 등록'))
+        sub=fold(box,s,'ui_registration',_i18n.display('추천 상세'))
         if sub:
-            if s.wizard_marker:sub.prop(s.wizard_marker,'location',text='위치')
+            if s.wizard_marker:sub.prop(s.wizard_marker,'location',text=_i18n.display('위치'))
             if step[0]!='ORBIT':sub.prop(s,'wizard_snap')
-            else:sub.label(text='눈 중심은 표면에 붙이지 않음')
+            else:sub.label(text=_i18n.display('눈 중심은 표면에 붙이지 않음'))
             sub.prop(s,'kind');sub.prop(s,'hardness');sub.prop(s,'wizard_front');sub.prop(s,'wizard_bust_fraction' if s.wizard_head_only else 'wizard_head_fraction')
-    manage=fold(box,s,'wizard_manage','확정점 관리·삭제')
+    manage=fold(box,s,'wizard_manage',_i18n.display('확정점 관리·삭제'))
     if manage and s.wizard_owner:
         d=meta(s.wizard_owner);items=list(d['controls'].items())
-        manage.operator('ck.wizard_delete',text='직전 확정 삭제',icon='LOOP_BACK')
+        manage.operator('ck.wizard_delete',text=_i18n.display('직전 확정 삭제'),icon='LOOP_BACK')
         page=max(1,min(s.wizard_manage_page,(len(items)+5)//6 or 1))
-        if len(items)>6:manage.prop(s,'wizard_manage_page',text='페이지')
+        if len(items)>6:manage.prop(s,'wizard_manage_page',text=_i18n.display('페이지'))
         for cid,info in items[(page-1)*6:page*6]:
-            row=manage.row(align=True);row.label(text=info['label']);row.operator('ck.wizard_delete',text='',icon='TRASH').control=cid
-    box.operator('ck.wizard_stop',text='등록 종료 · 점 유지',icon='CHECKMARK')
-    box.operator('ck.wizard_cancel',text='이번 등록 취소 · 새 점 제거',icon='X')
-    if s.status:l.label(text=s.status[:95],icon='INFO')
+            row=manage.row(align=True);row.label(text=_i18n.display(info['label']));row.operator('ck.wizard_delete',text=_i18n.display(''),icon='TRASH').control=cid
+    box.operator('ck.wizard_stop',text=_i18n.display('등록 종료 · 점 유지'),icon='CHECKMARK')
+    box.operator('ck.wizard_cancel',text=_i18n.display('이번 등록 취소 · 새 점 제거'),icon='X')
+    if s.status:l.label(text=_i18n.display(s.status[:95]),icon='INFO')
 
 def draw_setup(l,s,b,d):
-    box=l.box();box.label(text='기준점 등록',icon='EMPTY_AXIS');box.prop(s,'wizard_profile');box.prop(s,'wizard_head_only')
+    box=l.box();box.label(text=_i18n.display('기준점 등록'),icon='EMPTY_AXIS');box.prop(s,'wizard_profile');box.prop(s,'wizard_head_only')
     box.prop(s,'wizard_centerline');box.prop(s,'adaptive_weights');box.prop(s,'arm_support_enabled');box.prop(s,'body_chain_enabled')
     if not d['controls']:
-        box.prop(s,'plane',text='중심선 X')
-        row=box.row(align=True);row.operator('ck.center_plane',text='적용');row.operator('ck.center_plane',text='폭 중앙 추천').automatic=True
-    row=box.row();row.scale_y=1.6;row.operator('ck.wizard_start',text='등록 마법사 시작',icon='PLAY')
+        box.prop(s,'plane',text=_i18n.display('중심선 X'))
+        row=box.row(align=True);row.operator('ck.center_plane',text=_i18n.display('적용'));row.operator('ck.center_plane',text=_i18n.display('폭 중앙 추천')).automatic=True
+    row=box.row();row.scale_y=1.6;row.operator('ck.wizard_start',text=_i18n.display('등록 마법사 시작'),icon='PLAY')
     if d['controls']:
-        box.label(text=f"확정한 조작점 {len(d['controls'])}개 · 이어서 등록 가능")
+        box.label(text=_i18n.display(f"확정한 조작점 {len(d['controls'])}개 · 이어서 등록 가능"))
         draw_auto_detail(l,s,b,d)
-    box.label(text='메시 수정은 마스터 편집·복구에서 시작')
-    sub=fold(box,s,'ui_registration','추천 상세')
+    box.label(text=_i18n.display('메시 수정은 마스터 편집·복구에서 시작'))
+    sub=fold(box,s,'ui_registration',_i18n.display('추천 상세'))
     if sub:
         sub.prop(s,'wizard_front');sub.prop(s,'wizard_auto_focus')
         sub.prop(s,'wizard_bust_fraction' if s.wizard_head_only else 'wizard_head_fraction')
-    sub=fold(l,s,'advanced','수동 등록 · 고급 설정')
+    sub=fold(l,s,'advanced',_i18n.display('수동 등록 · 고급 설정'))
     if sub:draw_advanced_morph(sub,s,b)
 
 def draw_morph(l,s,b,d,ctx):
     draw_free(l,s,b,d)
     if d.get('free_layers') and d.get('free_hidden'):return
     if not d['controls']:
-        l.label(text='기준점 도구는 등록 탭에서 추가할 수 있습니다.',icon='INFO');return
+        l.label(text=_i18n.display('기준점 도구는 등록 탭에서 추가할 수 있습니다.'),icon='INFO');return
     draw_auto_detail(l,s,b,d)
-    numeric=fold(l,s,'ui_quick_shape','수치 형태 조절 · 얼굴/몸체')
+    numeric=fold(l,s,'ui_quick_shape',_i18n.display('수치 형태 조절 · 얼굴/몸체'))
     if numeric:
         available=[(k,v) for k,v in quick_shape.SPECS.items() if quick_shape.eligible(d['controls'],k)]
-        if not available:numeric.label(text='독립 기준점을 먼저 등록하세요.')
-        for action,spec in available:numeric.operator('ck.quick_shape',text=spec[-1]).action=action
+        if not available:numeric.label(text=_i18n.display('독립 기준점을 먼저 등록하세요.'))
+        for action,spec in available:numeric.operator('ck.quick_shape',text=_i18n.display(spec[-1])).action=action
         numeric.operator('ck.face_profile',icon='PRESET');numeric.operator('ck.face_silhouette',icon='SHAPEKEY_DATA');numeric.operator('ck.proportion_shape',icon='SHAPEKEY_DATA')
         numeric.operator('ck.eye_detail_shape',icon='SHAPEKEY_DATA');numeric.operator('ck.body_detail_shape',icon='SHAPEKEY_DATA');numeric.operator('ck.large_body',icon='SHAPEKEY_DATA')
         numeric.operator('ck.bend_key',icon='SHAPEKEY_DATA')
-        numeric.label(text='단면 크기는 정밀 솔버의 인체 단면 기능 권장')
-    l.prop(s,'control_filter',text='작업 부위')
-    if any(v.get('detail_key') for v in d['controls'].values()):l.prop(s,'detail_display',text='세밀점 표시')
-    sub=fold(l,s,'ui_display','표시·검색')
+        numeric.label(text=_i18n.display('단면 크기는 정밀 솔버의 인체 단면 기능 권장'))
+    l.prop(s,'control_filter',text=_i18n.display('작업 부위'))
+    if any(v.get('detail_key') for v in d['controls'].values()):l.prop(s,'detail_display',text=_i18n.display('세밀점 표시'))
+    sub=fold(l,s,'ui_display',_i18n.display('표시·검색'))
     if sub:
-        sub.prop(s,'control_search',text='검색');sub.prop(s,'show_labels');sub.prop(s,'show_only_selected');sub.prop(s,'handle_size');sub.operator('ck.filter_controls',text='표시 새로고침')
+        sub.prop(s,'control_search',text=_i18n.display('검색'));sub.prop(s,'show_labels');sub.prop(s,'show_only_selected');sub.prop(s,'handle_size');sub.operator('ck.filter_controls',text=_i18n.display('표시 새로고침'))
     cid=active_id(ctx,b,d)
     ids=wizard.display_ids(d['controls'],wizard.filter_ids(d['controls'],REGION_LABELS,s.control_filter,s.control_search),getattr(s,'detail_display','ALL'),cid)
     if ids:
-        page=max(1,min(s.control_page,(len(ids)+5)//6));box=l.box();box.label(text=f'조작점 {len(ids)}개 · {page}/{(len(ids)+5)//6}')
-        if len(ids)>6:box.prop(s,'control_page',text='페이지')
-        for key in ids[(page-1)*6:page*6]:box.operator('ck.select_control',text=d['controls'][key]['label'],depress=key==cid).control=key
-    else:l.label(text='해당 부위의 조작점 없음')
+        page=max(1,min(s.control_page,(len(ids)+5)//6));box=l.box();box.label(text=_i18n.display(f'조작점 {len(ids)}개 · {page}/{(len(ids)+5)//6}'))
+        if len(ids)>6:box.prop(s,'control_page',text=_i18n.display('페이지'))
+        for key in ids[(page-1)*6:page*6]:box.operator('ck.select_control',text=_i18n.display(d['controls'][key]['label']),depress=key==cid).control=key
+    else:l.label(text=_i18n.display('해당 부위의 조작점 없음'))
     if cid:
-        h=objects_for(b,CID).get(cid);info=d['controls'][cid];box=l.box();box.label(text=info['label'],icon='EMPTY_AXIS')
-        box.label(text='뷰포트 G 이동 · S 크기 · R 회전 (유형별)')
-        if d.get('structure_scale',False) and h and info.get('kind') in {'SCALE','VOLUME','FREE'} and region_of(info) in {'HEAD','WAIST','PELVIS_VOLUME','NECK','RIBCAGE','ABDOMEN'}:box.prop(h,'scale',text='크기 X/Y/Z')
-        row=box.row(align=True);row.operator('ck.paint',text='영향 브러시',icon='BRUSH_DATA');row.operator('ck.reset',text='선택 초기화').all=False
-        extra=fold(box,s,'ui_pivot','추가 피벗·웨이트')
+        h=objects_for(b,CID).get(cid);info=d['controls'][cid];box=l.box();box.label(text=_i18n.display(info['label']),icon='EMPTY_AXIS')
+        box.label(text=_i18n.display('뷰포트 G 이동 · S 크기 · R 회전 (유형별)'))
+        if d.get('structure_scale',False) and h and info.get('kind') in {'SCALE','VOLUME','FREE'} and region_of(info) in {'HEAD','WAIST','PELVIS_VOLUME','NECK','RIBCAGE','ABDOMEN'}:box.prop(h,'scale',text=_i18n.display('크기 X/Y/Z'))
+        row=box.row(align=True);row.operator('ck.paint',text=_i18n.display('영향 브러시'),icon='BRUSH_DATA');row.operator('ck.reset',text=_i18n.display('선택 초기화')).all=False
+        extra=fold(box,s,'ui_pivot',_i18n.display('추가 피벗·웨이트'))
         if extra:
             extra.prop(s,'radius');extra.prop(s,'hardness');extra.prop(s,'adaptive_weights');extra.operator('ck.auto_weights');extra.operator('ck.adjust_pivot');extra.operator('ck.refine_pivot');extra.operator('ck.remove_control',icon='TRASH')
             extra.prop(s,'weights_include_legacy');extra.prop(s,'weights_use_direct');extra.operator('ck.rebuild_weights',icon='FILE_REFRESH')
             extra.prop(s,'arm_support_enabled');extra.prop(s,'body_chain_enabled')
-            extra.operator('ck.repair_arm_weights',text='팔 기준점·웨이트 자동 보정',icon='ARMATURE_DATA')
-            extra.operator('ck.repair_arm_weights',text='팔 웨이트만 보정 (피벗 유지)',icon='GROUP_VERTEX').keep_pivots=True
+            extra.operator('ck.repair_arm_weights',text=_i18n.display('팔 기준점·웨이트 자동 보정'),icon='ARMATURE_DATA')
+            extra.operator('ck.repair_arm_weights',text=_i18n.display('팔 웨이트만 보정 (피벗 유지)'),icon='GROUP_VERTEX').keep_pivots=True
             extra.operator('ck.repair_body_chains',icon='GROUP_VERTEX')
-            extra.label(text='A자·T자 자세 / 팔꿈치 연속 변형 지원')
+            extra.label(text=_i18n.display('A자·T자 자세 / 팔꿈치 연속 변형 지원'))
             fallback=sum(region_of(v) in arm_support.REGIONS and v.get('weight_source')=='AUTO' and v.get('weight_method')!='ARM_CHAIN' for v in d['controls'].values())
-            if fallback:extra.label(text=f'팔 체인 미적용 {fallback}개 · 자동 보정 또는 수동 확인',icon='ERROR')
+            if fallback:extra.label(text=_i18n.display(f'팔 체인 미적용 {fallback}개 · 자동 보정 또는 수동 확인'),icon='ERROR')
             body_fallback=sum(region_of(v) in body_chain.REGIONS and v.get('weight_source')=='AUTO' and v.get('weight_method')!='BODY_CHAIN' for v in d['controls'].values())
-            if body_fallback:extra.label(text=f'목·하체 체인 미적용 {body_fallback}개',icon='INFO')
-            extra.label(text='피벗 2개 Shift 선택 → 중간점 추가')
-            extra.prop(s,'custom_name',text='추가 점 이름');extra.prop(s,'kind');extra.prop(s,'patch_feather');extra.operator('ck.add_patch_pivot')
-            extra.label(text='마스터 Edit Mode에서 영역 선택 후 실행')
+            if body_fallback:extra.label(text=_i18n.display(f'목·하체 체인 미적용 {body_fallback}개'),icon='INFO')
+            extra.label(text=_i18n.display('피벗 2개 Shift 선택 → 중간점 추가'))
+            extra.prop(s,'custom_name',text=_i18n.display('추가 점 이름'));extra.prop(s,'kind');extra.prop(s,'patch_feather');extra.operator('ck.add_patch_pivot')
+            extra.label(text=_i18n.display('마스터 Edit Mode에서 영역 선택 후 실행'))
         if wizard.centered(region_of(info)) and info.get('pair'):box.operator('ck.center_repair',icon='MOD_MIRROR')
         if s.advanced and h:
             box.prop(h,'location')
             if info['kind'] in {'ROTATION','FREE'}:box.prop(h,'rotation_euler')
             if info['kind'] in {'VOLUME','SCALE','FREE'}:box.prop(h,'scale')
-    row=l.row(align=True);row.prop(s,'live',text='실시간');row.prop(s,'mirror_move',text='대칭')
-    row=l.row(align=True);row.operator('ck.refresh',text='갱신');row.operator('ck.reset',text='전체 초기화').all=True
-    sub=fold(l,s,'ui_performance','성능·메모리')
+    row=l.row(align=True);row.prop(s,'live',text=_i18n.display('실시간'));row.prop(s,'mirror_move',text=_i18n.display('대칭'))
+    row=l.row(align=True);row.operator('ck.refresh',text=_i18n.display('갱신'));row.operator('ck.reset',text=_i18n.display('전체 초기화')).all=True
+    sub=fold(l,s,'ui_performance',_i18n.display('성능·메모리'))
     if sub:
         sub.prop(s,'live_rate');sub.operator('ck.release_cache',icon='TRASH')
         cache=CACHE.get(b.as_pointer());ms=cache.get('last_eval_ms') if cache else None
-        if ms is not None:sub.label(text=f'최근 계산 {ms:.1f} ms')
+        if ms is not None:sub.label(text=_i18n.display(f'최근 계산 {ms:.1f} ms'))
         if cache and cache.get('large_body_metrics'):
-            m=cache['large_body_metrics'];sub.label(text=f"대폭 체형 평균 {m['mean_factor']:.0%} / 최소 {m['factor']:.0%}")
+            m=cache['large_body_metrics'];sub.label(text=_i18n.display(f"대폭 체형 평균 {m['mean_factor']:.0%} / 최소 {m['factor']:.0%}"))
             for k,f in m['channel_factors'].items():
-                if f<.999:sub.label(text=f'{k}: {f:.0%}',icon='INFO')
+                if f<.999:sub.label(text=_i18n.display(f'{k}: {f:.0%}'),icon='INFO')
         if cache and cache.get('final_status'):
-            for note in cache['final_status'].split(' | '):sub.label(text=note[:110],icon='INFO')
-        if cache and cache.get('strain_local'):sub.label(text='국소 왜곡 보정 적용',icon='INFO')
-        if cache and cache.get('strain_factor',1.)<1.:sub.label(text=f'전역 제한 배율 {cache["strain_factor"]:.0%}',icon='INFO')
-        sub.label(text='캐시 비우기 시 실시간 일시 중지')
-    sub=fold(l,s,'ui_surface','표면 스무딩')
+            for note in cache['final_status'].split(' | '):sub.label(text=_i18n.display(note[:110]),icon='INFO')
+        if cache and cache.get('strain_local'):sub.label(text=_i18n.display('국소 왜곡 보정 적용'),icon='INFO')
+        if cache and cache.get('strain_factor',1.)<1.:sub.label(text=_i18n.display(f'전역 제한 배율 {cache["strain_factor"]:.0%}'),icon='INFO')
+        sub.label(text=_i18n.display('캐시 비우기 시 실시간 일시 중지'))
+    sub=fold(l,s,'ui_surface',_i18n.display('표면 스무딩'))
     if sub:
-        sub.label(text='적용: '+('국소 스무딩' if d.get('smooth_mode','LEGACY')=='LOCAL' else '기존 보정'));sub.prop(s,'smooth_mode');sub.prop(s,'smooth');sub.prop(s,'iterations');sub.operator('ck.smooth_settings');sub.operator('ck.shade_smooth');sub.prop(s,'preview_subdiv');sub.operator('ck.preview_subdiv')
-    sub=fold(l,s,'ui_shape','쉐이프키 제작')
+        sub.label(text=_i18n.display('적용: '+('국소 스무딩' if d.get('smooth_mode','LEGACY')=='LOCAL' else '기존 보정')));sub.prop(s,'smooth_mode');sub.prop(s,'smooth');sub.prop(s,'iterations');sub.operator('ck.smooth_settings');sub.operator('ck.shade_smooth');sub.prop(s,'preview_subdiv');sub.operator('ck.preview_subdiv')
+    sub=fold(l,s,'ui_shape',_i18n.display('쉐이프키 제작'))
     if sub:
         sub.prop(s,'shape_name');sub.operator('ck.capture_shape',icon='SHAPEKEY_DATA')
         if s.advanced:sub.operator('ck.shape_reference');sub.prop(s,'shape_delta');sub.prop(s,'shape_reset')
-    sub=fold(l,s,'advanced','고급 변형 설정')
+    sub=fold(l,s,'advanced',_i18n.display('고급 변형 설정'))
     if sub:draw_advanced_morph(sub,s,b)
 
 def draw_parts(l,s,b,d,ctx):
-    box=l.box();box.label(text='파츠 장착',icon='LINKED');box.prop(s,'part_source');box.prop(s,'part_name');box.prop(s,'part_mode');box.prop_search(s,'control_group',b,'vertex_groups',text='연결 그룹')
+    box=l.box();box.label(text=_i18n.display('파츠 장착'),icon='LINKED');box.prop(s,'part_source');box.prop(s,'part_name');box.prop(s,'part_mode');box.prop_search(s,'control_group',b,'vertex_groups',text=_i18n.display('연결 그룹'))
     if s.part_mode in {'EYE','EYE_SCALE'}:
-        box.label(text='안와 정점 6~24개를 선택한 후 연결')
-        box.operator('ck.attach',text='선택 정점에 안구 연결',icon='LINKED').selected_socket=True
+        box.label(text=_i18n.display('안와 정점 6~24개를 선택한 후 연결'))
+        box.operator('ck.attach',text=_i18n.display('선택 정점에 안구 연결'),icon='LINKED').selected_socket=True
     else:box.operator('ck.attach',icon='LINKED')
-    row=box.row(align=True);row.operator('ck.save_part',text='에셋 저장');row.operator('ck.load_part',text='불러오기')
+    row=box.row(align=True);row.operator('ck.save_part',text=_i18n.display('에셋 저장'));row.operator('ck.load_part',text=_i18n.display('불러오기'))
     pid=part_id_for(ctx,b,d)
     if d['parts']:
-        box=l.box();box.label(text=f"장착 파츠 {len(d['parts'])}개")
-        for key,p in d['parts'].items():box.operator('ck.pick_part',text=p['label'],depress=key==pid).part=key
+        box=l.box();box.label(text=_i18n.display(f"장착 파츠 {len(d['parts'])}개"))
+        for key,p in d['parts'].items():box.operator('ck.pick_part',text=_i18n.display(p['label']),depress=key==pid).part=key
         if pid:
-            row=box.row(align=True);row.operator('ck.capture_offset',text='보정 저장');row.operator('ck.replace_part',text='교체');row.operator('ck.remove_part',text='삭제')
-    sub=fold(l,s,'advanced','소켓·굴곡 상세 설정')
+            row=box.row(align=True);row.operator('ck.capture_offset',text=_i18n.display('보정 저장'));row.operator('ck.replace_part',text=_i18n.display('교체'));row.operator('ck.remove_part',text=_i18n.display('삭제'))
+    sub=fold(l,s,'advanced',_i18n.display('소켓·굴곡 상세 설정'))
     if sub:
-        sub.operator('ck.attach',text='선택 정점으로 연결').selected_socket=True
+        sub.operator('ck.attach',text=_i18n.display('선택 정점으로 연결')).selected_socket=True
         draw_advanced_parts(sub,s,b,d,pid)
 
 def draw_library(l,s):
-    l.prop(s,'kit_name');box=l.box();box.label(text='저장 / 불러오기',icon='FILE_FOLDER');box.operator('ck.save_kit',text='마스터 저장');box.operator('ck.save_kit',text='캐릭터 저장').character=True;box.operator('ck.load_kit',text='불러오기');box.operator('ck.load_kit',text='중립 상태로 불러오기').reset=True
-    box=l.box();box.label(text='최종 메시',icon='MESH_DATA');box.operator('ck.validate',text='데이터 검사');box.operator('ck.bake',text='독립 메시 생성')
-    sub=fold(l,s,'ui_library','경로·프리셋')
+    l.prop(s,'kit_name');box=l.box();box.label(text=_i18n.display('저장 / 불러오기'),icon='FILE_FOLDER');box.operator('ck.save_kit',text=_i18n.display('마스터 저장'));box.operator('ck.save_kit',text=_i18n.display('캐릭터 저장')).character=True;box.operator('ck.load_kit',text=_i18n.display('불러오기'));box.operator('ck.load_kit',text=_i18n.display('중립 상태로 불러오기')).reset=True
+    box=l.box();box.label(text=_i18n.display('최종 메시'),icon='MESH_DATA');box.operator('ck.validate',text=_i18n.display('데이터 검사'));box.operator('ck.bake',text=_i18n.display('독립 메시 생성'))
+    sub=fold(l,s,'ui_library',_i18n.display('경로·프리셋'))
     if sub:sub.prop(s,'library');sub.operator('ck.open_library');sub.operator('ck.save_preset');sub.operator('ck.load_preset')
 
 class CK_PT_main(Panel):
-    bl_label='Character Kit '+VERSION; bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
+    bl_label=_i18n.english('Character Kit '+VERSION); bl_idname='CK_PT_main'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='Character Kit'
     def draw(self,ctx):
         l=self.layout;s=ctx.scene.ck
         if s.edit_owner:
-            box=l.box();box.label(text='마스터 Basis 편집 중',icon='EDITMODE_HLT');box.label(text='편집 후 새 기준 적용 또는 일반 메시 분리')
+            box=l.box();box.label(text=_i18n.display('마스터 Basis 편집 중'),icon='EDITMODE_HLT');box.label(text=_i18n.display('편집 후 새 기준 적용 또는 일반 메시 분리'))
             box.operator('ck.rebase_master',icon='CHECKMARK');box.operator('ck.clean_copy',icon='DUPLICATE');status_box(l,s);return
         if s.wizard_index>=0:draw_wizard(l,s);return
         if PAINT:
-            l.label(text='영향 영역 페인트 중',icon='BRUSH_DATA');l.operator('ck.finish_paint',text='페인트 종료 · 적용',icon='CHECKMARK');return
+            l.label(text=_i18n.display('영향 영역 페인트 중'),icon='BRUSH_DATA');l.operator('ck.finish_paint',text=_i18n.display('페인트 종료 · 적용'),icon='CHECKMARK');return
         try:b=body_for(ctx)
         except (RuntimeError,ReferenceError):b=None
         if not b:
-            l.label(text='베이스 메시를 선택하세요.',icon='MESH_DATA');l.operator('ck.register_model',text='복제하여 등록',icon='ADD');l.operator('ck.load_kit',text='마스터 불러오기',icon='FILE_FOLDER')
-            sub=fold(l,s,'ui_registration','등록 옵션')
+            l.label(text=_i18n.display('베이스 메시를 선택하세요.'),icon='MESH_DATA');l.operator('ck.register_model',text=_i18n.display('복제하여 등록'),icon='ADD');l.operator('ck.load_kit',text=_i18n.display('마스터 불러오기'),icon='FILE_FOLDER')
+            sub=fold(l,s,'ui_registration',_i18n.display('등록 옵션'))
             if sub:sub.prop(s,'hide_source');sub.prop(s,'library')
             status_box(l,s);return
         try:d=meta(b)
-        except Exception:l.label(text='마스터 설정 손상',icon='ERROR');return
-        l.label(text=f"{b.name} · 점 {len(d['controls'])} / 파츠 {len(d['parts'])}")
+        except Exception:l.label(text=_i18n.display('마스터 설정 손상'),icon='ERROR');return
+        l.label(text=_i18n.display(f"{b.name} · 점 {len(d['controls'])} / 파츠 {len(d['parts'])}"))
         l.prop(s,'section',expand=True)
-        maintenance=fold(l,s,'ui_maintenance','마스터 편집·복구')
+        maintenance=fold(l,s,'ui_maintenance',_i18n.display('마스터 편집·복구'))
         if maintenance:
             maintenance.operator('ck.edit_master');maintenance.operator('ck.rebase_master');maintenance.operator('ck.clean_copy')
         if s.section=='SETUP':
-            if ctx.object and ctx.object.type=='MESH' and META not in ctx.object and OWNER not in ctx.object:l.operator('ck.register_model',text='선택 모델 새로 등록',icon='ADD')
+            if ctx.object and ctx.object.type=='MESH' and META not in ctx.object and OWNER not in ctx.object:l.operator('ck.register_model',text=_i18n.display('선택 모델 새로 등록'),icon='ADD')
             draw_setup(l,s,b,d)
         elif s.section=='MORPH':draw_morph(l,s,b,d,ctx)
         elif s.section=='PARTS':draw_parts(l,s,b,d,ctx)

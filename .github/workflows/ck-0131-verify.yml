@@ -1,0 +1,27 @@
+name: Character Kit 0.13.1 package verification
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'character-kit/**'
+      - '.github/workflows/ck-0131-verify.yml'
+  pull_request:
+    paths:
+      - 'character-kit/**'
+      - '.github/workflows/ck-0131-verify.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python character-kit/qa/verify_0131.py
+      - run: python tools/privacy_check.py
